@@ -3,19 +3,9 @@ import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { channelMatchesPlatform } from "@/lib/channels/platform-match";
 import { isBrandLocked } from "./access";
+import { EDITORIAL_PLATFORMS, type EditorialPlatform } from "./platforms";
 
-/** Editorial platforms a brand can designate a channel for. */
-export const EDITORIAL_PLATFORMS = [
-  "instagram",
-  "facebook",
-  "tiktok",
-  "youtube",
-  "threads",
-  "x",
-  "linkedin",
-  "telegram",
-] as const;
-export type EditorialPlatform = (typeof EDITORIAL_PLATFORMS)[number];
+export { EDITORIAL_PLATFORMS, type EditorialPlatform };
 
 export interface ResolvedChannel {
   id: string;

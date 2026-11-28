@@ -5,6 +5,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { clampLimit } from "@/lib/api/pagination";
 import { listContent, createContent } from "@/lib/content/service";
 import { contentCreate } from "@/lib/content/schemas";
+import { assertKnownBrand } from "@/lib/brands/service";
 import { readIdempotencyKey } from "@/lib/api/idempotency-key";
 
 export const runtime = "nodejs";
@@ -32,6 +33,7 @@ export async function POST(request: Request): Promise<Response> {
   const body = await request.json().catch(() => ({}));
   const parsed = contentCreate.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  await assertKnownBrand(auth.workspaceId, parsed.data.profile);
   const row = await createContent(parsed.data, auth.workspaceId, readIdempotencyKey(request));
   return created(camelizeKeys(row));
 }

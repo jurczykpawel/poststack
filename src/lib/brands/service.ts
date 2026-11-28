@@ -1,6 +1,6 @@
-import { and, asc, count, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, isNull, notInArray } from "drizzle-orm";
 import { db, isUniqueViolation } from "@/lib/db";
-import { brands, channels, type AiDisclosureLevel } from "@/db/schema";
+import { brands, channels, content, type AiDisclosureLevel } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
 import { STORY_TEMPLATES } from "@/lib/stories";
 import { BRAND_ACCENT_RE, BRAND_KEY_RE, brandName } from "./validation";
@@ -89,6 +89,13 @@ export async function getBrand(workspaceId: string, key: string): Promise<BrandR
   return db.query.brands.findFirst({ where: and(eq(brands.workspace_id, workspaceId), eq(brands.key, key)) });
 }
 
+/** Content may name only a brand of its own workspace (blank = no brand). */
+export async function assertKnownBrand(workspaceId: string, key: string | undefined): Promise<void> {
+  if (!key || await getBrand(workspaceId, key)) return;
+  const message = `Unknown brand '${key}'. Create the brand first or leave the field empty.`;
+  throw new ApiError("validation_error", message, 422, [{ path: "profile", message }]);
+}
+
 export async function updateBrand(
   workspaceId: string,
   key: string,
@@ -123,6 +130,13 @@ export async function deleteBrand(workspaceId: string, key: string): Promise<voi
   // The composite brand FK is NOT ON DELETE SET NULL (that would null workspace_id too). Unassign
   // the brand's channels first (brand_key → NULL), then delete the brand — atomically.
   const deleted = await db.transaction(async (tx) => {
+    const inUse = await tx.select({ title: content.title }).from(content)
+      .where(and(eq(content.workspace_id, workspaceId), eq(content.profile, key), notInArray(content.status, ["published", "archived"])))
+      .orderBy(asc(content.created_at)).limit(4);
+    if (inUse.length) {
+      const names = inUse.slice(0, 3).map((row) => `"${row.title}"`).join(", ") + (inUse.length > 3 ? " and more" : "");
+      throw new ApiError("conflict", `This brand is used by unpublished content: ${names}. Move that content to another brand, archive or delete it first.`, 409);
+    }
     await tx
       .update(channels)
       .set({ brand_key: null, updated_at: new Date() })

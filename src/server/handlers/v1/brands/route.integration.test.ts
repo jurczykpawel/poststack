@@ -130,6 +130,22 @@ describe.skipIf(!TEST_DB)("/api/v1/brands", () => {
     expect(list.data.map((b: { key: string }) => b.key)).not.toContain("gone");
   });
 
+  it("refuses to delete a brand that unpublished content still uses, and names that content", async () => {
+    await call("POST", "/brands", { key: "cafe", name: "Cafe" });
+    await db.insert(s.content).values([
+      { workspace_id: WS, title: "Autumn menu", profile: "cafe", status: "draft" },
+      { workspace_id: WS, title: "Old launch", profile: "cafe", status: "published" },
+    ]);
+    const res = await call("DELETE", "/brands/cafe");
+    expect(res.status).toBe(409);
+    const message = (await res.json()).error.message;
+    expect(message).toContain("Autumn menu");
+    expect(message).not.toContain("Old launch");
+    expect(await db.query.brands.findFirst({ where: eq(s.brands.key, "cafe") })).toBeTruthy();
+    await db.update(s.content).set({ status: "archived" }).where(eq(s.content.title, "Autumn menu"));
+    expect((await call("DELETE", "/brands/cafe")).status).toBe(204);
+  });
+
   it("is tenant-isolated: another workspace cannot patch or delete the brand (404)", async () => {
     await call("POST", "/brands", { key: "mine", name: "Mine" });
     expect((await call("PATCH", "/brands/mine", { name: "x" }, OTHER_KEY)).status).toBe(404);

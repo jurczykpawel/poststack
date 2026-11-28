@@ -72,9 +72,24 @@ function call(method: string, path: string, body?: unknown, key: string | null =
 }
 
 async function createOne(title = "My idea", key = KEY) {
-  const res = await call("POST", "/content", { title, script: "hello", profile: "reel" }, key);
+  const res = await call("POST", "/content", { title, script: "hello" }, key);
   return { res, json: await res.json() };
 }
+
+describe.skipIf(!TEST_DB)("content brand must exist", () => {
+  it("rejects an unknown brand on create and update, and accepts an existing one", async () => {
+    const unknown = await call("POST", "/content", { title: "No brand", profile: "does-not-exist" });
+    expect(unknown.status).toBe(422);
+    expect((await unknown.json()).error.details).toEqual([{ path: "profile", message: expect.stringContaining("does-not-exist") }]);
+    await db.insert(s.brands).values({ workspace_id: WS, key: "cafe", name: "Cafe" });
+    await db.insert(s.brands).values({ workspace_id: OTHER_WS, key: "theirs", name: "Theirs" });
+    const ok = await call("POST", "/content", { title: "With brand", profile: "cafe" });
+    expect(ok.status).toBe(201);
+    const id = (await ok.json()).data.id;
+    expect((await call("PATCH", `/content/${id}`, { profile: "theirs" })).status).toBe(422);
+    expect((await call("PATCH", `/content/${id}`, { profile: "" })).status).toBe(200);
+  });
+});
 
 describe.skipIf(!TEST_DB)("/api/v1/content", () => {
   it("trims titles and rejects blank titles on create and update", async () => {

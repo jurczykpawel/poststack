@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "@/lib/api/limits";
+import { EDITORIAL_PLATFORMS } from "@/lib/brands/platforms";
 import { youtubeChaptersSchema } from "@/lib/providers/youtube-chapters";
 
 const iso = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "invalid ISO datetime");
@@ -84,7 +85,7 @@ export const articleUrlInput = z.string().max(LIMITS.url).url().refine(value => 
 export const postCreate = z.object({
   articleUrl: articleUrlInput.nullish(),
   contentId: z.string().uuid().optional(),
-  platform: z.string().min(1).max(LIMITS.line),
+  platform: z.enum(EDITORIAL_PLATFORMS, { error: `platform must be one of: ${EDITORIAL_PLATFORMS.join(", ")}` }),
   // Per-post title (required by YouTube / LinkedIn articles at publish; falls back to content.title).
   title: z.string().max(LIMITS.name).nullish(),
   autoReply: autoReplyInput.nullish(),

@@ -572,7 +572,7 @@ export const openApiSpec = {
         tags: ["Publishing"],
         summary: "Create editorial content",
         requestBody: zodBody(contentCreate),
-        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error" } },
+        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error, including a profile that names no brand of this workspace" } },
       },
     },
     "/content/{contentId}": {
@@ -589,7 +589,7 @@ export const openApiSpec = {
         tags: ["Publishing"],
         summary: "Update content",
         requestBody: zodBody(contentPatch),
-        responses: { "200": { description: "Updated" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
+        responses: { "200": { description: "Updated" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error, including a profile that names no brand of this workspace" } },
       },
       delete: {
         ...requiresScope("content:write"),
@@ -787,8 +787,8 @@ export const openApiSpec = {
       delete: {
         ...requiresScope("brands:write"),
         tags: ["Publishing"],
-        summary: "Delete a brand (unassigns its channels)",
-        responses: { "204": { description: "Deleted" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
+        summary: "Delete a brand (unassigns its channels); refused while unpublished content uses it",
+        responses: { "204": { description: "Deleted" }, "404": { description: "Not found" }, "409": { description: "Unpublished content (not published or archived) still uses this brand; the message names it" }, "401": { $ref: "#/components/responses/Unauthorized" } },
       },
     },
     "/health": {

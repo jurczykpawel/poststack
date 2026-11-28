@@ -4,6 +4,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { getContent, patchContent, deleteContent } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { contentPatch } from "@/lib/content/schemas";
+import { assertKnownBrand } from "@/lib/brands/service";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const body = await request.json().catch(() => ({}));
   const parsed = contentPatch.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  await assertKnownBrand(auth.workspaceId, parsed.data.profile);
   const row = await patchContent(contentId, auth.workspaceId, parsed.data);
   if (!row) return ApiErrors.notFound("Content");
   return ok(camelizeKeys(row));

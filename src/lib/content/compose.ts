@@ -1,11 +1,12 @@
 import { createContent, createPost } from "./service";
+import type { EditorialPlatform } from "@/lib/brands/platforms";
 import { tiktokPostSettings, youtubePostSettings, type TikTokPostSettings, type YouTubePostSettings, type AutoReplyInput } from "./schemas";
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
 const VIDEO_TYPES = new Set(["reel", "short", "video"]);
 
 export interface ComposePostInput extends TikTokPostSettings, YouTubePostSettings {
-  platform: string;
+  platform: EditorialPlatform;
   description?: string;
   hashtags?: string;
   // COMPOSE2: per-post automation set at authoring time (null/absent = inherit the channel default).

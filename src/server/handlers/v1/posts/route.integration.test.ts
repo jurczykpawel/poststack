@@ -509,3 +509,16 @@ it.each(["tomorrow", "not-a-date", "2030-01-02T10:00:00+99:00", "1e10", "NOW", "
     expect(await db.select().from(s.deliveries).where(eq(s.deliveries.workspace_id, WS))).toHaveLength(1);
   },
 );
+
+describe.skipIf(!TEST_DB)("post platform must be a publishing platform", () => {
+  it("rejects an unknown platform on create and update", async () => {
+    const res = await call("POST", "/posts", { platform: "myspace" });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.details[0].path).toBe("platform");
+    const created = await call("POST", "/posts", { platform: "instagram" });
+    expect(created.status).toBe(201);
+    const id = (await created.json()).data.id;
+    expect((await call("PATCH", `/posts/${id}`, { platform: "myspace" })).status).toBe(422);
+  });
+});
+
