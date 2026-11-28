@@ -18,8 +18,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Bundled nginx (`docker-compose.prod.yml`) keeps reaching the app after `docker compose restart web worker`, instead of answering 502 until nginx is restarted.
 - Sequences: enrolling into a draft or archived sequence answers 409 "Sequence is not active"; activating a sequence needs PRO, like creating one.
 - Contacts import: errors name the field (e.g. `channel_id`), and a request that imports nothing answers 422.
-- Webhooks: outbound and alert webhook addresses on loopback (including `localhost`), private or CGNAT networks are rejected when saving unless `WEBHOOK_ALLOW_PRIVATE_TARGETS` is on, matching delivery.
-- Content and posts: an unknown brand (`profile`) or post platform is rejected with 422; a brand used by unpublished content cannot be deleted (409 names the content).
+- Webhooks: outbound and alert webhook addresses on loopback (including `localhost`), private or CGNAT networks are rejected when saving unless `WEBHOOK_ALLOW_PRIVATE_TARGETS` is on, matching delivery. An endpoint saved earlier with such an address (which was never delivered to) can still be turned on or off, but editing it requires a different address or `WEBHOOK_ALLOW_PRIVATE_TARGETS`.
+- Content and posts: an unknown brand (`profile`) or post platform is rejected with 422 (platform letter case does not matter and `twitter` is accepted as `x`, so existing posts stay editable); a brand used by unpublished content cannot be deleted (409 names the content).
 
 ### Changed
 - API keys on an instance without PRO are paused, not expired: requests answer 402 `pro_required` with the plan link, and the same keys work again once PRO is active. Settings shows them as "Paused — requires PRO". Keys expired by the previous nightly enforcement stay expired.
