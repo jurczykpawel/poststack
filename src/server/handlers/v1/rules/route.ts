@@ -1,4 +1,4 @@
-import { and, eq, asc, desc, count } from "drizzle-orm";
+import { and, eq, asc, desc, count, getTableColumns } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, sequences } from "@/db/schema";
@@ -9,6 +9,9 @@ import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
 import { readIdempotencyKey } from "@/lib/api/idempotency-key";
 import { z } from "zod";
+
+// The Idempotency-Key a rule was created with is internal bookkeeping, not part of the rule.
+const { idempotency_key: _idempotencyKey, ...ruleResponseColumns } = getTableColumns(autoReplyRules);
 
 export const runtime = "nodejs";
 
@@ -245,6 +248,7 @@ export async function POST(request: Request) {
   const idempotencyKey = readIdempotencyKey(request);
   const replay = () => idempotencyKey ? db.query.autoReplyRules.findFirst({
     where: and(eq(autoReplyRules.workspace_id, auth.workspaceId), eq(autoReplyRules.idempotency_key, idempotencyKey)),
+    columns: { idempotency_key: false },
   }) : undefined;
   const previous = await replay();
   if (previous) return ok(previous);
@@ -307,7 +311,7 @@ export async function POST(request: Request) {
       idempotency_key: idempotencyKey ?? null,
     })
     .onConflictDoNothing({ target: [autoReplyRules.workspace_id, autoReplyRules.idempotency_key] })
-    .returning();
+    .returning(ruleResponseColumns);
   if (!rule) {
     const concurrent = await replay();
     if (concurrent) return ok(concurrent);

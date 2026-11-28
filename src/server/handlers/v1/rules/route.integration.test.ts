@@ -322,8 +322,12 @@ describe("rule creation retries", () => {
   it("creates one rule for concurrent requests with the same Idempotency-Key", async () => {
     if (!TEST_DB) return;
     const responses = await Promise.all([postWithKey("form-1"), postWithKey("form-1"), postWithKey("form-1")]);
-    const ids = await Promise.all(responses.map(async (r) => { expect(r.status).toBeLessThan(300); return (await r.json()).data.id; }));
-    expect(new Set(ids).size).toBe(1);
+    const datas = await Promise.all(responses.map(async (r) => { expect(r.status).toBeLessThan(300); return (await r.json()).data; }));
+    expect(new Set(datas.map((d) => d.id)).size).toBe(1);
+    for (const data of datas) expect(data).not.toHaveProperty("idempotency_key");
+    const replayed = await (await postWithKey("form-1")).json();
+    expect(replayed.data.id).toBe(datas[0].id);
+    expect(replayed.data).not.toHaveProperty("idempotency_key");
     expect(await db.query.autoReplyRules.findMany({ where: eq(s.autoReplyRules.workspace_id, WS) })).toHaveLength(1);
   });
 
