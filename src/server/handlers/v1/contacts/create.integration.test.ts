@@ -158,4 +158,24 @@ describe.skipIf(!TEST_DB)("POST /api/v1/contacts", () => {
     const res = await post({ channel_id: CH, platform_username: "x" }, false);
     expect(res.status).toBe(401);
   });
+
+  it("answers 422 naming the field when nothing could be imported", async () => {
+    const single = await post({ channel_id: OTHER_CH, platform_sender_id: "x" });
+    expect(single.status).toBe(422);
+    expect((await single.json()).error).toMatchObject({ code: "validation_error", details: [{ path: "channel_id", message: "channel not found" }] });
+    const batch = await post([{ channel_id: OTHER_CH, platform_sender_id: "a" }, { channel_id: OTHER_CH, platform_sender_id: "b" }]);
+    expect(batch.status).toBe(422);
+    expect((await batch.json()).error.details).toEqual([{ path: "0.channel_id", message: "channel not found" }, { path: "1.channel_id", message: "channel not found" }]);
+    expect(await db.select().from(s.contactChannels).where(eq(s.contactChannels.channel_id, OTHER_CH))).toHaveLength(0);
+  });
+
+  it("names the missing field in a validation error", async () => {
+    const missing = await post({ display_name: "x" });
+    expect(missing.status).toBe(422);
+    const paths = (await missing.json()).error.details.map((d: { path: string }) => d.path);
+    expect(paths).toContain("channel_id");
+    expect(paths).not.toContain("");
+    const noIdentity = await post({ channel_id: CH, display_name: "No identity" });
+    expect((await noIdentity.json()).error.details).toEqual([{ path: "platform_sender_id", message: "platform_sender_id or platform_username is required" }]);
+  });
 });

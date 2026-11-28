@@ -21,6 +21,8 @@ export interface ImportContactResult {
   status: "created" | "updated" | "error";
   contact_id?: string;
   error?: string;
+  /** The input field the error refers to, when it is one. */
+  field?: string;
 }
 
 export interface ImportSummary {
@@ -149,12 +151,12 @@ export async function upsertImportedContacts(rows: ImportContactInput[], workspa
     const row = rows[i];
     const senderId = row.platform_sender_id ?? row.platform_username;
     if (!senderId) {
-      results.push({ index: i, status: "error", error: "platform_sender_id or platform_username is required" });
+      results.push({ index: i, status: "error", error: "platform_sender_id or platform_username is required", field: "platform_sender_id" });
       failed++;
       continue;
     }
     if (!validChannels.has(row.channel_id)) {
-      results.push({ index: i, status: "error", error: "channel not found" });
+      results.push({ index: i, status: "error", error: "channel not found", field: "channel_id" });
       failed++;
       continue;
     }

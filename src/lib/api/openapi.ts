@@ -926,7 +926,7 @@ export const openApiSpec = {
         },
         responses: {
           "201": {
-            description: "Import summary (per-row results; unknown channels are reported, not fatal)",
+            description: "Import summary: at least one row was created or updated; failed rows are reported per row",
             content: {
               "application/json": {
                 schema: {
@@ -947,6 +947,7 @@ export const openApiSpec = {
                               status: { type: "string", enum: ["created", "updated", "error"] },
                               contact_id: { type: "string", format: "uuid" },
                               error: { type: "string" },
+                              field: { type: "string", description: "Input field the error refers to, when it is one (e.g. channel_id)" },
                             },
                           },
                         },
@@ -960,7 +961,7 @@ export const openApiSpec = {
           },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
-          "422": { description: "Validation error" },
+          "422": { description: "Validation error, or no row could be imported; details name each row's field (path \"channel_id\" for one object, \"<index>.channel_id\" for a batch)" },
         },
       },
     },

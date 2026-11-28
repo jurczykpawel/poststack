@@ -153,9 +153,10 @@ const importRow = z
   })
   .refine((r) => !!(r.platform_sender_id || r.platform_username), {
     message: "platform_sender_id or platform_username is required",
+    path: ["platform_sender_id"],
   });
 
-const createBody = z.union([importRow, z.array(importRow).min(1).max(1000)]);
+const importBatch = z.array(importRow).min(1).max(1000);
 
 // POST /api/v1/contacts — create or update one or many contacts (bulk import). Idempotent: re-running
 // the same payload updates rather than duplicates (dedup by channel + sender id).
@@ -166,10 +167,17 @@ export async function POST(request: Request) {
   if (gate) return gate;
 
   const body = await request.json().catch(() => null);
-  const parsed = createBody.safeParse(body);
+  const batch = Array.isArray(body);
+  const parsed = batch ? importBatch.safeParse(body) : importRow.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
 
   const rows = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
   const summary = await upsertImportedContacts(rows, auth.workspaceId);
+  if (summary.created + summary.updated === 0) {
+    return ApiErrors.validationError(summary.results.map((r) => ({
+      path: [batch ? String(r.index) : "", r.field ?? ""].filter(Boolean).join("."),
+      message: r.error ?? "import failed",
+    })));
+  }
   return created(summary);
 }
