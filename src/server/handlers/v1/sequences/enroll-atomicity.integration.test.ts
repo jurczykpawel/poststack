@@ -126,3 +126,21 @@ describe("sequence DELETE guards active enrollments", () => {
     expect((await sequence.DELETE(authedReq(), ctx())).status).toBe(204);
   });
 });
+
+describe("enroll into a sequence that is not active", () => {
+  it.each(["draft", "archived"] as const)("answers 409 for a %s sequence and enrolls nobody", async (status) => {
+    if (!TEST_DB) return;
+    await db.update(s.sequences).set({ status }).where(eq(s.sequences.id, seqId));
+    const res = await enroll.POST(post(), ctx());
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toMatch(/not active/i);
+    expect(await enrollmentExists()).toBe(false);
+  });
+
+  it("keeps 404 for a sequence that does not exist in the workspace", async () => {
+    if (!TEST_DB) return;
+    const res = await enroll.POST(post(), { params: Promise.resolve({ sequenceId: "eeeeeeee-0000-4000-8000-0000000000ff" }) });
+    expect(res.status).toBe(404);
+  });
+});
+

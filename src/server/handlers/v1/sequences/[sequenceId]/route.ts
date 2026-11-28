@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
+import { proGate } from "@/lib/api/pro-gate";
 import { db } from "@/lib/db";
 import { sequences, sequenceEnrollments } from "@/db/schema";
 import { ok, noContent, ApiErrors } from "@/lib/api/response";
@@ -65,6 +66,11 @@ export async function PATCH(
   // error instead (consistent with this endpoint's other bad-body responses).
   if (Object.keys(parsed.data).length === 0) {
     return ApiErrors.validationError([{ path: "", message: "No fields to update" }]);
+  }
+  // Drip sequences are a PRO feature: without it a sequence can still be edited or archived, not run.
+  if (parsed.data.status === "active") {
+    const gate = await proGate("sequences");
+    if (gate) return gate;
   }
 
   const [updated] = await db

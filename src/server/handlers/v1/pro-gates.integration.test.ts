@@ -13,6 +13,7 @@ const USER = WS.slice(0, -1) + "f";
 let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let seqs: typeof import("./sequences/route");
+let seqItem: typeof import("./sequences/[sequenceId]/route");
 let rulesRoute: typeof import("./rules/route");
 let contactsList: typeof import("./contacts/route");
 let contact: typeof import("./contacts/[contactId]/route");
@@ -51,6 +52,7 @@ beforeAll(async () => {
   ({ db } = await import("@/lib/db"));
   s = await import("@/db/schema");
   seqs = await import("./sequences/route");
+  seqItem = await import("./sequences/[sequenceId]/route");
   rulesRoute = await import("./rules/route");
   contactsList = await import("./contacts/route");
   contact = await import("./contacts/[contactId]/route");
@@ -130,6 +132,18 @@ describe("sequences gate", () => {
     await licenseInstance();
     const res = await seqs.POST(seqPost(aSequence));
     expect(res.status).toBe(201);
+  });
+  it("blocks activating a sequence without a license (402) but lets it be archived", async () => {
+    if (!TEST_DB) return;
+    const [seq] = await db.insert(s.sequences).values({ workspace_id: WS, name: "Old drip", status: "draft", steps: [{ type: "message", content: "hi" }] }).returning({ id: s.sequences.id });
+    const patch = (body: unknown) => seqItem.PATCH(new Request("http://x", { method: "PATCH", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ sequenceId: seq.id }) });
+    const activate = await patch({ status: "active" });
+    expect(activate.status).toBe(402);
+    expect((await activate.json()).error.details.feature).toBe("sequences");
+    expect((await db.query.sequences.findFirst({ where: eq(s.sequences.id, seq.id) }))?.status).toBe("draft");
+    expect((await patch({ status: "archived" })).status).toBe(200);
+    await licenseInstance();
+    expect((await patch({ status: "active" })).status).toBe(200);
   });
 });
 

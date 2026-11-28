@@ -23,10 +23,11 @@ export async function POST(
 
   const { sequenceId } = await params;
   const sequence = await db.query.sequences.findFirst({
-    where: and(eq(sequences.id, sequenceId), eq(sequences.workspace_id, auth.workspaceId), eq(sequences.status, "active")),
-    columns: { id: true, steps: true },
+    where: and(eq(sequences.id, sequenceId), eq(sequences.workspace_id, auth.workspaceId)),
+    columns: { id: true, steps: true, status: true },
   });
   if (!sequence) return ApiErrors.notFound("Sequence");
+  if (sequence.status !== "active") return ApiErrors.conflict("Sequence is not active — activate it before enrolling contacts");
 
   const body = await request.json().catch(() => ({}));
   const parsed = enrollSchema.safeParse(body);
