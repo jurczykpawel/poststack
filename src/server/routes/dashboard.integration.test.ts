@@ -1496,7 +1496,7 @@ it("creates and edits a public-comment rule with only public reply text", async 
 describe("rule form submitted twice", () => {
   it("creates one rule when the same form is sent twice, and a new rule after the form is reused", async () => {
     const form = await (await app.request("/rules", { headers: { cookie } })).text();
-    const submission = form.match(/name="submission_id" value="([0-9a-f-]{36})"/)?.[1];
+    const submission = form.match(/name="submission_id"[^>]*value="([0-9a-f-]{36})"/)?.[1];
     expect(submission).toBeTruthy();
     expect(form).toMatch(/<form hx-post="\/rules"[^>]*hx-disabled-elt="find button\[type=submit\]"/);
     const send = (id: string) => app.request("/rules", {
@@ -1507,7 +1507,7 @@ describe("rule form submitted twice", () => {
     expect([first.status, second.status]).toEqual([200, 200]);
     const rows = () => db.query.autoReplyRules.findMany({ where: eq(s.autoReplyRules.workspace_id, WS) });
     expect((await rows()).filter((r) => r.name === "Twice")).toHaveLength(1);
-    const next = (await first.text()).match(/name="submission_id" value="([0-9a-f-]{36})"/)?.[1];
+    const next = (await first.text()).match(/name="submission_id"[^>]*value="([0-9a-f-]{36})"/)?.[1];
     expect(next).toBeTruthy();
     expect(next).not.toBe(submission);
     expect((await send(next!)).status).toBe(200);

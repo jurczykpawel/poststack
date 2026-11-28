@@ -13,6 +13,7 @@ beforeAll(async () => {
   process.env.ENCRYPTION_KEY = key;
   process.env.JWT_SECRET = "test-secret-at-least-32-characters-long";
   process.env.APP_URL = "http://localhost:3000";
+  process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
   ({ db } = await import("./db"));
   schema = await import("@/db/schema");
   config = await import("./settings/config");

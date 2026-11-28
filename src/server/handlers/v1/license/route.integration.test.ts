@@ -86,7 +86,7 @@ describe("/api/v1/license (real Postgres)", () => {
 
   it("GET reports free/none when no license is set", async () => {
     if (!TEST_DB) return;
-    const res = await app.request("/api/v1/license", { headers: authHeaders });
+    const res = await app.request("/api/v1/license", { headers: operatorHeaders });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.status).toBe("none");
@@ -100,7 +100,7 @@ describe("/api/v1/license (real Postgres)", () => {
     if (!TEST_DB) return;
     process.env.AI_API_KEY = "sk-test-key";
     try {
-      const res = await app.request("/api/v1/license", { headers: authHeaders });
+      const res = await app.request("/api/v1/license", { headers: operatorHeaders });
       const body = await res.json();
       expect(body.data.ai_configured).toBe(true);
     } finally {
@@ -109,6 +109,7 @@ describe("/api/v1/license (real Postgres)", () => {
   });
 
   it.each(["POST", "DELETE"])("requires an operator session for %s", async (method) => {
+    await gate.setLicense(await key.sign(makeClaims({ kid: "kid-1", tier: "pro" })), { fetchImpl: jwksFetch([key.jwk]) });
     const response = await app.request("/api/v1/license", {
       method, headers: { ...authHeaders, "content-type": "application/json" },
       body: JSON.stringify({ token: "garbage" }),
