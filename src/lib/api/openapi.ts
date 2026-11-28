@@ -998,6 +998,9 @@ export const openApiSpec = {
         ...requiresScope("rules:write"),
         tags: ["Rules"],
         summary: "Create auto-reply rule",
+        parameters: [
+          { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 255 }, description: "Repeat-safe create: requests with the same key create at most one rule and return it" },
+        ],
         requestBody: {
           required: true,
           content: {
@@ -1007,10 +1010,11 @@ export const openApiSpec = {
           },
         },
         responses: {
+          "200": { description: "A rule was already created with this Idempotency-Key; it is returned unchanged" },
           "201": { description: "Rule created" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
-          "422": { description: "Validation error" },
+          "422": { description: "Validation error, or Idempotency-Key longer than 255 characters" },
         },
       },
     },

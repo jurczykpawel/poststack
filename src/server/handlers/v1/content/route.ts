@@ -5,7 +5,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { clampLimit } from "@/lib/api/pagination";
 import { listContent, createContent } from "@/lib/content/service";
 import { contentCreate } from "@/lib/content/schemas";
-import { readIdempotencyKey } from "@/server/handlers/v1/_publishing";
+import { readIdempotencyKey } from "@/lib/api/idempotency-key";
 
 export const runtime = "nodejs";
 

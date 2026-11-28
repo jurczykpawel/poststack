@@ -982,7 +982,9 @@ export const autoReplyRules = pgTable("auto_reply_rules", {
 	updated_at: timestamp("updated_at", { precision: 3, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
 	max_sends_per_contact: integer("max_sends_per_contact"),
 	requires_approval: boolean("requires_approval").default(false).notNull(),
+	idempotency_key: text("idempotency_key"),
 }, (table) => [
+	uniqueIndex("auto_reply_rules_workspace_idempotency_key").using("btree", table.workspace_id.asc().nullsLast(), table.idempotency_key.asc().nullsLast()),
 	index("auto_reply_rules_channel_id_trigger_type_is_active_idx").using("btree", table.channel_id.asc().nullsLast(), table.trigger_type.asc().nullsLast(), table.is_active.asc().nullsLast()),
 	index("auto_reply_rules_workspace_id_is_active_idx").using("btree", table.workspace_id.asc().nullsLast(), table.is_active.asc().nullsLast()),
 	foreignKey({

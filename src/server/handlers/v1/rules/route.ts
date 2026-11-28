@@ -7,6 +7,7 @@ import { MAX_ACTIVE_RULES } from "@/lib/rules/executor";
 import { firstUnlicensedRuleFeature } from "@/lib/rules/feature-gate";
 import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
+import { readIdempotencyKey } from "@/lib/api/idempotency-key";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -241,6 +242,13 @@ export async function POST(request: Request) {
   const auth = await authenticateWithScope(request, "rules:write");
   if (!auth) return ApiErrors.unauthorized();
 
+  const idempotencyKey = readIdempotencyKey(request);
+  const replay = () => idempotencyKey ? db.query.autoReplyRules.findFirst({
+    where: and(eq(autoReplyRules.workspace_id, auth.workspaceId), eq(autoReplyRules.idempotency_key, idempotencyKey)),
+  }) : undefined;
+  const previous = await replay();
+  if (previous) return ok(previous);
+
   const body = await request.json().catch(() => ({}));
   const parsed = createRuleSchema.safeParse(body);
   if (!parsed.success) {
@@ -296,8 +304,15 @@ export async function POST(request: Request) {
       cooldown_seconds: parsed.data.cooldown_seconds,
       max_sends_per_contact: parsed.data.max_sends_per_contact ?? null,
       requires_approval: parsed.data.requires_approval,
+      idempotency_key: idempotencyKey ?? null,
     })
+    .onConflictDoNothing({ target: [autoReplyRules.workspace_id, autoReplyRules.idempotency_key] })
     .returning();
+  if (!rule) {
+    const concurrent = await replay();
+    if (concurrent) return ok(concurrent);
+    return ApiErrors.conflict("Rule already exists but could not be resolved");
+  }
 
   return created(rule);
 }

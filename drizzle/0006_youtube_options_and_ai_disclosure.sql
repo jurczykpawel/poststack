@@ -351,3 +351,7 @@ ALTER TABLE "oauth_refresh_tokens" ADD CONSTRAINT "oauth_refresh_tokens_grant_id
 CREATE INDEX "oauth_refresh_tokens_grant_id_idx" ON "oauth_refresh_tokens" USING btree ("grant_id");
 --> statement-breakpoint
 ALTER TABLE "webhook_endpoints" ADD COLUMN "secret_secondary_expires_at" timestamp (3) with time zone;
+--> statement-breakpoint
+ALTER TABLE "auto_reply_rules" ADD COLUMN "idempotency_key" text;
+--> statement-breakpoint
+CREATE UNIQUE INDEX "auto_reply_rules_workspace_idempotency_key" ON "auto_reply_rules" USING btree ("workspace_id","idempotency_key");

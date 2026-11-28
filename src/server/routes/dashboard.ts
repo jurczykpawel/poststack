@@ -2,6 +2,7 @@ import { localTime } from "../ui/components/format";
 import { getCookie } from "hono/cookie";
 import { resolveZone } from "../ui/sections/queue-data";
 import type { Hono, MiddlewareHandler, Context } from "hono";
+import { randomUUID } from "node:crypto";
 import { isUuid } from "@/lib/api/identifiers";
 import { every } from "hono/combine";
 import { html, raw } from "hono/html";
@@ -96,8 +97,8 @@ async function auth(c: Context): Promise<AuthContext | null> {
 
 /** Build a JSON Request carrying the caller's cookie/Authorization, for delegating
  * to an API handler that expects a structured JSON body. */
-function jsonReq(c: Context, body: unknown): Request {
-  const headers = new Headers({ "content-type": "application/json" });
+function jsonReq(c: Context, body: unknown, extraHeaders: Record<string, string> = {}): Request {
+  const headers = new Headers({ "content-type": "application/json", ...extraHeaders });
   const cookie = c.req.header("cookie");
   const authz = c.req.header("authorization");
   if (cookie) headers.set("cookie", cookie);
@@ -1819,10 +1820,11 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
       response_config: responseConfig,
       requires_approval: form.requires_approval === "true",
     };
-    const res = await rules.POST(jsonReq(c, payload));
+    // One form render = one rule: a repeated submit of the same form returns the rule it already created.
+    const res = await rules.POST(jsonReq(c, payload, isUuid(form.submission_id) ? { "Idempotency-Key": `rule-form:${form.submission_id}` } : {}));
     const list = renderRules(await loadRules(a.workspaceId));
     if (res.status >= 400) return formError(c, `rule-new-err-${form.source_rule_id ?? "new"}`, formErrorText(await res.json().catch(() => ({})), "Could not create rule."));
-    return c.html(list);
+    return c.html(html`${list}${form.source_rule_id ? "" : ruleSubmissionInput("new", true)}`);
   });
 
   app.post("/rules/:id/toggle", guard, uuidParam, async (c) => {
@@ -2761,6 +2763,10 @@ type RuleCaps = {
  *  The form always POSTs to `/rules` (create): Duplicate is "create, pre-filled", not an edit —
  *  nothing is saved until Submit and the source rule is never touched. `cancel` adds a Cancel
  *  button (Duplicate swaps #rules-list in place, so it needs an escape hatch back to the list). */
+function ruleSubmissionInput(formId: string, oob = false): Html {
+  return html`<input type="hidden" name="submission_id" id="rule-submission-${formId}" value="${randomUUID()}"${oob ? raw(' hx-swap-oob="true"') : ""} />`;
+}
+
 function ruleCreateForm(
   caps: RuleCaps,
   channels: InboxChannel[],
@@ -2796,7 +2802,7 @@ function ruleCreateForm(
   const rSel = (v: string) => (v === responseMode ? raw(" selected") : raw(""));
   const rmSel = (v: string) => (v === replyMode ? raw(" selected") : raw(""));
 
-  return html`<form hx-post="/rules" hx-ext="json-enc" hx-target="#rules-list" hx-swap="innerHTML" class="stack" style="margin-top:.75rem"
+  return html`<form hx-post="/rules" hx-ext="json-enc" hx-target="#rules-list" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]" class="stack" style="margin-top:.75rem"
       x-data="{
         quickReplies: ${JSON.stringify(quickReplies)},
         buttons: ${JSON.stringify(buttons)},
@@ -2807,6 +2813,7 @@ function ruleCreateForm(
         ${raw(RULE_EDITOR_METHODS)}
       }">
       ${p ? html`<input type="hidden" name="source_rule_id" value="${p.id}" />` : ""}
+      ${ruleSubmissionInput(p ? p.id : "new")}
       <div><label class="label">Name</label><input class="input" name="name" value="${name}" required /></div>
       ${ruleChannelSelect(channels, channelId)}
       <div><label class="label">Trigger</label>

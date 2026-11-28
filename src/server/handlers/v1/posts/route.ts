@@ -5,7 +5,7 @@ import { clampLimit } from "@/lib/api/pagination";
 import { listPosts, createPost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { postCreate } from "@/lib/content/schemas";
-import { readIdempotencyKey } from "@/server/handlers/v1/_publishing";
+import { readIdempotencyKey } from "@/lib/api/idempotency-key";
 
 export const runtime = "nodejs";
 

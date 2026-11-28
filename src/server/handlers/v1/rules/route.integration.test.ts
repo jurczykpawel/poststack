@@ -313,3 +313,26 @@ describe("rules validation — sequence response", () => {
     expect(bad.status).toBe(422);
   });
 });
+
+describe("rule creation retries", () => {
+  const body = { name: "Price", trigger_type: "keyword", trigger_config: { keywords: [{ value: "price", match_type: "contains" }] }, response_type: "text", response_config: { text: "See the price list" } };
+  const postWithKey = (key: string) =>
+    rules.POST(new Request("http://x/api/v1/rules", { method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body) }));
+
+  it("creates one rule for concurrent requests with the same Idempotency-Key", async () => {
+    if (!TEST_DB) return;
+    const responses = await Promise.all([postWithKey("form-1"), postWithKey("form-1"), postWithKey("form-1")]);
+    const ids = await Promise.all(responses.map(async (r) => { expect(r.status).toBeLessThan(300); return (await r.json()).data.id; }));
+    expect(new Set(ids).size).toBe(1);
+    expect(await db.query.autoReplyRules.findMany({ where: eq(s.autoReplyRules.workspace_id, WS) })).toHaveLength(1);
+  });
+
+  it("creates separate rules for different keys and for requests without a key", async () => {
+    if (!TEST_DB) return;
+    await postWithKey("form-a");
+    await postWithKey("form-b");
+    await post(body);
+    expect(await db.query.autoReplyRules.findMany({ where: eq(s.autoReplyRules.workspace_id, WS) })).toHaveLength(3);
+  });
+});
+
