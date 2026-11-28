@@ -1,5 +1,3 @@
-import type { Context } from "hono";
-import { ApiError } from "./response";
 
 // PSA7 — input caps. The two btree-indexed UNIQUE columns (idempotency_key, source_ref) MUST stay
 // within the index row limit (else Postgres raises "index row size exceeds btree maximum 2704" → 500);
@@ -15,13 +13,3 @@ export const LIMITS = {
   arrayLen: 100,
   bodyBytes: 1 * 1024 * 1024, // global JSON request-body cap
 } as const;
-
-/** Read + length-cap the Idempotency-Key header (a btree UNIQUE column). Over the limit → 422, never
- *  a leaked 500 from the index write. Header lookup is case-insensitive. */
-export function idempotencyKey(c: Context): string | undefined {
-  const v = c.req.header("Idempotency-Key");
-  if (v && v.length > LIMITS.ref) {
-    throw new ApiError("invalid_request", `Idempotency-Key exceeds ${LIMITS.ref} characters`, 422);
-  }
-  return v;
-}
