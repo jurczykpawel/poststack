@@ -96,6 +96,14 @@ describe("OpenAPI spec ↔ v1 router parity", () => {
     expect(schema.properties).not.toHaveProperty("data");
   });
 
+  it("lists the accepted post platforms on create and update", () => {
+    const posts = (openApiSpec.paths as unknown as Record<string, Record<string, { requestBody: { content: { "application/json": { schema: { properties: { platform: { enum: string[] } } } } } } }>>);
+    const platform = (path: string, method: string) => posts[path][method].requestBody.content["application/json"].schema.properties.platform;
+    const expected = ["instagram", "facebook", "tiktok", "youtube", "threads", "x", "linkedin", "telegram"];
+    expect(platform("/posts", "post").enum).toEqual(expected);
+    expect(platform("/posts/{postId}", "patch").enum).toEqual(expected);
+  });
+
   it("Channel schema documents platform_id (A14 — handler returns it)", () => {
     const channel = (openApiSpec.components.schemas as unknown as Record<string, { properties: Record<string, unknown> }>).Channel;
     expect(channel.properties).toHaveProperty("platform_id");

@@ -520,5 +520,20 @@ describe.skipIf(!TEST_DB)("post platform must be a publishing platform", () => {
     const id = (await created.json()).data.id;
     expect((await call("PATCH", `/posts/${id}`, { platform: "myspace" })).status).toBe(422);
   });
+
+  it("accepts any letter case and the older twitter name, and keeps a post with an older value editable", async () => {
+    const twitter = await call("POST", "/posts", { platform: "twitter" });
+    expect(twitter.status).toBe(201);
+    expect((await twitter.json()).data.platform).toBe("x");
+    const mixed = await call("POST", "/posts", { platform: " Instagram " });
+    expect(mixed.status).toBe(201);
+    const id = (await mixed.json()).data.id;
+    expect((await db.query.posts.findFirst({ where: eq(s.posts.id, id) }))!.platform).toBe("instagram");
+    await db.update(s.posts).set({ platform: "Twitter" }).where(eq(s.posts.id, id));
+    const read = (await (await call("GET", `/posts/${id}`)).json()).data;
+    expect(read.platform).toBe("Twitter");
+    expect((await call("PATCH", `/posts/${id}`, { platform: read.platform, title: "Edited" })).status).toBe(200);
+    expect((await db.query.posts.findFirst({ where: eq(s.posts.id, id) }))!).toMatchObject({ platform: "x", title: "Edited" });
+  });
 });
 

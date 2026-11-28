@@ -13,6 +13,7 @@ import { platform as platformEnum } from "@/db/schema";
 import { z } from "zod";
 import { contentCreate, contentPatch, postPatch } from "@/lib/content/schemas";
 import { brandCreate, brandPatch } from "@/lib/brands/validation";
+import { EDITORIAL_PLATFORMS } from "@/lib/brands/platforms";
 
 /** Machine-readable permission metadata for API docs and generated clients. */
 const requiresScope = <T extends ApiScope>(scope: T): { "x-required-scope": T } => ({
@@ -613,7 +614,7 @@ export const openApiSpec = {
         summary: "Create an editorial post",
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["platform"], properties: {
           autoStoryMode: { type: ["string", "null"], enum: ["card", "media", null], description: "null inherits the channel default; applies only when auto-Story is enabled (PRO)." },
-          platform: { type: "string" }, title: { type: "string", maxLength: 200 },
+          platform: { type: "string", enum: [...EDITORIAL_PLATFORMS], description: "Case-insensitive; twitter is accepted as x." }, title: { type: "string", maxLength: 200 },
           articleUrl: { type: "string", format: "uri", description: "LinkedIn article source URL; http/https without credentials. Required to publish an article." },
           description: { type: "string" }, mediaUrl: { type: "string", format: "uri", description: "Optional article thumbnail; one image." },
         } } } } },

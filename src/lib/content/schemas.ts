@@ -82,10 +82,20 @@ export const articleUrlInput = z.string().max(LIMITS.url).url().refine(value => 
   return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
 }, "articleUrl must be an http(s) URL without credentials");
 
+// A post's platform is case-insensitive and accepts the older `twitter` name for `x`, so values stored or
+// sent before the list was enforced still round-trip (GET → PATCH); anything else is rejected.
+const postPlatform = z
+  .preprocess((value) => {
+    if (typeof value !== "string") return value;
+    const platform = value.trim().toLowerCase();
+    return platform === "twitter" ? "x" : platform;
+  }, z.enum(EDITORIAL_PLATFORMS, { error: `platform must be one of: ${EDITORIAL_PLATFORMS.join(", ")}` }))
+  .meta({ type: "string", enum: [...EDITORIAL_PLATFORMS], description: "Case-insensitive; twitter is accepted as x." });
+
 export const postCreate = z.object({
   articleUrl: articleUrlInput.nullish(),
   contentId: z.string().uuid().optional(),
-  platform: z.enum(EDITORIAL_PLATFORMS, { error: `platform must be one of: ${EDITORIAL_PLATFORMS.join(", ")}` }),
+  platform: postPlatform,
   // Per-post title (required by YouTube / LinkedIn articles at publish; falls back to content.title).
   title: z.string().max(LIMITS.name).nullish(),
   autoReply: autoReplyInput.nullish(),
