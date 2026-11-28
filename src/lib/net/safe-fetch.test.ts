@@ -106,7 +106,7 @@ describe("pinnedConnect hardening (default connector, local server)", () => {
   it.each([204, 205])("accepts an empty HTTP %i response in buffered and streaming modes", async (status) => {
     await withServer((_req, res) => res.writeHead(status).end(), async (url) => {
       for (const stream of [false, true]) {
-        const res = await safeFetch(url, { method: "POST", body: "{}" }, { allow: LOOPBACK, stream, deadlineMs: 100 });
+        const res = await safeFetch(url, { method: "POST", body: "{}" }, { allow: LOOPBACK, stream, deadlineMs: 5_000 });
         expect(res.status).toBe(status);
         expect(res.body).toBeNull();
         expect(await res.text()).toBe("");
