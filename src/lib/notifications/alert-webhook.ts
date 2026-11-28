@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { alertWebhooks } from "@/db/schema";
+import { openStoredText } from "@/lib/crypto";
 import { encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 
 export type { HeaderMap };
@@ -31,7 +32,7 @@ export async function getAlertWebhook(workspaceId: string): Promise<AlertWebhook
   const row = await db.query.alertWebhooks.findFirst({ where: eq(alertWebhooks.workspace_id, workspaceId) });
   if (!row) return null;
   return {
-    url: row.url,
+    url: openStoredText(row.url, [`ws:${row.workspace_id}`, "alert_webhooks.url"]),
     enabled: row.enabled,
     headers: decryptHeaderMap(row.custom_headers_encrypted, [`ws:${row.workspace_id}`, "alert_webhooks.custom_headers_encrypted"]),
     extraFields: (row.extra_payload_fields as Record<string, unknown>) ?? {},

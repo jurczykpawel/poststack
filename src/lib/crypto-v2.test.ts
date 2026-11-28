@@ -1,6 +1,6 @@
 import { reference as referenceValue } from "../../tests/helpers/versioned-values";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decryptString, decryptTokens, encryptString } from "./crypto";
+import { decryptString, decryptTokens, encryptString, openStoredText } from "./crypto";
 import { decryptHeaderMap } from "./webhooks/header-map";
 
 const passphrase = "reference-current-passphrase-00000000";
@@ -84,5 +84,21 @@ describe("versioned string reader", () => {
   it("requires an explicit supported read mode", () => {
     configure(); vi.stubEnv("ENCRYPTION_READ_MODE", "other");
     expect(() => decryptString(encryptString("existing"))).toThrow();
+  });
+});
+
+describe("stored text that may be plain or versioned", () => {
+  const urlContext: [string, string, ...string[]] = ["ws:workspace-a", "webhook_endpoints.url", "endpoint-a"];
+  it("returns plain text unchanged", () => {
+    configure();
+    expect(openStoredText("https://hooks.example.com/in", urlContext)).toBe("https://hooks.example.com/in");
+  });
+  it("reads a versioned value written for the same row", () => {
+    configure();
+    expect(openStoredText(reference("https://hooks.example.com/in", passphrase, urlContext), urlContext)).toBe("https://hooks.example.com/in");
+  });
+  it("rejects a versioned value written for another row", () => {
+    configure();
+    expect(() => openStoredText(reference("https://hooks.example.com/in", passphrase, urlContext), ["ws:workspace-a", "webhook_endpoints.url", "endpoint-b"])).toThrow();
   });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import { createHash } from "crypto";
 import { and, eq } from "drizzle-orm";
+import { reference } from "../../../../../../tests/helpers/versioned-values";
 
 // Mock the Telegram provider (network) and the queue client so we can drive a
 // drain-enqueue failure. The DB, upsert, auth and audit paths are all real.
@@ -106,5 +107,14 @@ describe("telegram connect — held-message drain is retryable", () => {
     expect(drainCalls[1][1]).toEqual({ channelId: CH });
     // a deterministic jobKey coalesces concurrent reconnect drains.
     expect(drainCalls[1][2]).toEqual({ jobKey: `drain-channel:${CH}` });
+  });
+
+  it("registers the webhook with the plain secret when the stored secret is in the versioned format", async () => {
+    if (!TEST_DB) return;
+    const sealed = reference("sealed-wh-secret", process.env.ENCRYPTION_KEY!, [`ws:${WS}`, "channels.webhook_secret", "telegram", BOT]);
+    await db.update(s.channels).set({ webhook_secret: sealed }).where(eq(s.channels.id, CH));
+    const res = await POST(connectReq());
+    expect(res.status).toBe(201);
+    expect(provider.setWebhook).toHaveBeenCalledWith(TOKEN, "http://localhost:3000/api/webhooks/telegram", "sealed-wh-secret");
   });
 });

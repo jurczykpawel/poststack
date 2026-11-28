@@ -102,6 +102,11 @@ export function decryptString(encrypted: string, context?: SecretContext): strin
   ]).toString("utf8");
 }
 
+/** Reads a text column that newer releases may store in the versioned format; plain values pass through. */
+export function openStoredText(value: string, context: SecretContext): string {
+  return value.startsWith("ps2.") ? decryptString(value, context) : value;
+}
+
 /**
  * Encrypt OAuth token data before storing in database.
  * Returns hex string: iv:authTag:ciphertext

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import { reference } from "../../../tests/helpers/versioned-values";
 
 // dispatchAlert now delivers via safeFetchWebhook (node:http(s) pinned connector — it does NOT go
 // through globalThis.fetch), so capture the delivery by mocking that primitive, not the global fetch.
@@ -105,5 +106,15 @@ describe("dispatchAlert — uses the workspace's customized webhook (real Postgr
     expect(headers["X-Api-Key"]).toBe("k1");
     // field selection kept only type+display_name from the standard body; extra subject was templated
     expect(body).toEqual({ type: "token_expiring", display_name: "Acme", subject: "Connection Acme expires in 7 days" });
+  });
+
+  it("delivers to a url stored in the versioned format", async () => {
+    if (!TEST_DB) return;
+    const sealed = reference("https://example.com/sealed-hook", process.env.ENCRYPTION_KEY!, [`ws:${WS}`, "alert_webhooks.url"]);
+    await db.insert(s.alertWebhooks).values({ workspace_id: WS, url: sealed, enabled: true });
+    expect((await wh.getAlertWebhook(WS))?.url).toBe("https://example.com/sealed-hook");
+    await alert.dispatchAlert({ type: "token_expiring", workspaceId: WS, sourceId: "src-1", displayName: "Acme", daysLeft: 7, detail: "soon" });
+    expect(safeFetchWebhookMock).toHaveBeenCalledTimes(1);
+    expect(safeFetchWebhookMock.mock.calls[0][0]).toBe("https://example.com/sealed-hook");
   });
 });

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { reference } from "../../../../../tests/helpers/versioned-values";
 
 const addJob = vi.fn();
 vi.mock("@/lib/queue/client", () => ({ addJob: (...args: unknown[]) => addJob(...args) }));
@@ -85,5 +86,20 @@ describe("telegram webhook delivery", () => {
     const res = await POST(tgReq("secret-c"));
     expect(res.status).toBe(200);
     expect(addJob).not.toHaveBeenCalled();
+  });
+
+  it("matches a channel whose secret is stored in the versioned format", async () => {
+    vi.stubEnv("ENCRYPTION_KEY", "reference-current-passphrase-00000000");
+    const sealed = reference("sealed-secret", "reference-current-passphrase-00000000", ["ws:ws-1", "channels.webhook_secret", "telegram", "BOT_S"]);
+    findMany.mockResolvedValue([
+      { id: "ch-a", workspace_id: "ws-1", platform_id: "BOT_A", webhook_secret: "secret-a" },
+      { id: "ch-s", workspace_id: "ws-1", platform_id: "BOT_S", webhook_secret: sealed },
+    ]);
+    addJob.mockClear();
+    addJob.mockResolvedValueOnce(undefined);
+    const res = await POST(tgReq("sealed-secret"));
+    vi.unstubAllEnvs();
+    expect(res.status).toBe(200);
+    expect(addJob).toHaveBeenCalledWith("incoming-message", expect.objectContaining({ channelId: "ch-s", pageId: "BOT_S" }), expect.any(Object));
   });
 });

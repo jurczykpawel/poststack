@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { addJob } from "@/lib/queue/client";
 import { logEvent, markEventStatus } from "@/lib/idempotency";
+import { openStoredText } from "@/lib/crypto";
 import type { TelegramUpdate } from "@/lib/platforms/telegram";
 
 export const runtime = "nodejs";
@@ -44,9 +45,17 @@ export async function POST(request: Request): Promise<Response> {
     const provided = digest(secret);
     const candidates = await db.query.channels.findMany({
       where: and(eq(channels.platform, "telegram"), ne(channels.status, "disabled")),
-      columns: { id: true, platform_id: true, webhook_secret: true },
+      columns: { id: true, workspace_id: true, platform_id: true, webhook_secret: true },
     });
-    channel = candidates.find((c) => timingSafeEqual(provided, digest(c.webhook_secret)));
+    channel = candidates.find((c) => {
+      let stored: string;
+      try {
+        stored = openStoredText(c.webhook_secret, [`ws:${c.workspace_id}`, "channels.webhook_secret", "telegram", c.platform_id]);
+      } catch {
+        return false;
+      }
+      return timingSafeEqual(provided, digest(stored));
+    });
   } catch (err) {
     console.error("[telegram webhook] channel lookup failed:", err);
     return retry(); // transient — let Telegram redeliver

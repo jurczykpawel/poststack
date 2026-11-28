@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { and, eq } from "drizzle-orm";
+import { reference } from "../../../tests/helpers/versioned-values";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -270,5 +271,14 @@ describe.skipIf(!TEST_DB)("webhook endpoint service", () => {
       where: and(eq(s.webhookEndpoints.id, ep.id), eq(s.webhookEndpoints.workspace_id, WS)),
     });
     expect(still!.active).toBe(true);
+  });
+
+  it("reads an endpoint url stored in the versioned format", async () => {
+    const ep = await svc.createEndpoint(WS, { url: "https://hook.example.com/plain" });
+    const sealed = reference("https://hook.example.com/sealed", process.env.ENCRYPTION_KEY!, [`ws:${WS}`, "webhook_endpoints.url", ep.id]);
+    await db.update(s.webhookEndpoints).set({ url: sealed }).where(eq(s.webhookEndpoints.id, ep.id));
+    expect((await svc.getEndpoint(WS, ep.id))?.url).toBe("https://hook.example.com/sealed");
+    expect((await svc.listEndpoints(WS)).find((e) => e.id === ep.id)?.url).toBe("https://hook.example.com/sealed");
+    expect((await svc.updateEndpoint(WS, ep.id, { active: false })).url).toBe("https://hook.example.com/sealed");
   });
 });

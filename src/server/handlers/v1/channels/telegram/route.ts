@@ -8,6 +8,7 @@ import { created, ApiErrors } from "@/lib/api/response";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { env } from "@/lib/env";
+import { openStoredText } from "@/lib/crypto";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { z } from "zod";
 
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
   });
   try {
     if (!channel?.webhook_secret) throw new Error("channel webhook secret missing after upsert");
-    await provider.setWebhook(parsed.data.token, `${env.APP_URL}/api/webhooks/telegram`, channel.webhook_secret);
+    await provider.setWebhook(parsed.data.token, `${env.APP_URL}/api/webhooks/telegram`, openStoredText(channel.webhook_secret, [`ws:${auth.workspaceId}`, "channels.webhook_secret", "telegram", accounts[0].platformId]));
   } catch {
     if (channel) {
       await db.update(channels)

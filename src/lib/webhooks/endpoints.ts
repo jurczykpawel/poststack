@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { webhookEndpoints } from "@/db/schema";
-import { encryptString, decryptString } from "@/lib/crypto";
+import { encryptString, decryptString, openStoredText } from "@/lib/crypto";
 import { assertValidHeaderMap, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 import { ApiError } from "@/lib/api/response";
 import { isKnownEventType } from "@/lib/events";
@@ -28,6 +28,7 @@ function newSecret(): string {
 function decryptEndpoint(row: typeof webhookEndpoints.$inferSelect): WebhookEndpoint {
   return {
     ...row,
+    url: openStoredText(row.url, [`ws:${row.workspace_id}`, "webhook_endpoints.url", row.id]),
     secret: decryptString(row.secret, [`ws:${row.workspace_id}`, "webhook_endpoints.secret", row.id]),
     secret_secondary: row.secret_secondary && row.secret_secondary_expires_at && row.secret_secondary_expires_at.getTime() > Date.now() ? decryptString(row.secret_secondary, [`ws:${row.workspace_id}`, "webhook_endpoints.secret_secondary", row.id]) : null,
     headers: decryptHeaderMap(row.custom_headers_encrypted, [`ws:${row.workspace_id}`, "webhook_endpoints.custom_headers_encrypted", row.id]),
