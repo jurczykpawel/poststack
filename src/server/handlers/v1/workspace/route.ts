@@ -21,14 +21,17 @@ export async function GET(request: Request) {
   return ok(workspace);
 }
 
+export const WORKSPACE_NAME_MAX = 100;
+
 const patchSchema = z.object({
+  name: z.string().trim().min(1, "Workspace name is required").max(WORKSPACE_NAME_MAX).optional(),
   // null = keep messages forever (retention off). Bounded (the dashboard enforces the same ceiling):
   // an unbounded value would push the retention cron's cutoff Date out of range and throw, and the
   // cron loops every workspace — so a huge value here would DoS retention for all tenants.
-  message_retention_days: z.number().int().min(1).max(MAX_RETENTION_DAYS).nullable(),
-});
+  message_retention_days: z.number().int().min(1).max(MAX_RETENTION_DAYS).nullable().optional(),
+}).refine((d) => d.name !== undefined || d.message_retention_days !== undefined, { message: "Provide name or message_retention_days" });
 
-// PATCH /api/v1/workspace — update workspace settings (DATA1: retention policy).
+// PATCH /api/v1/workspace — update workspace settings: name and/or retention policy (DATA1).
 export async function PATCH(request: Request) {
   const auth = await authenticateWithScope(request, "settings:write");
   if (!auth) return ApiErrors.unauthorized();
@@ -41,7 +44,7 @@ export async function PATCH(request: Request) {
 
   const [updated] = await db
     .update(workspaces)
-    .set({ message_retention_days: parsed.data.message_retention_days })
+    .set(parsed.data)
     .where(eq(workspaces.id, auth.workspaceId))
     .returning({ id: workspaces.id, name: workspaces.name, message_retention_days: workspaces.message_retention_days });
   return ok(updated);

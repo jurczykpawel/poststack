@@ -1749,8 +1749,9 @@ export const openApiSpec = {
       patch: {
         ...requiresScope("settings:write"),
         tags: ["Workspace"],
-        summary: "Update workspace settings (e.g. message_retention_days)",
-        requestBody: { content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" }, message_retention_days: { type: "integer", minimum: 1, nullable: true } } } } } },
+        summary: "Update workspace settings: name and/or message_retention_days",
+        description: "Send at least one field; only the fields sent are changed. name is trimmed (1–100 characters). message_retention_days null keeps messages forever.",
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", minProperties: 1, properties: { name: { type: "string", minLength: 1, maxLength: 100 }, message_retention_days: { type: ["integer", "null"], minimum: 1 } } } } } },
         responses: {
           "200": { description: "Updated" },
           "401": { $ref: "#/components/responses/Unauthorized" },

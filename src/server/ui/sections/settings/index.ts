@@ -11,6 +11,8 @@ import { registerApiKeySettings } from "./api-keys";
 import { registerAiSettings } from "./ai";
 import { registerIntegrationSettings } from "./integrations";
 import { registerLicenseSettings } from "./license";
+import * as workspaceSettings from "@/server/handlers/v1/workspace/route";
+import { formErrorText } from "../../components/form-error";
 
 /** UXFLOW1 stage 7: Settings as separate addresses (shell.ts draws the top tabs). */
 export function registerSettings(app: Hono, guard: MiddlewareHandler, jsonReq: (c: Context, body: unknown) => Request): void {
@@ -24,7 +26,17 @@ export function registerSettings(app: Hono, guard: MiddlewareHandler, jsonReq: (
   app.get("/settings/account", guard, async (c) => {
     const a = await settingsAuth(c);
     if (!a) return c.redirect("/login");
+    const workspace = await db.query.workspaces.findFirst({ where: eq(workspaces.id, a.workspaceId), columns: { name: true } });
     return settingsPage(c, a, "/settings/account", html`<section class="section">
+      <h2>Workspace name</h2>
+      <p class="muted" style="margin-bottom:1rem">Shown in the workspace switcher and to the instance operator.</p>
+      <form hx-post="/settings/workspace" hx-ext="json-enc" hx-target="#workspace-msg" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]" class="stack" style="max-width:24rem">
+        <div><label class="label" for="workspace-name">Workspace name</label><input class="input" id="workspace-name" name="name" value="${workspace?.name ?? ""}" maxlength="${workspaceSettings.WORKSPACE_NAME_MAX}" required /></div>
+        <div class="row"><button class="btn btn-primary" type="submit">Save name</button></div>
+      </form>
+      <p id="workspace-msg" class="muted" role="status" style="margin-top:.5rem"></p>
+    </section>
+    <section class="section">
       <h2>Change password</h2>
       <form hx-post="/settings/password" hx-ext="json-enc" hx-target="#password-msg" hx-swap="innerHTML" class="stack" style="max-width:24rem">
         <div><label class="label">Current password</label><input class="input" type="password" name="current_password" autocomplete="current-password" required /></div>
@@ -60,6 +72,15 @@ export function registerSettings(app: Hono, guard: MiddlewareHandler, jsonReq: (
               without bound. Set a value (≥ 30 days) to keep the database small.`}
       </p>
     </section>`);
+  });
+
+  app.post("/settings/workspace", guard, async (c) => {
+    const a = await settingsAuth(c);
+    if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
+    const form = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const res = await workspaceSettings.PATCH(jsonReq(c, { name: typeof form.name === "string" ? form.name : "" }));
+    if (res.ok) return c.html(html`<span style="color:var(--ok-text)">Saved.</span>`);
+    return c.html(html`<span class="error">${formErrorText(await res.json().catch(() => ({})), "Could not save the workspace name.")}</span>`);
   });
 
   app.post("/settings/password", guard, async (c) => {

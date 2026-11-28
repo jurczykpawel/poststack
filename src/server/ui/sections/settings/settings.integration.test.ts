@@ -152,6 +152,21 @@ describe("API keys page", () => {
   });
 });
 
+describe("Workspace name", () => {
+  it("shows the current name and saves a new one from Account settings", async () => {
+    if (!TEST_DB) return;
+    const page = await text("/settings/account");
+    expect(page).toContain("Workspace name");
+    expect(page).toMatch(/name="name"[^>]*value="Settings"/);
+    const saved = await postJson("/settings/workspace", { name: "  Agency client A " });
+    expect(await saved.text()).toContain("Saved.");
+    expect((await db.query.workspaces.findFirst({ where: eq(s.workspaces.id, WS), columns: { name: true } }))?.name).toBe("Agency client A");
+    const empty = await postJson("/settings/workspace", { name: "  " });
+    expect(await empty.text()).toMatch(/name/i);
+    expect((await db.query.workspaces.findFirst({ where: eq(s.workspaces.id, WS), columns: { name: true } }))?.name).toBe("Agency client A");
+  });
+});
+
 describe("Integrations", () => {
   it("lists every service with its state, and opens one service as steps", async () => {
     if (!TEST_DB) return;
