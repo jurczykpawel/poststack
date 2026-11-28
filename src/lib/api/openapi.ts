@@ -1964,7 +1964,7 @@ export const openApiSpec = {
           "201": { description: "Created (includes the signing secret once)", content: { "application/json": { schema: { type: "object", properties: { data: { $ref: "#/components/schemas/WebhookEndpoint" }, error: { type: "null" } } } } } },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
-          "422": { description: "Validation error (bad URL or unknown event type)" },
+          "422": { description: "Validation error: bad URL, unknown event type, or a private, loopback, CGNAT or reserved address the instance does not deliver to (private targets need WEBHOOK_ALLOW_PRIVATE_TARGETS on self-host)" },
         },
       },
     },

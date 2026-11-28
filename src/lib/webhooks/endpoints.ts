@@ -6,7 +6,7 @@ import { encryptString, decryptString, openStoredText } from "@/lib/crypto";
 import { assertValidHeaderMap, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 import { ApiError } from "@/lib/api/response";
 import { isKnownEventType } from "@/lib/events";
-import { classifyIp } from "@/lib/net/ip-classify";
+import { webhookUrlError } from "@/lib/webhooks/safe-target";
 
 export type { HeaderMap };
 // Adds the decrypted `headers` map alongside the raw (ciphertext) `custom_headers_encrypted` column —
@@ -36,17 +36,11 @@ function decryptEndpoint(row: typeof webhookEndpoints.$inferSelect): WebhookEndp
 }
 
 /**
- * http/https + parseable. Throws ApiError(invalid_request) otherwise.
- *
- * Create-time validation is intentionally LIGHT — no DNS resolution — so a transient-DNS,
- * not-yet-live, or internal-with-flag endpoint is not rejected up front. The AUTHORITATIVE SSRF
- * guard runs at delivery (DNS-resolved + pinned, secure-by-default). The one exception: if the host
- * is a literal IP in a never-allowed range (cloud-metadata/link-local, unspecified, or multicast),
- * reject immediately for clear UX feedback. A plain hostname classifies as "unknown" (not an IP) and
- * is always allowed here; `private`/`loopback`/`cgnat` literals stay permissive (allowed-with-flag at
- * delivery).
+ * http/https + parseable, and the same address policy as delivery (secure-by-default; private,
+ * loopback and CGNAT targets only with WEBHOOK_ALLOW_PRIVATE_TARGETS). Hostnames are not resolved
+ * here, so a not-yet-live endpoint can be saved; delivery re-checks the resolved address.
  */
-function assertValidUrl(url: string): void {
+async function assertValidUrl(url: string): Promise<void> {
   if (url.includes("\0")) throw new ApiError("invalid_request", "Endpoint URL must not contain NUL characters.", 422);
   let parsed: URL;
   try {
@@ -57,10 +51,8 @@ function assertValidUrl(url: string): void {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new ApiError("invalid_request", "Endpoint URL must be http or https", 422);
   }
-  const host = parsed.hostname.replace(/^\[/, "").replace(/\]$/, ""); // strip IPv6 literal brackets
-  const category = classifyIp(host);
-  if (category === "link_local" || category === "unspecified" || category === "multicast") {
-    throw new ApiError("invalid_request", "Endpoint URL points at a blocked address", 422);
+  if (await webhookUrlError(url)) {
+    throw new ApiError("invalid_request", "Endpoint URL points at a private, local or reserved address, which this instance does not deliver to", 422);
   }
 }
 
@@ -79,7 +71,7 @@ export async function createEndpoint(
 ): Promise<WebhookEndpoint> {
   const eventTypes = input.eventTypes ?? [];
   assertValidHeaderMap(input.headers);
-  assertValidUrl(input.url);
+  await assertValidUrl(input.url);
   assertValidEventTypes(eventTypes);
   const [row] = await db
     .insert(webhookEndpoints)
@@ -133,7 +125,7 @@ export async function updateEndpoint(
   assertValidHeaderMap(patch.headers);
   const set: Partial<typeof webhookEndpoints.$inferInsert> = {};
   if (patch.url !== undefined) {
-    assertValidUrl(patch.url);
+    await assertValidUrl(patch.url);
     set.url = patch.url;
   }
   if (patch.eventTypes !== undefined) {

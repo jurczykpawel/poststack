@@ -923,6 +923,20 @@ describe("settings — Meta App config + alert webhook UI", () => {
     },
   );
 
+  it("rejects an alert webhook on a local or private address without saving", async () => {
+    if (!TEST_DB) return;
+    await db.delete(s.alertWebhooks).where(eq(s.alertWebhooks.workspace_id, WS));
+    for (const url of ["https://127.0.0.1/hook", "https://localhost/hook", "https://10.0.0.8/hook"]) {
+      const res = await app.request("/settings/alert-webhook", {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ url, enabled: "true", extra: "{}" }),
+      });
+      expect(await res.text()).toMatch(/private, local or reserved/);
+    }
+    expect(await db.query.alertWebhooks.findFirst({ where: eq(s.alertWebhooks.workspace_id, WS) })).toBeUndefined();
+  });
+
   it("rejects invalid extra-fields JSON without saving", async () => {
     if (!TEST_DB) return;
     await db.delete(s.alertWebhooks).where(eq(s.alertWebhooks.workspace_id, WS));

@@ -175,6 +175,27 @@ describe.skipIf(!TEST_DB)("webhook endpoint service", () => {
     expect(ep.url).toBe("https://1.2.3.4/lit");
   });
 
+  it.each(["https://127.0.0.1/x", "https://localhost/x", "https://app.localhost/x", "https://10.1.2.3/h", "https://192.168.1.5/h", "https://100.64.0.1/h", "http://[::1]/x"])(
+    "rejects %s while this instance does not deliver to private or local addresses",
+    async (url) => {
+      await expect(svc.createEndpoint(WS, { url })).rejects.toMatchObject({ status: 422, message: expect.stringMatching(/private|local/i) });
+      const ep = await svc.createEndpoint(WS, { url: "https://hook.example.com/ok" });
+      await expect(svc.updateEndpoint(WS, ep.id, { url })).rejects.toMatchObject({ status: 422 });
+    },
+  );
+
+  it("accepts a private address when the instance allows private webhook targets", async () => {
+    const { env } = await import("@/lib/env");
+    const previous = env.WEBHOOK_ALLOW_PRIVATE_TARGETS;
+    env.WEBHOOK_ALLOW_PRIVATE_TARGETS = true;
+    try {
+      expect((await svc.createEndpoint(WS, { url: "http://10.1.2.3:5678/n8n" })).url).toBe("http://10.1.2.3:5678/n8n");
+      await expect(svc.createEndpoint(WS, { url: "http://169.254.169.254/x" })).rejects.toBeInstanceOf(ApiError);
+    } finally {
+      env.WEBHOOK_ALLOW_PRIVATE_TARGETS = previous;
+    }
+  });
+
   it("updateEndpoint rejects a literal link-local target", async () => {
     const ep = await svc.createEndpoint(WS, { url: "https://hook.example.com/upd" });
     await expect(svc.updateEndpoint(WS, ep.id, { url: "http://169.254.169.254/x" })).rejects.toBeInstanceOf(ApiError);
