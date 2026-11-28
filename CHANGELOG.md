@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.10] - 2026-11-29
+
 ### Fixed
 - Outbound webhook URLs, alert webhook URLs and Telegram channel secrets stored in the versioned format by a newer release are read correctly, so moving back to this version keeps webhooks and Telegram working.
 - Media: deleting the id returned by a URL upload removes the file from the library and storage (when nothing else uses it), with the same protection for posts that still need it.
