@@ -136,14 +136,18 @@ describe("API keys page", () => {
     if (!TEST_DB) return;
     const gate = await import("@/lib/license/gate");
     await db.insert(s.apiKeys).values({ workspace_id: WS, name: "Zapier", key_hash: `h-paused-${Date.now()}`, key_prefix: "sk_live_pause" });
+    await db.insert(s.apiKeys).values({ workspace_id: WS, name: "Old export", key_hash: `h-expired-${Date.now()}`, key_prefix: "sk_live_expir", expires_at: new Date(Date.now() - 86_400_000) });
     await db.delete(s.instanceLicense);
     gate.invalidateLicenseCache();
     try {
       const body = await text("/settings/api-keys");
       expect(body).toContain("API access is a PRO feature");
       expect(body).toContain("Zapier");
-      expect(body).toContain("Paused — requires PRO");
-      expect(body).not.toContain("Expired");
+      const row = (name: string) => body.split('<div class="key-row">').find((r) => r.includes(`<div class="key-name">${name}</div>`)) ?? "";
+      expect(row("Zapier")).toContain("Paused — requires PRO");
+      expect(row("Zapier")).not.toContain("Expired");
+      expect(row("Old export")).toContain("Expired");
+      expect(row("Old export")).not.toContain("Paused");
       expect(body).not.toContain(" Create API key</button>");
       expect(body).toMatch(/hx-delete="\/settings\/api-keys\/[0-9a-f-]{36}"/);
     } finally {

@@ -38,9 +38,11 @@ function scopeSummary(scopes: string[] | null): string {
 }
 
 function keyState(k: KeyRow, paused: boolean): Html | string {
+  const expired = k.expires_at !== null && new Date(k.expires_at).getTime() <= Date.now();
+  if (expired) return html`<br />Expired ${localTime(new Date(k.expires_at!))}`;
   if (paused) return html`<br /><span class="badge tone-warn">Paused — requires PRO</span>`;
   if (!k.expires_at) return "";
-  return html`<br />${new Date(k.expires_at).getTime() <= Date.now() ? "Expired" : "Expires"} ${localTime(new Date(k.expires_at))}`;
+  return html`<br />Expires ${localTime(new Date(k.expires_at))}`;
 }
 
 function renderKeys(keys: KeyRow[], error?: string, paused = false): Html {
