@@ -11,7 +11,8 @@ import { buildCaption } from "@/lib/content/publish";
 import { enqueueIngest } from "@/lib/media/async-ingest";
 
 export async function validateComposeCarousel(input: ComposeInput, workspaceId: string) {
-  const urls = input.mediaUrls ?? [input.mediaUrl];
+  const urls = (input.mediaUrls ?? [input.mediaUrl]).filter(Boolean);
+  if (!urls.length) return;
   // A single TikTok photo also needs the verified-domain check before anything is created.
   const format = urls.length < 2 && input.contentType !== "carousel" ? "image" : "carousel";
   if (format === "image" && (input.contentType !== "image" || !input.posts.some(p => p.platform === "tiktok"))) return;

@@ -445,7 +445,7 @@ interface ComposeState {
   sel: Record<string, { on: boolean; override: string; autoStory?: boolean; autoStoryMode?: string }>;
   tt: { mode: string; privacy: string; disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean;
     consent: boolean; consentKey: string; allowDuet: boolean; videoDurationSec: number };
-  onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean;
+  onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean; blockers(): string[];
   captionFor(platform: string): string; buildPayload(): { language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
 }
 async function composeState(): Promise<ComposeState> {
@@ -642,3 +642,46 @@ it.each([
   expect((await res.text()).toLowerCase()).toContain(field);
   expect(await count()).toEqual(before);
 });
+
+it("saves a draft with only a brand and a title, and names what publishing still needs", async () => {
+  const c = await composeState();
+  c.brand = "techskills.academy"; c.onBrandChange();
+  for (const key of Object.keys(c.sel)) c.sel[key].on = false;
+  c.title = "Idea for next week"; c.publishMode = "draft";
+  expect(c.blockers()).toEqual([]);
+  expect(c.canSubmit()).toBe(true);
+  expect(c.buildPayload().posts).toEqual([]);
+  c.publishMode = "now";
+  expect(c.canSubmit()).toBe(false);
+  expect(c.blockers()).toEqual(expect.arrayContaining(["Add media", "Choose at least one channel"]));
+  c.publishMode = "schedule";
+  expect(c.blockers()).toEqual(expect.arrayContaining(["Add media", "Choose at least one channel", "Pick a date and time"]));
+});
+
+describe("Compose drafts without channels or media", () => {
+  const send = (payload: unknown) => app.request("/compose", {
+    method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ payload: JSON.stringify(payload) }),
+  });
+
+  it("stores a draft with no channel and no media and opens it", async () => {
+    if (!TEST_DB) return;
+    const res = await send({ brand: "techskills.academy", title: "Rough idea", mediaUrl: "", posts: [], publish: { mode: "draft" } });
+    expect(res.status).toBe(303);
+    const id = res.headers.get("location")!.split("/").pop()!;
+    const row = await db.query.content.findFirst({ where: eq(content.id, id) });
+    expect(row).toMatchObject({ status: "draft", title: "Rough idea" });
+    expect(await db.query.posts.findMany({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.content_id, id)) })).toEqual([]);
+    expect((await app.request(`/content/${id}`, { headers: { cookie } })).status).toBe(200);
+  });
+
+  it("explains what is missing when publishing without a channel or media", async () => {
+    if (!TEST_DB) return;
+    const res = await send({ brand: "techskills.academy", title: "Too early", mediaUrl: "", posts: [], publish: { mode: "now" } });
+    expect(res.status).toBe(422);
+    const page = await res.text();
+    expect(page).toContain("Choose at least one channel");
+    expect(page).toContain("Add media");
+  });
+});
+

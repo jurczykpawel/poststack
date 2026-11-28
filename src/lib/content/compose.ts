@@ -37,16 +37,13 @@ export function isVideoMedia(mediaUrl: string, contentType?: string): boolean {
 
 /**
  * Author a new content item + one editorial post per selected platform, in a workspace. Authoring
- * only — no publish. Produces rows identical to the importer's, so the publish cockpit resolves each
+ * only — no publish. A draft may have no media and no platforms yet; the caller validates per mode. Produces rows identical to the importer's, so the publish cockpit resolves each
  * platform's channel from the brand with zero extra wiring.
  */
 export async function composeContent(input: ComposeInput, workspaceId: string): Promise<{ contentId: string; postIds: string[] }> {
   if (!input.brand?.trim()) throw new Error("brand is required");
   if (!input.title?.trim()) throw new Error("title is required");
-  if (!input.mediaUrl?.trim() && input.contentType !== "article") throw new Error("mediaUrl is required");
-  if (!input.posts?.length) throw new Error("at least one platform is required");
-
-  const urls = input.mediaUrls ?? [input.mediaUrl];
+  const urls = (input.mediaUrls ?? [input.mediaUrl]).filter(Boolean);
   const carousel = urls.length > 1 || input.contentType === "carousel";
   const video = isVideoMedia(input.mediaUrl, input.contentType);
 
@@ -57,7 +54,7 @@ export async function composeContent(input: ComposeInput, workspaceId: string): 
       profile: input.brand.trim(),
       baseDescription: input.baseDescription,
       baseHashtags: input.baseHashtags,
-      mediaUrls: carousel ? urls : [input.mediaUrl, ...(input.coverUrl ? [input.coverUrl] : [])],
+      mediaUrls: carousel ? urls : [input.mediaUrl, input.coverUrl].filter((url): url is string => !!url),
       status: "draft",
     },
     workspaceId,
@@ -75,7 +72,7 @@ export async function composeContent(input: ComposeInput, workspaceId: string): 
         ...(input.contentType === "article" ? { articleUrl: input.articleUrl, title: input.title } : {}),
         description: p.description?.trim() || input.baseDescription,
         hashtags: p.hashtags?.trim() || input.baseHashtags,
-        ...(carousel ? { mediaUrls: urls } : video ? { videoUrl: input.mediaUrl } : { mediaUrl: input.mediaUrl }),
+        ...(carousel ? { mediaUrls: urls } : !input.mediaUrl ? {} : video ? { videoUrl: input.mediaUrl } : { mediaUrl: input.mediaUrl }),
         coverUrl: input.coverUrl,
         status: "planned",
         // COMPOSE2: per-post automation. Omit when absent so the column stays NULL (inherit default);

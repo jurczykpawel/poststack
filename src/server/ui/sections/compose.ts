@@ -40,6 +40,9 @@ const CONTENT_TYPES = [
   ["carousel", "Carousel"],
 ] as const;
 
+const ADD_MEDIA_MSG = "Add media";
+const CHOOSE_CHANNEL_MSG = "Choose at least one channel";
+
 const composeSchema = z.object({
   brand: z.string().trim().min(1, "Brand is required.").max(LIMITS.line),
   title: z.string().trim().min(1, "Title is required.").max(LIMITS.name),
@@ -67,7 +70,6 @@ const composeSchema = z.object({
         autoReply: autoReplyInput.optional(),
       }),
     )
-    .min(1)
     .refine((posts) => new Set(posts.map((p) => p.platform)).size === posts.length, "Choose each platform once"),
   publish: z.discriminatedUnion("mode", [
     z.object({ mode: z.enum(["draft", "now"]).optional(), at: z.string().max(40).optional() }),
@@ -77,11 +79,13 @@ const composeSchema = z.object({
     }),
   ]).optional(),
 }).superRefine((input, ctx) => {
+  const draft = (input.publish?.mode ?? "draft") === "draft";
+  if (!draft && !input.posts.length) ctx.addIssue({ code: "custom", path: ["posts"], message: CHOOSE_CHANNEL_MSG });
   if (input.contentType === "article") {
     if (!input.articleUrl) ctx.addIssue({ code: "custom", path: ["articleUrl"], message: "Article URL is required" });
     if (input.posts.some(p => p.platform !== "linkedin")) ctx.addIssue({ code: "custom", path: ["posts"], message: "Articles require LinkedIn" });
     if ((input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Article allows one thumbnail" });
-  } else if (!input.mediaUrl) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: MEDIA_URL_MSG });
+  } else if (!input.mediaUrl && !draft) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: ADD_MEDIA_MSG });
   if (input.contentType === "story" && (input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Story allows one image or video" });
   if (input.contentType === "story" && input.posts.some(p => !["facebook", "instagram"].includes(p.platform))) ctx.addIssue({ code: "custom", path: ["posts"], message: "Stories require Facebook or Instagram" });
 });
@@ -309,17 +313,26 @@ function composeScript(): Html {
           if (this.canAutoReply(p)) l.push("comment\\u2192DM");
           return l.join(" \\u00b7 ");
         },
-        canSubmit() {
-          if (this.mediaBusy || this.selectedPlatforms().some(p => this.carouselNotice(p))) return false;
-          if (this.type === "carousel" && this.allMedia().length < 2) return false;
-          if (this.isOn("youtube") && !this.yt.valid(this.publishMode !== "draft")) return false;
+        blockers() {
+          var b = [], draft = this.publishMode === "draft", sp = this.selectedPlatforms(), media = this.allMedia();
+          if (!this.brand) b.push("Choose a brand");
+          if (!this.title.trim()) b.push("Add a title");
+          if (this.mediaBusy) b.push("Wait for the media upload to finish");
+          if (!draft && this.type !== "article" && !this.mediaUrl.trim()) b.push("Add media");
+          if (!draft && !sp.length) b.push("Choose at least one channel");
+          if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
+          if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
+          if (this.type === "carousel" && media.length && media.length < 2) b.push("Add at least two media items for a carousel");
+          if (this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
           if (this.isOn("tiktok")) {
-            if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) return false;
-            if (this.publishMode !== "draft" && (!this.tt.valid || !this.tt.consent || this.tt.consentKey !== this.tiktokConsentKey())) return false;
+            if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
+            if (!draft && (!this.tt.valid || !this.tt.consent || this.tt.consentKey !== this.tiktokConsentKey())) b.push("Confirm the TikTok settings");
           }
-          if (this.type === "article" && (!this.articleUrl.trim() || this.selectedPlatforms().some(p => p.platform !== "linkedin") || this.allMedia().length > 1)) return false;
-          if (this.type === "story" && this.selectedPlatforms().some(p => !["facebook", "instagram"].includes(p.platform))) return false;
-          return !!(this.brand && this.title.trim() && (this.type === "article" || this.mediaUrl.trim()) && this.selectedPlatforms().length && (this.publishMode !== "schedule" || this.scheduleAt)); },
+          if (this.type === "article" && (!this.articleUrl.trim() || sp.some(p => p.platform !== "linkedin") || media.length > 1)) b.push("An article needs its URL, LinkedIn only and at most one thumbnail");
+          if (this.type === "story" && sp.some(p => !["facebook", "instagram"].includes(p.platform))) b.push("Stories go to Facebook or Instagram only");
+          return b;
+        },
+        canSubmit() { return !this.blockers().length; },
         buildPayload() {
           return {
             articleUrl: this.type === "article" ? this.articleUrl.trim() : undefined,
@@ -578,7 +591,8 @@ async function composePage(
               <label class="when">${icon("clock", "ico", 15)}<input type="datetime-local" x-model="scheduleAt" :min="minAt()" /></label>
             </template>
             <span class="pubbar-grow"></span>
-            <button class="btn btn-primary" type="submit" x-bind:disabled="!canSubmit()"><span x-text="submitLabel()"></span>${icon("chevron", "ico", 14)}</button>
+            <button class="btn btn-primary" type="submit" x-bind:disabled="!canSubmit()" aria-describedby="compose-blockers"><span x-text="submitLabel()"></span>${icon("chevron", "ico", 14)}</button>
+            <p class="muted compose-blockers" id="compose-blockers" role="status" x-show="blockers().length" x-text="'Still needed: ' + blockers().join(' · ')" x-cloak></p>
           </div>
         </form>
 
@@ -643,7 +657,7 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
       const issues = result.error.issues;
       const fixable = issues.every((issue) => {
         const field = issue.path.filter((part) => typeof part === "string").join(".");
-        if (field === "publish.at" || issue.code === "too_big" || issue.message === MEDIA_URL_MSG) return true;
+        if (field === "publish.at" || issue.code === "too_big" || issue.code === "custom" || issue.message === MEDIA_URL_MSG) return true;
         if (issue.code === "too_small") return field === "title" || field === "brand";
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });
