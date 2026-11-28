@@ -180,10 +180,14 @@ export function listReadyMedia(workspaceId: string) {
   return db.query.media.findMany({ where: and(eq(media.workspace_id, workspaceId), eq(media.status, "ready"), isNull(media.canonical_id)), orderBy: [desc(media.created_at), desc(media.id)], limit: 100, columns: { id: true, url: true, kind: true } });
 }
 
-export async function deleteMedia(id: string, deps: { storage: Storage }, workspaceId: string) {
+export async function deleteMedia(requestedId: string, deps: { storage: Storage }, workspaceId: string) {
   const scope = eq(media.workspace_id, workspaceId);
-  const target = and(scope, eq(media.id, id));
   return db.transaction(async tx => {
+    const requested = await tx.query.media.findFirst({ where: and(scope, eq(media.id, requestedId)), columns: { canonical_id: true } });
+    if (!requested) throw new ApiError("not_found", "Media not found", 404);
+    // An upload id that deduplicated to stored bytes stands for that file in the library.
+    const id = requested.canonical_id ?? requestedId;
+    const target = and(scope, eq(media.id, id));
     const existing = await tx.query.media.findFirst({ where: target, columns: { storage_key: true } });
     if (!existing) throw new ApiError("not_found", "Media not found", 404);
     if (existing.storage_key) await lockBlob(tx, existing.storage_key);
@@ -192,8 +196,9 @@ export async function deleteMedia(id: string, deps: { storage: Storage }, worksp
       .where(and(scope, or(eq(media.id, id), eq(media.canonical_id, id)))).orderBy(media.id).for("update");
     const row = related.find(m => m.id === id);
     if (!row) throw new ApiError("not_found", "Media not found", 404);
+    if (row.canonical_id) throw new ApiError("conflict", "Media finished ingesting during deletion. Retry the request.", 409);
     const ids = sql.param(related.map(m => m.id));
-    const url = row.canonical_id ? null : row.url || null;
+    const url = row.url || null;
     const pullUrlFormats = channels.platform.enumValues.filter(isPublishablePlatform).flatMap(platform =>
       getProviderForPlatform(platform).capabilities(platform)
         .filter(cap => cap.mediaIngestion === "pull_url" && cap.media.max > 0)
@@ -250,7 +255,7 @@ export async function deleteMedia(id: string, deps: { storage: Storage }, worksp
     if (row.status === "ingesting") throw new ApiError("conflict", "Wait for media ingestion to finish before deleting it.", 409);
 
     await tx.delete(media).where(target);
-    if (!row.storage_key || row.canonical_id) return;
+    if (!row.storage_key) return;
     // Object ownership spans workspaces. Only this workspace's media rows are removed.
     const refs = await tx.select({ found: sql`1` }).from(media).where(eq(media.storage_key, row.storage_key))
       .unionAll(tx.select({ found: sql`1` }).from(postPreviews).where(or(

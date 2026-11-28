@@ -292,6 +292,48 @@ const storeVideo = async () => {
 };
 
 describe("DELETE /api/v1/media/:id", () => {
+  const uploadByUrl = async (url: string) => {
+    vi.stubGlobal("fetch", async () => new Response(mp4, { headers: { "content-type": "video/mp4" } }));
+    const waiting = app.request("/api/v1/media?wait=true", { method: "POST", headers: auth, body: JSON.stringify({ url }) });
+    await expect.poll(async () => (await db.query.media.findMany()).some(m => m.source_url === url)).toBe(true);
+    await drain();
+    const response = await waiting;
+    expect(response.status).toBe(201);
+    return (await response.json()).data as { id: string; storageKey: string; url: string };
+  };
+  const listed = async () => (await (await app.request("/api/v1/media", { headers: { authorization: `Bearer ${WRITE_KEY}` } })).json()).data as { id: string; url: string }[];
+
+  it("deletes the listed file when the client deletes the id returned by a URL upload", async () => {
+    const handle = await uploadByUrl("https://example.com/handle-delete.mp4");
+    expect((await listed()).map(m => m.url)).toEqual([handle.url]);
+    const response = await remove(handle.id);
+    expect(response.status).toBe(200);
+    expect(await listed()).toEqual([]);
+    expect((await get(handle.id)).status).toBe(404);
+    expect(await db.query.media.findMany({ where: eq(schema.media.workspace_id, WS) })).toEqual([]);
+    expect((await getStorage().head(handle.storageKey)).exists).toBe(false);
+  });
+
+  it("keeps the file when a scheduled post uses it and the client deletes the upload id", async () => {
+    const handle = await uploadByUrl("https://example.com/handle-in-use.mp4");
+    const [canonical] = await listed();
+    const [channel] = await db.insert(schema.channels).values({
+      workspace_id: WS, platform: "facebook", platform_id: "media-handle", token_encrypted: "fixture", webhook_secret: "fixture",
+    }).returning();
+    try {
+      await db.insert(schema.deliveries).values({
+        workspace_id: WS, channel_id: channel.id, format: "reel", scheduled_at: new Date(),
+        payload: { format: "reel", media: [{ mediaId: canonical.id }] },
+      });
+      const blocked = await remove(handle.id);
+      expect(blocked.status).toBe(409);
+      expect((await get(handle.id)).status).toBe(200);
+      expect((await getStorage().head(handle.storageKey)).exists).toBe(true);
+    } finally {
+      await db.delete(schema.channels).where(eq(schema.channels.id, channel.id));
+    }
+  });
+
   it("deletes the object and releases the workspace's registered bytes", async () => {
     const stored = await storeVideo();
     const bytes = async () => (await db.query.media.findMany({ where: eq(schema.media.workspace_id, WS) }))
