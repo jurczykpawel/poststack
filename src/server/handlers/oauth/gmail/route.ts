@@ -3,6 +3,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { generateOAuthState, OAUTH_FLOWS } from "@/lib/oauth/state";
 import { env } from "@/lib/env";
 import { ApiErrors } from "@/lib/api/response";
+import { resolveGoogleApp } from "@/lib/platforms/google-oauth";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,10 @@ export async function GET(request: Request) {
   const auth = await authenticateSession(request).catch(() => null);
   if (!auth) return ApiErrors.unauthorized();
 
+  const app = await resolveGoogleApp("");
+  if (!app.clientId || !app.clientSecret) {
+    return new Response(null, { status: 302, headers: { Location: "/channels?error=gmail_not_configured" } });
+  }
   const { state, setCookie } = generateOAuthState(auth, OAUTH_FLOWS.gmail);
   const provider = getProvider("gmail");
   const redirectUri = `${env.APP_URL}/api/oauth/gmail/callback`;

@@ -384,6 +384,7 @@ const CHANNEL_ERRORS: Record<string, string> = {
   no_gmail_accounts: "No Gmail account was returned. Check access and try again.",
   yt_no_refresh: "YouTube did not grant offline access. Reconnect and approve the requested access.",
   youtube_not_configured: "YouTube isn’t configured on this instance. Ask the instance administrator to set it up.",
+  gmail_not_configured: "Gmail isn’t configured on this instance. Ask the instance administrator to set it up.",
   yt_no_channel: "No YouTube channel was found for this Google account.",
   oauth_failed: "Connection failed. Please try again.",
   scope_unavailable: "The provider's app does not allow the requested permissions. For LinkedIn Company Pages, add the Community Management API product to the LinkedIn app, or connect your profile instead.",

@@ -1,11 +1,12 @@
-import { env } from "@/lib/env";
+import { getConfig } from "@/lib/settings/config";
 import type { TokenData } from "@/lib/platforms/base";
 
 export interface GoogleApp { clientId: string; clientSecret: string }
 
 export async function resolveGoogleApp(_workspaceId: string): Promise<GoogleApp> {
-  // SEAM (RESELLER1): v1 instance-level env; later per-workspace creds.
-  return { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
+  // SEAM (RESELLER1): v1 instance-level settings (env fallback); later per-workspace creds.
+  const [clientId, clientSecret] = await Promise.all([getConfig("GOOGLE_CLIENT_ID"), getConfig("GOOGLE_CLIENT_SECRET")]);
+  return { clientId, clientSecret };
 }
 
 export function buildGoogleAuthUrl(app: GoogleApp, redirectUri: string, state: string, scopes: string[]): string {
