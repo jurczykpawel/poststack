@@ -657,7 +657,7 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
       const issues = result.error.issues;
       const fixable = issues.every((issue) => {
         const field = issue.path.filter((part) => typeof part === "string").join(".");
-        if (field === "publish.at" || issue.code === "too_big" || issue.code === "custom" || issue.message === MEDIA_URL_MSG) return true;
+        if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, CHOOSE_CHANNEL_MSG].includes(issue.message)) return true;
         if (issue.code === "too_small") return field === "title" || field === "brand";
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });
