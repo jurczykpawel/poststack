@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 
 // Media/provider fetches now connect over the net core's node:http(s) pinned connector (NOT global
@@ -78,6 +79,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await licenseInstance("pro");
   await db.delete(schema.posts).where(eq(schema.posts.workspace_id, WS));
   await db.delete(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS));
   await db.delete(schema.content).where(eq(schema.content.workspace_id, WS));

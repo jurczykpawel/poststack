@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { Server, WebStandardStreamableHTTPServerTransport, type CallToolResult, type Tool } from "@modelcontextprotocol/server";
 import { authenticate } from "@/lib/auth";
+import { ProRequiredError } from "@/lib/license/gate";
 import { BRAND } from "@/lib/brand";
 import { openApiSpec } from "@/lib/api/openapi";
 import { APP_VERSION } from "@/lib/telemetry/collect";
@@ -59,7 +60,13 @@ export function mcpRoutes(app: Hono): Hono {
     if (c.req.method !== "POST") return c.body(null, 405, { Allow: "POST" });
     // API keys only — a dashboard session cookie must not drive an agent.
     if (!c.req.header("authorization")?.startsWith(`Bearer ${BRAND.idPrefix}`)) return unauthorized();
-    const auth = await authenticate(c.req.raw).catch(() => null);
+    let auth;
+    try {
+      auth = await authenticate(c.req.raw);
+    } catch (e) {
+      if (e instanceof ProRequiredError) return Response.json({ jsonrpc: "2.0", error: { code: -32002, message: e.message }, id: null }, { status: 402 });
+      throw e;
+    }
     if (auth?.authMethod !== "api_key") return unauthorized();
 
     const allowed = OPERATIONS.filter((op) => scopeAllows(auth.scopes, op.scope));

@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { and, eq } from "drizzle-orm";
@@ -37,6 +38,7 @@ beforeEach(async () => {
   await db.insert(s.apiKeys).values({
     workspace_id: WS, name: "k", key_hash: KEY_HASH, key_prefix: "sk_live_auth", scopes: ["channels:read", "contacts:read"],
   });
+  await licenseInstance("pro");
 });
 
 afterAll(async () => {
@@ -273,5 +275,26 @@ describe("scoped HTTP responses", () => {
     }
     const token = await auth.signSession(USER, WS);
     expect((await app.request("/api/v1/brands", { headers: { cookie: `session=${token}` } })).status).toBe(200);
+  });
+});
+
+describe("API keys when the plan loses API access", () => {
+  it("pauses keys with 402 and resumes the same key when PRO is active again", async () => {
+    const app = (await import("@/server/app")).buildApp();
+    const gate = await import("@/lib/license/gate");
+    const { cronTaskList } = await import("@/lib/workers/cron");
+    await db.update(s.apiKeys).set({ scopes: ["brands:read"] }).where(eq(s.apiKeys.key_hash, KEY_HASH));
+    const brands = () => app.request("/api/v1/brands", { headers: { authorization: `Bearer ${RAW_KEY}` } });
+
+    await db.delete(s.instanceLicense);
+    gate.invalidateLicenseCache();
+    await cronTaskList["license-refresh"]();
+    const paused = await brands();
+    expect(paused.status).toBe(402);
+    expect((await paused.json()).error).toMatchObject({ code: "pro_required", message: expect.stringMatching(/paused/i), details: { feature: "api_access" } });
+    expect((await db.query.apiKeys.findFirst({ where: eq(s.apiKeys.key_hash, KEY_HASH) }))?.expires_at).toBeNull();
+
+    await licenseInstance("pro");
+    expect((await brands()).status).toBe(200);
   });
 });

@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { eq } from "drizzle-orm";
@@ -33,6 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await licenseInstance("pro");
   for (const ws of [WS, OTHER_WS]) await db.delete(s.workspaces).where(eq(s.workspaces.id, ws));
   await db.insert(s.workspaces).values([
     { id: WS, name: "W", slug: `w-${WS}` },

@@ -7,7 +7,7 @@ import missingPost from "../../../../../tests/fixtures/provider-docs/x-get-delet
 const { licensed } = vi.hoisted(() => ({ licensed: { value: false } }));
 vi.mock("@/lib/license/gate", async (original) => ({
   ...await original<typeof import("@/lib/license/gate")>(),
-  hasFeature: vi.fn(async () => licensed.value),
+  hasFeature: vi.fn(async (feature: string) => feature === "api_access" || licensed.value),
 }));
 
 const TEST_DB = process.env.TEST_DATABASE_URL;

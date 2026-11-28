@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import { createHash } from "crypto";
 import { and, eq } from "drizzle-orm";
@@ -42,6 +43,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await licenseInstance("pro");
   vi.clearAllMocks();
   provider.connectWithToken.mockResolvedValue([
     { platformId: BOT, displayName: "Bot", username: "bot", tokens: { access_token: "t" } },

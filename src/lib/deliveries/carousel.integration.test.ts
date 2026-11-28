@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -29,6 +30,7 @@ beforeAll(async () => {
   await db.insert(s.apiKeys).values({ workspace_id: workspaceId, name: "carousel", key_hash: createHash("sha256").update(key).digest("hex"), key_prefix: key.slice(0, 16), scopes: ["posts:write", "posts:read"] });
 });
 beforeEach(async () => {
+  await licenseInstance("pro");
   await db.delete(s.posts).where(eq(s.posts.workspace_id, workspaceId));
   await db.delete(s.deliveries).where(eq(s.deliveries.workspace_id, workspaceId));
   await db.delete(s.media).where(eq(s.media.workspace_id, workspaceId));

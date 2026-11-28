@@ -131,6 +131,25 @@ describe("API keys page", () => {
     expect(body).toContain('<th scope="col">Read</th><th scope="col">Write</th>');
     expect(body).toContain('hx-post="/settings/api-keys"');
   });
+
+  it("shows existing keys as paused without PRO and keeps them revocable", async () => {
+    if (!TEST_DB) return;
+    const gate = await import("@/lib/license/gate");
+    await db.insert(s.apiKeys).values({ workspace_id: WS, name: "Zapier", key_hash: `h-paused-${Date.now()}`, key_prefix: "sk_live_pause" });
+    await db.delete(s.instanceLicense);
+    gate.invalidateLicenseCache();
+    try {
+      const body = await text("/settings/api-keys");
+      expect(body).toContain("API access is a PRO feature");
+      expect(body).toContain("Zapier");
+      expect(body).toContain("Paused — requires PRO");
+      expect(body).not.toContain("Expired");
+      expect(body).not.toContain(" Create API key</button>");
+      expect(body).toMatch(/hx-delete="\/settings\/api-keys\/[0-9a-f-]{36}"/);
+    } finally {
+      await licenseInstance();
+    }
+  });
 });
 
 describe("Integrations", () => {

@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -40,6 +41,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await licenseInstance("pro");
   await db.execute(sql`truncate table graphile_worker._private_jobs cascade`);
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS2));

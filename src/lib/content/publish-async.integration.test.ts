@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { beforeAll, beforeEach, afterAll, afterEach, describe, it, expect, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
@@ -58,6 +59,7 @@ beforeAll(async () => {
   sourcePort = (source.address() as { port: number }).port;
 });
 beforeEach(async () => {
+  await licenseInstance("pro");
   sends.mockClear(); lag = 0; sourceStatus = 200; downloads = 0;
   await db.execute(sql`truncate graphile_worker._private_jobs cascade`);
   await db.delete(s.posts).where(eq(s.posts.workspace_id, ws));

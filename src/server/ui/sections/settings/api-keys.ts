@@ -37,14 +37,20 @@ function scopeSummary(scopes: string[] | null): string {
   return API_SCOPES.filter((x) => !isInstanceScope(x)).every((x) => set.has(x)) ? `All permissions · ${n}` : preset ? `${preset.label} · ${n}` : `Custom · ${n}`;
 }
 
-function renderKeys(keys: KeyRow[], error?: string): Html {
+function keyState(k: KeyRow, paused: boolean): Html | string {
+  if (paused) return html`<br /><span class="badge tone-warn">Paused — requires PRO</span>`;
+  if (!k.expires_at) return "";
+  return html`<br />${new Date(k.expires_at).getTime() <= Date.now() ? "Expired" : "Expires"} ${localTime(new Date(k.expires_at))}`;
+}
+
+function renderKeys(keys: KeyRow[], error?: string, paused = false): Html {
   const notice = error ? html`<div class="notice notice-err">${error}</div>` : html``;
   if (keys.length === 0) return html`${notice}<div class="empty"><p class="empty-title">No API keys yet</p><p class="empty-body">Create one for each script or agent, so you can revoke it on its own.</p></div>`;
   return html`${notice}<div class="table-wrap key-list">
     ${keys.map((k) => html`<div class="key-row">
       <div style="min-width:0"><div class="key-name">${k.name}</div><div class="muted mono key-prefix">${k.key_prefix}…</div></div>
       <div class="muted key-scopes" title="${k.scopes?.length ? k.scopes.join(", ") : "Full access"}">${scopeSummary(k.scopes)}</div>
-      <div class="muted key-used">${k.last_used_at ? html`Used ${timeAgo(k.last_used_at)}` : "Never used"}${k.expires_at ? html`<br />${new Date(k.expires_at).getTime() <= Date.now() ? "Expired" : "Expires"} ${localTime(new Date(k.expires_at))}` : ""}</div>
+      <div class="muted key-used">${k.last_used_at ? html`Used ${timeAgo(k.last_used_at)}` : "Never used"}${keyState(k, paused)}</div>
       <button class="btn btn-sm btn-danger" hx-delete="/settings/api-keys/${k.id}" hx-target="#keys-area" hx-swap="innerHTML" hx-confirm="Revoke ${k.name}? Scripts using it stop working." data-confirm-label="Revoke">Revoke</button>
     </div>`)}
   </div>`;
@@ -162,8 +168,10 @@ async function keysPage(c: Context): Promise<Response> {
   if (!a) return c.redirect("/login");
   const license = await getInstanceLicense();
   if (!license.features.has("api_access")) {
-    // Owner directive: unlicensed instances don't see the keys UI at all — only the upsell.
-    return settingsPage(c, a, "/settings/api-keys", html`<section class="section"><h2>API keys ${proLink(license.upgradeUrl, "PRO")}</h2>${apiKeysUpsell(license.upgradeUrl)}</section>`);
+    // Without PRO: the upsell, plus any existing keys shown paused (they resume with PRO) and revocable.
+    const keys = await loadKeys(a.workspaceId);
+    return settingsPage(c, a, "/settings/api-keys", html`<section class="section"><h2>API keys ${proLink(license.upgradeUrl, "PRO")}</h2>${apiKeysUpsell(license.upgradeUrl)}
+      ${keys.length ? html`<div id="keys-area" style="margin-top:20px">${renderKeys(keys, undefined, true)}</div>` : ""}</section>`);
   }
   return settingsPage(c, a, "/settings/api-keys", html`
     <div class="set-head"><p class="muted" style="margin:0;flex:1 1 260px">For your scripts and agents: <code>Authorization: Bearer ${BRAND.idPrefix}…</code> · <a href="/api/docs" target="_blank" rel="noopener">API docs</a></p>
@@ -222,6 +230,6 @@ export function registerApiKeySettings(app: Hono, guard: MiddlewareHandler, json
     const failed = !res || res.status >= 400
       ? ((await res?.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message ?? "Could not revoke the API key."
       : undefined;
-    return c.html(renderKeys(await loadKeys(a.workspaceId), failed));
+    return c.html(renderKeys(await loadKeys(a.workspaceId), failed, !(await getInstanceLicense()).features.has("api_access")));
   });
 }

@@ -1,3 +1,4 @@
+import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { inArray, sql } from "drizzle-orm";
@@ -44,6 +45,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await licenseInstance("pro");
   if (WS) await db.delete(schema.workspaces).where(inArray(schema.workspaces.id, [WS, WS_OTHER]));
   WS = await seedWorkspace(db, schema, { slug: `rt-${Math.random().toString(36).slice(2)}` });
   WS_OTHER = await seedWorkspace(db, schema, { slug: `rt-other-${Math.random().toString(36).slice(2)}` });

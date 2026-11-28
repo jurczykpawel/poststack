@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import type { JobHelpers } from "graphile-worker";
 import docs from "../../../../../../tests/fixtures/provider-docs/tiktok.json";
 
-const { hasFeature } = vi.hoisted(() => ({ hasFeature: vi.fn(async () => true) }));
+const { hasFeature } = vi.hoisted(() => ({ hasFeature: vi.fn<(feature: string) => Promise<boolean>>(async () => true) }));
 vi.mock("@/lib/license/gate", async original => ({ ...await original<typeof import("@/lib/license/gate")>(), hasFeature }));
 const WS = randomUUID(), KEY = "sk_live_tiktok_manual_integration", WRONG = "sk_live_tiktok_wrong_scope";
 const input = { platform: "tiktok", access_token: "pasted-access", refresh_token: "pasted-refresh", client_key: "issuer-key", client_secret: "issuer-secret" };
@@ -82,7 +82,7 @@ it("rejects rejected credentials with a fixed response and no channel", async ()
   expect(await read()).toBeUndefined();
 });
 it("uses the existing license gate", async () => {
-  hasFeature.mockResolvedValue(false);
+  hasFeature.mockImplementation(async feature => feature === "api_access");
   expect((await connect()).status).toBe(402);
   expect(hasFeature).toHaveBeenCalledWith("non_meta_channels");
   expect(await read()).toBeUndefined();

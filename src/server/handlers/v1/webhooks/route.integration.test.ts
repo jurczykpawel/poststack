@@ -51,6 +51,7 @@ beforeEach(async () => {
 afterAll(async () => {
   if (!TEST_DB) return;
   for (const ws of [WS, OTHER_WS]) await db.delete(s.workspaces).where(eq(s.workspaces.id, ws));
+  await db.delete(s.users).where(eq(s.users.email, "webhook-deliveries@example.test"));
   await db.delete(s.instanceLicense);
   await db.$client.end();
 });
@@ -240,13 +241,21 @@ describe.skipIf(!TEST_DB)("/api/v1/webhooks", () => {
     const terminal = await (await call("GET", `/webhooks/${ep}/deliveries`)).json();
     expect(terminal.data.find((d: { id: string }) => d.id === deliveries[0]).next_attempt_at).toBeNull();
     await gate.clearLicense();
-    expect((await call("GET", `/webhooks/${ep}/deliveries`)).status).toBe(402);
+    const user = "c0ffee04-0000-4000-8000-000000000a10";
+    await db.insert(s.users).values({ id: user, email: "webhook-deliveries@example.test" }).onConflictDoNothing();
+    await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: user });
+    const { signSession } = await import("@/lib/auth");
+    const cookie = `session=${await signSession(user, WS)}`;
+    const locked = await app.request(`/api/v1/webhooks/${ep}/deliveries`, { headers: { cookie } });
+    expect(locked.status).toBe(402);
+    expect((await locked.json()).error.details.feature).toBe("outbound_webhooks");
   });
 
-  it("returns 402 when the instance is not licensed for outbound webhooks", async () => {
+  it("pauses an existing key with 402 while the plan has no API access", async () => {
     await gate.clearLicense();
     const res = await call("POST", "/webhooks", { url: "https://hook.example.com/nope" });
     expect(res.status).toBe(402);
+    expect((await res.json()).error.details.feature).toBe("api_access");
   });
 
   it("rejects a write with a read-only key (scope) and a bad URL (422)", async () => {

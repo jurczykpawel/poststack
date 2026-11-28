@@ -185,18 +185,20 @@ describe("insights REST boundaries", () => {
   it("returns 404 for another workspace, unknown or malformed channels, before capability and license", async () => {
     const { clearLicense } = await import("@/lib/license/gate");
     await clearLicense();
+    expect((await get(base(IG))).status).toBe(402);
+    const sessionGet = (path: string) => app.request(path, {headers:{cookie}});
     try {
       for (const id of [FOREIGN, randomUUID(), "not-a-uuid"]) {
-        for (const res of [await get(base(id)), await get(`${base(id)}/account?from=2026-10-03&to=2026-10-05`), await patch(id, { collectionMode: "on" }), await refresh(id)]) {
+        for (const res of [await sessionGet(base(id)), await sessionGet(`${base(id)}/account?from=2026-10-03&to=2026-10-05`), await patch(id, { collectionMode: "on" }, {cookie}), await refresh(id, {cookie})]) {
           expect(res.status).toBe(404);
           expect((await res.json()).error.code).toBe("not_found");
         }
       }
-      expect((await get(base(TG))).status).toBe(422);
-      const locked = await get(base(IG));
+      expect((await sessionGet(base(TG))).status).toBe(422);
+      const locked = await sessionGet(base(IG));
       expect(locked.status).toBe(402);
       expect((await locked.json()).error).toMatchObject({ code: "pro_required", details: { feature: "insights" } });
-      for (const res of [await get(`${base(IG)}/account?from=2026-10-03&to=2026-10-05`), await patch(IG, { collectionMode: "on" }), await refresh(IG)]) expect(res.status).toBe(402);
+      for (const res of [await sessionGet(`${base(IG)}/account?from=2026-10-03&to=2026-10-05`), await patch(IG, { collectionMode: "on" }, {cookie}), await refresh(IG, {cookie})]) expect(res.status).toBe(402);
     } finally {
       await licenseInstance("pro");
     }

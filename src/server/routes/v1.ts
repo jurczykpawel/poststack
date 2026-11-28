@@ -69,7 +69,7 @@ export const v1 = new Hono();
 const validateIds: MiddlewareHandler = async (c, next) => {
   for (const [name, value] of Object.entries(c.req.param())) {
     if (name.endsWith("Id") && !isUuid(value)) {
-      if (!await authenticate(c.req.raw).catch(() => null)) return ApiErrors.unauthorized();
+      if (!await authenticate(c.req.raw)) return ApiErrors.unauthorized();
       return ApiErrors.notFound();
     }
   }

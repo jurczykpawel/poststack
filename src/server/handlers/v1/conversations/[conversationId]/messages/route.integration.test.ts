@@ -140,11 +140,18 @@ describe("manual reply — PRO gate (manual_reply)", () => {
     await db.delete(s.instanceLicense);
     invalidateLicenseCache();
     try {
-      const res = await POST(postReq(), ctx);
+      await expect(POST(postReq(), ctx)).rejects.toMatchObject({ feature: "api_access" });
+      const userId = WS.slice(0, -1) + "f";
+      await db.insert(s.users).values({ id: userId, email: "manual-session@example.test" }).onConflictDoNothing();
+      await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: userId });
+      const token = await (await import("@/lib/auth")).signSession(userId, WS);
+      const request = new Request(postReq(), { headers: { cookie: `session=${token}`, "content-type": "application/json" } });
+      const res = await POST(request, ctx);
       expect(res.status).toBe(402);
-      expect((await res.json()).error.code).toBe("pro_required");
+      expect((await res.json()).error).toMatchObject({ code: "pro_required", details: { feature: "manual_reply" } });
       expect(addJobTx).not.toHaveBeenCalled(); // nothing was sent
     } finally {
+      await db.delete(s.users).where(eq(s.users.id, WS.slice(0, -1) + "f"));
       await licenseInstance(); // restore PRO for any later work
       invalidateLicenseCache();
     }

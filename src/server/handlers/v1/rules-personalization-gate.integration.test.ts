@@ -8,6 +8,8 @@ const TEST_DB = process.env.TEST_DATABASE_URL;
 const KEY = "sk_live_persgate_0123456789abcdef0123456789abcdef";
 const WS = "9e500000-0000-0000-0000-0000000000a1";
 
+let cookie: string;
+const USER = WS.slice(0, -1) + "f";
 let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let rules: typeof import("./rules/route");
@@ -22,7 +24,7 @@ function jwksFetch(keys: JwksKey[]): (url: string) => Promise<Response> {
 const post = (body: unknown) =>
   new Request("http://x", {
     method: "POST",
-    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+    headers: { cookie, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 const rule = (text: string) => ({
@@ -49,6 +51,9 @@ beforeAll(async () => {
   ({ env: { LICENSE_JWKS_URL: jwksUrl } } = await import("@/lib/env"));
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.insert(s.workspaces).values({ id: WS, name: "PG", slug: `pg-${WS}` });
+  await db.insert(s.users).values({ id: USER, email: "personalization-session@example.test" }).onConflictDoNothing();
+  await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: USER });
+  cookie = `session=${await (await import("@/lib/auth")).signSession(USER, WS)}`;
   await db.insert(s.apiKeys).values({
     workspace_id: WS, name: "k",
     key_hash: createHash("sha256").update(KEY).digest("hex"), key_prefix: "sk_live_persgate",
@@ -67,6 +72,7 @@ afterAll(async () => {
   if (!TEST_DB) return;
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.delete(s.instanceLicense);
+  await db.delete(s.users).where(eq(s.users.id, USER));
   await db.$client.end();
 });
 

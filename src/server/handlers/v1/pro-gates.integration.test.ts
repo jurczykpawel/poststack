@@ -8,6 +8,8 @@ const TEST_DB = process.env.TEST_DATABASE_URL;
 const KEY = "sk_live_progates_0123456789abcdef0123456789abcdef";
 const WS = "9b500000-0000-0000-0000-0000000000b1";
 
+let cookie: string;
+const USER = WS.slice(0, -1) + "f";
 let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let seqs: typeof import("./sequences/route");
@@ -21,15 +23,15 @@ let ProRequiredError: typeof import("@/lib/license/gate").ProRequiredError;
 let gate: typeof import("@/lib/license/gate");
 
 const CONTACT = "9b500000-0000-0000-0000-0000000000c9";
-const get = (path = "http://x") => new Request(path, { headers: { authorization: `Bearer ${KEY}` } });
-const del = () => new Request("http://x", { method: "DELETE", headers: { authorization: `Bearer ${KEY}` } });
+const get = (path = "http://x") => new Request(path, { headers: { cookie } });
+const del = () => new Request("http://x", { method: "DELETE", headers: { cookie } });
 const params = (contactId: string) => ({ params: Promise.resolve({ contactId }) });
 
 const account = (platformId: string): ConnectedAccount =>
   ({ platformId, displayName: "Acct", tokens: { access_token: "t" } }) as ConnectedAccount;
 
 const seqPost = (body: unknown) =>
-  new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  new Request("http://x", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
 const aSequence = { name: "Drip", steps: [{ type: "delay", delay_minutes: 60 }, { type: "message", content: "hi" }] };
 
 async function seedChannel(platform: string, platformId: string) {
@@ -58,6 +60,9 @@ beforeAll(async () => {
   ({ ProRequiredError } = gate = await import("@/lib/license/gate"));
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.insert(s.workspaces).values({ id: WS, name: "PGate", slug: `pgate-${WS}` });
+  await db.insert(s.users).values({ id: USER, email: "feature-session@example.test" }).onConflictDoNothing();
+  await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: USER });
+  cookie = `session=${await (await import("@/lib/auth")).signSession(USER, WS)}`;
   await db.insert(s.apiKeys).values({ workspace_id: WS, name: "k", key_hash: createHash("sha256").update(KEY).digest("hex"), key_prefix: "sk_live_progates" });
 });
 
@@ -75,6 +80,7 @@ afterAll(async () => {
   if (!TEST_DB) return;
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.delete(s.instanceLicense);
+  await db.delete(s.users).where(eq(s.users.id, USER));
   await db.$client.end();
 });
 
@@ -145,7 +151,7 @@ describe("contacts/inbox visibility gate (contacts_crm)", () => {
   it("blocks reading and creating tags without a license (402)", async () => {
     if (!TEST_DB) return;
     expect((await tagsRoute.GET(get())).status).toBe(402);
-    const post = new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" }, body: JSON.stringify({ name: "VIP" }) });
+    const post = new Request("http://x", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ name: "VIP" }) });
     expect((await tagsRoute.POST(post)).status).toBe(402);
   });
 
@@ -170,7 +176,7 @@ describe("reaction-trigger rule gate", () => {
   const rulePost = (triggerType: string) =>
     new Request("http://x", {
       method: "POST",
-      headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+      headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({
         name: "React rule", trigger_type: triggerType, trigger_config: {},
         response_type: "text", response_config: { text: "Thanks for the reaction!" },
@@ -182,7 +188,7 @@ describe("reaction-trigger rule gate", () => {
     const res = await rulesRoute.POST(
       new Request("http://x", {
         method: "POST",
-        headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+        headers: { cookie, "content-type": "application/json" },
         body: JSON.stringify({
           name: "kw", trigger_type: "keyword", trigger_config: { keywords: [{ value: "hi", match_type: "contains" }] },
           response_type: "text", response_config: { text: "hello" },

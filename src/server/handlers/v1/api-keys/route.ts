@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 
 // GET /api/v1/api-keys
 export async function GET(request: Request) {
-  const auth = await authenticate(request).catch(() => null);
+  const auth = await authenticate(request);
   if (!auth) return ApiErrors.unauthorized();
   // Key management is session-only: an API key must not be able to enumerate,
   // create, or revoke keys (a restricted key could otherwise mint a full one).
@@ -52,12 +52,12 @@ const createSchema = z.object({
 // POST /api/v1/api-keys
 // Returns the plaintext key ONCE — not stored, cannot be retrieved later
 export async function POST(request: Request) {
-  const auth = await authenticate(request).catch(() => null);
+  const auth = await authenticate(request);
   if (!auth) return ApiErrors.unauthorized();
   if (auth.authMethod === "api_key") return ApiErrors.forbidden("API key management requires a logged-in session");
 
-  // API access is PRO: gate key CREATION (authentication is gated separately in authenticateApiKey,
-  // so existing keys also hard-stop on a downgrade). 402 with an upgrade link.
+  // API access is PRO: gate key CREATION (authentication is gated separately in authenticate,
+  // so existing keys pause on a downgrade and resume with PRO). 402 with an upgrade link.
   const gate = await proGate("api_access");
   if (gate) return gate;
 

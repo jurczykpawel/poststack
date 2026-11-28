@@ -32,7 +32,7 @@ export async function isInstanceOperator(auth: AuthContext): Promise<boolean> {
  * `instance_*`) and whose creator is still an operator right now.
  */
 export async function authenticateInstanceScope(request: Request, scope: ApiScope): Promise<AuthContext | null> {
-  const auth = await authenticate(request).catch(() => null);
+  const auth = await authenticate(request);
   if (!auth) return null;
   if (auth.authMethod === "session") {
     if (!(await isOperatorUser(auth.userId))) throw new ApiError("forbidden", "Managed by the instance operator", 403);

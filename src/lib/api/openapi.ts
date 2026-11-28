@@ -97,7 +97,9 @@ export const openApiSpec = {
     description:
       "Self-hosted social media management API — publishing, inbox auto-replies, and drip sequences for Facebook & Instagram. " +
       `Operational endpoints authenticate with an API key: \`Authorization: Bearer ${BRAND.idPrefix}...\`. ` +
-      "Create and manage API keys from a logged-in dashboard session in Settings > API Keys.",
+      "Create and manage API keys from a logged-in dashboard session in Settings > API Keys. " +
+      "API access is a PRO feature: without it, every request made with a valid key answers 402 pro_required " +
+      "(details.feature api_access, details.upgrade_url). The key is paused, not revoked, and works again as soon as PRO is active.",
     license: { name: "Elastic License 2.0", url: "https://www.elastic.co/licensing/elastic-license" },
     contact: { url: "https://github.com/jurczykpawel/poststack" },
   },
@@ -111,7 +113,7 @@ export const openApiSpec = {
         bearerFormat: `API Key (${BRAND.idPrefix}...)`,
         description:
           "API key generated in Settings > API Keys. " +
-          `Format: \`Authorization: Bearer ${BRAND.idPrefix}<key>\``,
+          `Format: \`Authorization: Bearer ${BRAND.idPrefix}<key>\`. Without PRO a valid key is paused: 402 pro_required.`,
       },
       SessionCookie: {
         type: "apiKey",

@@ -194,9 +194,9 @@ export async function entitledProducts(opts?: RefreshOpts): Promise<Set<Area>> {
 }
 
 export class ProRequiredError extends Error {
-  constructor(public readonly feature: Feature) {
-    // Area-aware reason: names whether a publishing/replies product (not just a tier) is needed.
-    super(proMessage(feature));
+  // Area-aware reason by default: names whether a publishing/replies product (not just a tier) is needed.
+  constructor(public readonly feature: Feature, message = proMessage(feature)) {
+    super(message);
     this.name = "ProRequiredError";
   }
 }

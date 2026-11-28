@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { BRAND } from "@/lib/brand";
 import type { ApiScope } from "./scopes";
 import { ApiError } from "@/lib/api/response";
+import { hasFeature, ProRequiredError } from "@/lib/license/gate";
 
 // The bearer prefix gate: a key is "sk_live_<secret>", so the cheap pre-check is "sk_". Derived
 // from BRAND.idPrefix so the prefix and this gate can never drift.
@@ -43,7 +44,7 @@ export async function authenticateWithScope(
   request: Request,
   scope: ApiScope
 ): Promise<AuthContext | null> {
-  const auth = await authenticate(request).catch(() => null);
+  const auth = await authenticate(request);
   if (!auth) return null;
   if (!hasScope(auth, scope)) throw new ApiError("insufficient_scope", `This operation requires ${scope}`, 403);
   return auth;
@@ -60,25 +61,25 @@ export function readApiKeyCredential(request: Request): string | null {
   return authorization?.startsWith(`Bearer ${BEARER_PREFIX}`) ? authorization.slice(7) : null;
 }
 
+export const API_KEYS_PAUSED = "API access requires PRO. Your API keys are paused and work again as soon as PRO is active.";
+
 /**
  * Authenticate a request using either:
  * 1. Session JWT cookie (dashboard frontend)
  * 2. Bearer API key (external integrations)
  *
- * Accepts the standard Web `Request` (works in App Router route handlers).
+ * Returns null when the credentials do not verify. Throws ProRequiredError (402) for a valid key
+ * while the plan has no API access: the key is kept and works again once PRO is active.
  */
 export async function authenticate(
   request: Request,
   requiredWorkspaceId?: string
 ): Promise<AuthContext | null> {
-  // Try Bearer API key first
   const apiKey = readApiKeyCredential(request);
-  if (apiKey !== null) {
-    return authenticateApiKey(apiKey, requiredWorkspaceId);
-  }
-
-  // Fall back to session JWT cookie (parse from Cookie header)
-  return authenticateSession(request, requiredWorkspaceId);
+  if (apiKey === null) return authenticateSession(request, requiredWorkspaceId);
+  const auth = await authenticateApiKey(apiKey, requiredWorkspaceId).catch(() => null);
+  if (auth && !(await hasFeature("api_access"))) throw new ProRequiredError("api_access", API_KEYS_PAUSED);
+  return auth;
 }
 
 /**

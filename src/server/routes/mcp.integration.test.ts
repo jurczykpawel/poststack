@@ -42,6 +42,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   if (!TEST_DB) return;
+  await (await import("@/lib/license/__fixtures__/license-instance")).licenseInstance("pro");
   const encrypt = encryptTokens;
   await db.delete(workspaces).where(inArray(workspaces.id, [WS_A, WS_B]));
   await db.delete(users).where(inArray(users.id, [USER_A]));
@@ -92,6 +93,16 @@ describe.skipIf(!TEST_DB)("/mcp (real app + Postgres)", () => {
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toMatch(/^Bearer/);
     }
+  });
+
+  it("answers 402 with a paused-key message while the plan has no API access", async () => {
+    const gate = await import("@/lib/license/gate");
+    const { instanceLicense } = await import("@/db/schema");
+    await db.delete(instanceLicense);
+    gate.invalidateLicenseCache();
+    const res = await rpc({ authorization: `Bearer ${LIMITED_KEY}` });
+    expect(res.status).toBe(402);
+    expect((await res.json()).error.message).toMatch(/requires PRO.*paused/i);
   });
 
   it("is stateless: GET/DELETE return 405", async () => {

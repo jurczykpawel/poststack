@@ -11,7 +11,7 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ keyId: string }> }
 ) {
-  const auth = await authenticate(request).catch(() => null);
+  const auth = await authenticate(request);
   if (!auth) return ApiErrors.unauthorized();
   if (auth.authMethod === "api_key") return ApiErrors.forbidden("API key management requires a logged-in session");
 
