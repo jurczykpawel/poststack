@@ -1,4 +1,7 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
+
+// signSession asks the database whether a newer release added users.session_generation; here it has not.
+vi.mock("@/lib/db", () => ({ db: { execute: async () => ({ rows: [] }) } }));
 
 // These paths short-circuit before any DB query, so no database is needed.
 beforeAll(() => {

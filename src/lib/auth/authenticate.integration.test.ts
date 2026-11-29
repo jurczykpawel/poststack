@@ -1,7 +1,7 @@
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -296,5 +296,44 @@ describe("API keys when the plan loses API access", () => {
 
     await licenseInstance("pro");
     expect((await brands()).status).toBe(200);
+  });
+});
+
+// A database migrated by a newer release (PostStack Cloud) carries `users.session_generation`; that release
+// bumps it to end every session (password reset). Rolling back to this version must not revive them.
+describe("authenticateSession — users.session_generation from a newer release (real Postgres)", () => {
+  const setGeneration = (value: number) => db.execute(sql`update users set session_generation = ${value} where id = ${USER}`);
+
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql`alter table users add column if not exists session_generation integer default 0 not null`);
+    auth.__resetSessionGenerationSupport();
+  });
+  afterAll(async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql`alter table users drop column if exists session_generation`);
+    auth.__resetSessionGenerationSupport();
+  });
+
+  it("accepts a session signed at the current generation and rejects it after the generation moves on", async () => {
+    if (!TEST_DB) return;
+    await setGeneration(3);
+    const token = await auth.signSession(USER, WS);
+    expect((await authenticateFromSession(sessionReq(token)))?.userId).toBe(USER);
+    await setGeneration(4);
+    expect(await authenticateFromSession(sessionReq(token))).toBeNull();
+    // A fresh login picks up the new generation.
+    expect((await authenticateFromSession(sessionReq(await auth.signSession(USER, WS))))?.userId).toBe(USER);
+  });
+
+  it("rejects a session that carries no generation while the column exists", async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql`alter table users drop column session_generation`);
+    auth.__resetSessionGenerationSupport();
+    const legacy = await auth.signSession(USER, WS);
+    expect((await authenticateFromSession(sessionReq(legacy)))?.userId).toBe(USER);
+    await db.execute(sql`alter table users add column session_generation integer default 0 not null`);
+    auth.__resetSessionGenerationSupport();
+    expect(await authenticateFromSession(sessionReq(legacy))).toBeNull();
   });
 });

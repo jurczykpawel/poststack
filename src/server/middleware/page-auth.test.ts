@@ -2,10 +2,10 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { Hono } from "hono";
 
 const queries = vi.hoisted(() => ({ revoked: vi.fn(), member: vi.fn() }));
-vi.mock("@/lib/db", () => ({ db: { query: {
-  revokedTokens: { findFirst: queries.revoked },
-  workspaceMembers: { findFirst: queries.member },
-} } }));
+vi.mock("@/lib/db", () => ({ db: {
+  query: { revokedTokens: { findFirst: queries.revoked }, workspaceMembers: { findFirst: queries.member } },
+  execute: async () => ({ rows: [] }), // no users.session_generation column
+} }));
 
 beforeAll(() => {
   process.env.ENCRYPTION_KEY = "0".repeat(64);

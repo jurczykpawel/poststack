@@ -1,6 +1,6 @@
 import { jwtVerify } from "jose";
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { apiKeys, oauthGrants, revokedTokens, workspaceMembers } from "@/db/schema";
 import { env } from "@/lib/env";
@@ -187,11 +187,44 @@ export async function authenticateSession(
       columns: { user_id: true },
     });
     if (!membership) return null;
+    if (!(await sessionGenerationMatches(userId, payload.gen))) return null;
 
     return { userId, workspaceId, sessionId: jti, authMethod: "session", scopes: [] };
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// users.session_generation — written by a newer release (PostStack Cloud), which increments it to end
+// every session of a user (e.g. after a password reset). This schema has no such column; when a database
+// migrated by that release runs this version (rollback), honour it so ended sessions stay ended.
+// ---------------------------------------------------------------------------
+
+let generationColumn: Promise<boolean> | undefined;
+
+function hasSessionGeneration(): Promise<boolean> {
+  generationColumn ??= db.execute(sql`select 1 from information_schema.columns
+    where table_schema = current_schema() and table_name = 'users' and column_name = 'session_generation'`)
+    .then(result => result.rows.length > 0)
+    .catch(error => { generationColumn = undefined; throw error; });
+  return generationColumn;
+}
+
+/** Tests only: re-detect the column after altering the schema. */
+export function __resetSessionGenerationSupport(): void {
+  generationColumn = undefined;
+}
+
+async function currentSessionGeneration(userId: string): Promise<number | undefined> {
+  if (!(await hasSessionGeneration())) return undefined;
+  const result = await db.execute<{ gen: number }>(sql`select session_generation as gen from users where id = ${userId}`);
+  return result.rows[0]?.gen;
+}
+
+async function sessionGenerationMatches(userId: string, claimed: unknown): Promise<boolean> {
+  if (!(await hasSessionGeneration())) return true;
+  return Number.isInteger(claimed) && claimed === (await currentSessionGeneration(userId));
 }
 
 /**
@@ -202,7 +235,8 @@ export async function signSession(
   workspaceId: string
 ): Promise<string> {
   const { SignJWT } = await import("jose");
-  return new SignJWT({ wid: workspaceId })
+  const gen = await currentSessionGeneration(userId);
+  return new SignJWT(gen === undefined ? { wid: workspaceId } : { wid: workspaceId, gen })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setIssuer(BRAND.jwtIssuer)
