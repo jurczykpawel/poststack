@@ -101,6 +101,20 @@ describe("register validation errors are human-readable (real Postgres)", () => 
     expect(body).toContain("at least 8 characters");
     expect(body).not.toContain("Invalid request data");
   });
+
+  it("several errors read as separate sentences, and a long name names the field", async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql.raw("DELETE FROM rate_limit_counters"));
+    const res = await app.request("/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email", password: "short", name: "n".repeat(101) }),
+    });
+    const body = await res.text();
+    expect(body).toContain("Enter a valid email address. Password must be at least 8 characters. Name must be at most 100 characters.");
+    expect(body).not.toContain("..");
+    expect(body).not.toContain("Too big");
+  });
 });
 
 describe("authenticated dashboard (real Postgres)", () => {

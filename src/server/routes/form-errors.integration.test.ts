@@ -111,3 +111,63 @@ describe.skipIf(!TEST_DB)("G42 — validation errors keep the form open (htmx 42
     expect(todayList).toMatch(/of 2\b/);
   });
 });
+
+describe.skipIf(!TEST_DB)("QA4 — validation messages people read", () => {
+  const form = (path: string, body: Record<string, string>) => app.request(path, {
+    method: "POST", headers: { ...hx(), "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body),
+  });
+
+  it("FREE brand limit: field errors come first, the limit message links to plans", async () => {
+    await db.insert(s.brands).values({ workspace_id: WS, key: "first", name: "First" });
+    const badKey = await form("/brands", { key: "bad key!", name: "Second" });
+    expect(badKey.status).toBe(422);
+    expect(await badKey.text()).toContain("Brand key may contain only");
+    const badAccent = await form("/brands", { key: "second", name: "Second", accent: "not-a-colour" });
+    expect(await badAccent.text()).toContain("Accent colour must be a hex colour");
+    const limited = await form("/brands", { key: "second", name: "Second" });
+    expect(limited.status).toBe(422);
+    const text = await limited.text();
+    expect(text).toContain("Your plan includes 1 brand. Upgrade to PRO for more.");
+    expect(text).toMatch(/<a href="[^"]+"[^>]*>See plans<\/a>/);
+    expect(text).not.toContain("brand(s)");
+  });
+
+  it("an empty keyword rule lists what to enter as separate sentences", async () => {
+    await licenseInstance("pro");
+    gate.invalidateLicenseCache();
+    const res = await app.request("/rules", {
+      method: "POST", headers: { ...hx(), "content-type": "application/json" },
+      body: JSON.stringify({ name: "Empty rule", trigger_type: "keyword", keywords: "", response_mode: "text", text: "" }),
+    });
+    const text = await res.text();
+    expect(text).toContain("Enter at least one keyword. Enter the reply text.");
+    expect(text).not.toMatch(/requires (keywords|text)/);
+  });
+
+  it("a short pasted token says what is wrong in plain words", async () => {
+    await licenseInstance("pro");
+    gate.invalidateLicenseCache();
+    const res = await app.request("/channels/connect-token", {
+      method: "POST", headers: { ...hx(), "content-type": "application/json" },
+      body: JSON.stringify({ platform: "facebook", token: "EAAshort" }),
+    });
+    const text = await res.text();
+    expect(text).toContain("Token is too short");
+    expect(text).not.toContain("Too small");
+  });
+
+  it("a content title over the limit names the field", async () => {
+    const { createHash } = await import("node:crypto");
+    const key = "sk_live_qa4_messages_key_0123456789abcd";
+    await db.insert(s.apiKeys).values({ workspace_id: WS, name: "qa4", key_hash: createHash("sha256").update(key).digest("hex"), key_prefix: key.slice(0, 16) });
+    await licenseInstance("pro");
+    gate.invalidateLicenseCache();
+    const res = await app.request("/api/v1/content", {
+      method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "t".repeat(501) }),
+    });
+    expect(res.status).toBe(422);
+    const { error } = await res.json();
+    expect(error.details).toContainEqual({ path: "title", message: "Title must be at most 500 characters" });
+  });
+});
