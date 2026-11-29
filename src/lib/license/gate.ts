@@ -60,7 +60,9 @@ export interface RefreshOpts {
 }
 
 const CACHE_TTL_MS = 60_000;
-let cache: { state: LicenseState; at: number } | null = null;
+// `stamp` = the stored token when the state was resolved (see store.readTokenStamp).
+let cache: { state: LicenseState; at: number; stamp: string | null } | null = null;
+let refreshStamp: string | null = null;
 let nowMsImpl: () => number = () => Date.now();
 
 /** Test seam: override the wall clock used for cache freshness. */
@@ -125,6 +127,7 @@ async function isRevoked(order: string, opts: RefreshOpts): Promise<boolean> {
 
 /** Re-resolves and re-verifies the license from scratch, persists, and caches. */
 export async function refreshLicense(opts: RefreshOpts = {}): Promise<LicenseState> {
+  refreshStamp = await store.readTokenStamp();
   const { token, source } = await store.resolveTokenSource();
   if (!token) {
     await store.persistLicenseState({ status: "none", tier: null, expiresAt: null, lastError: null });
@@ -175,7 +178,7 @@ export async function refreshLicense(opts: RefreshOpts = {}): Promise<LicenseSta
 }
 
 function cacheState(state: LicenseState): LicenseState {
-  cache = { state, at: nowMsImpl() };
+  cache = { state, at: nowMsImpl(), stamp: refreshStamp };
   return state;
 }
 
@@ -184,8 +187,18 @@ export async function getInstanceLicense(opts: RefreshOpts = {}): Promise<Licens
   return refreshLicense(opts);
 }
 
+/**
+ * A "no" from the cache is re-checked against the stored token: the license is set in the web process,
+ * and the worker must not act on a stale FREE for up to a minute (inbound events would be dropped).
+ */
 export async function hasFeature(feature: Feature, opts?: RefreshOpts): Promise<boolean> {
-  return (await getInstanceLicense(opts)).features.has(feature);
+  const cached = cache;
+  const state = await getInstanceLicense(opts);
+  if (state.features.has(feature)) return true;
+  if (cached && cache === cached && (await store.readTokenStamp()) !== cached.stamp) {
+    return (await refreshLicense(opts)).features.has(feature);
+  }
+  return false;
 }
 
 /** The areas the instance license currently entitles. */

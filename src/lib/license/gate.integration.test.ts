@@ -79,6 +79,17 @@ describe("license gate (real Postgres)", () => {
     expect(await gate.hasFeature("personalization")).toBe(false);
   });
 
+  it("a license stored by another process unlocks features at once, not after the cache expires", async () => {
+    if (!TEST_DB) return;
+    expect(await gate.hasFeature("outbound_webhooks")).toBe(false); // this process (the worker) caches FREE
+    // The web process stores a new token; nothing invalidates this process's cache.
+    const token = await key.sign(makeClaims({ kid: "kid-1", tier: "pro" }));
+    const { env } = await import("@/lib/env");
+    await jwks.getJwks({ url: env.LICENSE_JWKS_URL, fetchImpl: jwksFetch([key.jwk]), now: Date.now() });
+    await store.persistLicenseState({ token, status: "active", tier: "pro", expiresAt: null, lastError: null });
+    expect(await gate.hasFeature("outbound_webhooks")).toBe(true);
+  });
+
   it("activates a valid token and unlocks its tier features", async () => {
     if (!TEST_DB) return;
     const token = await key.sign(makeClaims({ kid: "kid-1", tier: "pro" }));

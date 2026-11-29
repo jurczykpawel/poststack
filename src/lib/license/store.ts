@@ -27,6 +27,12 @@ async function selectRow() {
   return db.query.instanceLicense.findFirst({ where: eq(instanceLicense.id, SINGLETON) });
 }
 
+/** The stored token as saved (ciphertext with a random IV): it changes exactly when a token is set or cleared. */
+export async function readTokenStamp(): Promise<string | null> {
+  const [row] = await db.select({ token: instanceLicense.token }).from(instanceLicense).where(eq(instanceLicense.id, SINGLETON));
+  return row?.token ?? null;
+}
+
 export async function readLicenseRow(): Promise<LicenseRow | null> {
   const row = await selectRow();
   if (!row) return null;
