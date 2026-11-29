@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, isPublishablePlatform } from "@/lib/providers";
 import type { Storage } from "@/lib/storage/types";
 import { safeFetch, SsrfError } from "./ssrf";
-import { casKey } from "./cas";
+import { casKey, SHA256_HEX } from "./cas";
 import { ingestStage, ingestStream } from "./ingest-stream";
 import { withIngestSlot } from "./ingest-limit";
 
@@ -127,8 +127,6 @@ export interface RegisterKnownDeps {
  * BEFORE the bucket is consulted, so the answer never depends on another workspace's library and a
  * workspace cannot keep someone else's object public after its owner deleted it.
  */
-export const SHA256_HEX = /^[0-9a-f]{64}$/;
-
 function mayLinkByReference(ownRow: unknown, deps: RegisterKnownDeps): boolean {
   return Boolean(ownRow || deps.temporary || deps.trustedSource);
 }
