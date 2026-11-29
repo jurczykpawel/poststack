@@ -18,6 +18,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Telegram: removing a channel removes the bot's webhook, so Telegram stops sending its messages to this instance. A Telegram error is logged and does not block the removal.
 - Validation messages name the field in plain words ("Name must be at most 100 characters" instead of "Too big: expected string to have <=100 characters"), several messages show as separate sentences without doubled periods, and rule form messages say what to enter.
 - Brands: the New brand form reports field errors before the plan limit, and the limit message links to the plans.
+- API keys: a request refused because PRO is missing (402) no longer updates "last used", so a paused key does not show "Used now".
+- `docker-compose.prod.yml`: the host port is set with `HTTP_PORT` (default 80). A `PORT` in `.env` still sets the host port as before, but no longer moves the app off port 3000 inside the stack, which used to leave web unhealthy.
+- Webhooks: an endpoint or alert URL with a malformed host name (an empty label like `a..b`, a label over 63 characters, a leading or trailing hyphen) is rejected when saving instead of failing every delivery.
+- Outbound webhooks: events right after a license is restored are delivered. The worker re-checks the stored license when its cached answer is "not entitled", instead of dropping events for up to a minute.
+- Publishing: a post on a channel that needs reconnecting, is paused or disconnected is held with the reason shown in the queue and API (`last_error`), and sends `post.held` and the problem alert, like a post whose token fails during publishing.
+- Media: the ReelStack webhook accepts only a SHA-256 hex digest as `outputSha256`.
 
 ## [0.27.10] - 2026-11-29
 
