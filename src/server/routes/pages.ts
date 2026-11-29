@@ -11,6 +11,7 @@ import { brandLogo } from "../ui/branding";
 import { BRAND } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { getConfig } from "@/lib/settings/config";
+import { formErrorText } from "@/server/ui/components/form-error";
 
 export const pages = new Hono();
 
@@ -139,36 +140,20 @@ pages.post("/login", requireSameOrigin, async (c) => {
   const res = await login.POST(c.req.raw);
   if (res.status === 200) return htmxRedirect(res, loginReturnTo(c.req.query("next")) ?? "/inbox");
   const body = await res.json().catch(() => ({}));
-  return c.html(html`<p class="auth-error">${raw(escapeText(authErrorMessage(body, "Login failed")))}</p>`);
+  return c.html(html`<p class="auth-error">${raw(escapeText(formErrorText(body, "Login failed")))}</p>`);
 });
 
 pages.post("/register", requireSameOrigin, async (c) => {
   const res = await register.POST(c.req.raw);
   if (res.status === 201) return htmxRedirect(res, "/inbox");
   const body = await res.json().catch(() => ({}));
-  return c.html(html`<p class="auth-error">${raw(escapeText(authErrorMessage(body, "Registration failed")))}</p>`);
+  return c.html(html`<p class="auth-error">${raw(escapeText(formErrorText(body, "Registration failed")))}</p>`);
 });
 
 pages.post("/logout", requireSameOrigin, async (c) => {
   const res = await logout.POST(c.req.raw);
   return htmxRedirect(res, "/login");
 });
-
-// Prefer zod field errors (e.g. "Password must be at least 8 characters") over
-// the generic top-level "Invalid request data" so the form tells the user what to fix.
-function authErrorMessage(body: unknown, fallback: string): string {
-  const error = (body as { error?: { message?: string; details?: unknown } } | null)?.error;
-  if (!error) return fallback;
-  // validation_error carries `details: [{ path, message }]` — surface the field messages so the
-  // form shows e.g. "Password must be at least 8 characters" rather than the generic envelope text.
-  if (Array.isArray(error.details)) {
-    const messages = (error.details as Array<{ message?: unknown }>)
-      .map((d) => d?.message)
-      .filter((m): m is string => typeof m === "string");
-    if (messages.length > 0) return messages.join(". ");
-  }
-  return error.message ?? fallback;
-}
 
 function escapeText(s: string): string {
   return s.replace(/[&<>"']/g, (ch) =>

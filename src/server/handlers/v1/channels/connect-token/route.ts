@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 
 const schema = z.discriminatedUnion("platform", [z.object({
   platform: z.enum(["facebook", "instagram"]),
-  token: z.string().min(20),
+  token: z.string().trim().min(20, "Token is too short — paste the full long-lived access token (usually over 100 characters)"),
 }), z.object({
   platform: z.literal("tiktok"),
   access_token: z.string().trim().min(1).max(4096),

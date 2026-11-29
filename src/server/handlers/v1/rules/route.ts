@@ -130,13 +130,13 @@ export const createRuleSchema = z
     const hasKeywords = (t.keywords?.length ?? 0) > 0;
 
     if (data.trigger_type === "keyword" && !hasKeywords) {
-      ctx.addIssue({ code: "custom", path: ["trigger_config", "keywords"], message: "keyword trigger requires keywords" });
+      ctx.addIssue({ code: "custom", path: ["trigger_config", "keywords"], message: "Enter at least one keyword." });
     }
     if (data.trigger_type === "comment_keyword" && !hasKeywords && !t.post_id) {
-      ctx.addIssue({ code: "custom", path: ["trigger_config"], message: "comment_keyword requires keywords or post_id" });
+      ctx.addIssue({ code: "custom", path: ["trigger_config"], message: "Enter at least one keyword or a post ID." });
     }
     if (data.trigger_type === "postback" && !t.payload) {
-      ctx.addIssue({ code: "custom", path: ["trigger_config", "payload"], message: "postback trigger requires payload" });
+      ctx.addIssue({ code: "custom", path: ["trigger_config", "payload"], message: "Enter the button payload." });
     }
     // A `text`/`ai_rephrase` rule normally needs `text`. Exception: a comment-only reply
     // (reply_mode=comment) is satisfied by a public-comment source instead — a single
@@ -144,31 +144,31 @@ export const createRuleSchema = z
     const hasCommentSource = !!r.comment_reply_text || (r.comment_reply_texts?.length ?? 0) > 0;
     const commentOnlySatisfies = data.response_type === "text" && r.reply_mode === "comment" && hasCommentSource;
     if ((data.response_type === "text" || data.response_type === "ai_rephrase") && !r.text && !commentOnlySatisfies) {
-      ctx.addIssue({ code: "custom", path: ["response_config", "text"], message: `${data.response_type} requires text` });
+      ctx.addIssue({ code: "custom", path: ["response_config", "text"], message: "Enter the reply text." });
     }
     if (data.response_type === "random_text" && (r.messages?.length ?? 0) === 0) {
-      ctx.addIssue({ code: "custom", path: ["response_config", "messages"], message: "random_text requires messages" });
+      ctx.addIssue({ code: "custom", path: ["response_config", "messages"], message: "Add at least one reply variant." });
     }
     if (data.response_type === "sequence" && !r.sequence_id) {
-      ctx.addIssue({ code: "custom", path: ["response_config", "sequence_id"], message: "sequence response requires sequence_id" });
+      ctx.addIssue({ code: "custom", path: ["response_config", "sequence_id"], message: "Choose a sequence." });
     }
     if (data.response_type === "follow_gate") {
       if (!r.followed || !r.not_followed) {
-        ctx.addIssue({ code: "custom", path: ["response_config"], message: "follow_gate requires followed and not_followed messages" });
+        ctx.addIssue({ code: "custom", path: ["response_config"], message: "Enter both follow-gate messages: for followers and for non-followers." });
       }
       // Close the follow-to-unlock loop: the re-prompt (not_followed) produces a postback
       // when tapped, so the gate must live on a postback trigger AND the re-prompt must carry a
       // button whose payload matches the trigger payload — otherwise tapping "claim" generates a
       // postback nobody handles and the loop is permanently broken.
       if (data.trigger_type !== "postback") {
-        ctx.addIssue({ code: "custom", path: ["trigger_type"], message: "follow_gate requires a postback trigger so the re-prompt button can re-run the follow check" });
+        ctx.addIssue({ code: "custom", path: ["trigger_type"], message: "A follow gate needs the button (postback) trigger, so its re-prompt button can re-run the follow check." });
       } else {
         // Compare payloads case-insensitively — the runtime postback matcher lowercases both sides,
         // so "CLAIM" + "claim" DO match at runtime and must not be rejected here.
         const triggerPayload = t.payload?.toLowerCase();
         const buttons = r.not_followed?.buttons ?? [];
         if (triggerPayload && !buttons.some((b) => b.payload?.toLowerCase() === triggerPayload)) {
-          ctx.addIssue({ code: "custom", path: ["response_config", "not_followed"], message: "follow_gate re-prompt must include a button whose payload matches the trigger payload (to re-run the gate)" });
+          ctx.addIssue({ code: "custom", path: ["response_config", "not_followed"], message: "The re-prompt needs a button whose payload matches the trigger payload, so tapping it re-runs the follow check." });
         }
       }
     }
@@ -179,7 +179,7 @@ export const createRuleSchema = z
     // private reply addressed by comment_id).
     if (data.requires_approval) {
       if (!["text", "random_text", "ai_rephrase"].includes(data.response_type)) {
-        ctx.addIssue({ code: "custom", path: ["requires_approval"], message: "requires_approval is only supported for text, random_text or ai_rephrase responses" });
+        ctx.addIssue({ code: "custom", path: ["requires_approval"], message: "Approval before sending works only with text replies (single, random or AI-rephrased)." });
       }
     }
   });
@@ -198,7 +198,7 @@ export async function invalidSequenceResponse(
   if (responseType !== "sequence") return null;
   const sequenceId = responseConfig.sequence_id;
   if (typeof sequenceId !== "string") {
-    return ApiErrors.validationError([{ path: "response_config.sequence_id", message: "sequence response requires sequence_id" }]);
+    return ApiErrors.validationError([{ path: "response_config.sequence_id", message: "Choose a sequence." }]);
   }
   const seq = await db.query.sequences.findFirst({
     where: and(eq(sequences.id, sequenceId), eq(sequences.workspace_id, workspaceId)),
