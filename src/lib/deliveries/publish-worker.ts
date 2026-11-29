@@ -286,8 +286,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
 
   // Channel down (needs_reauth / paused / disabled) -> park as held (AUD28).
   if (channel.status !== "active") {
-    await setStatus(postId, ws, "held");
-    await reflectEditorial(postId, ws, "held"); // PSA3
+    await holdForChannel(postId, ws, channel);
     return;
   }
 
@@ -326,8 +325,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
       where: and(eq(channels.id, channel.id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
     });
     if (!fresh || fresh.status !== "active") {
-      await setStatus(postId, ws, "held");
-      await reflectEditorial(postId, ws, "held"); // PSA3
+      await holdForChannel(postId, ws, fresh ?? { ...channel, status: "disabled" });
       return;
     }
     channel.token_encrypted = fresh.token_encrypted; // use the refreshed token below
@@ -503,4 +501,19 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     helpers.logger.error(redactSecrets(`publish error for post ${postId} (left sending for reconcile): ${String(err)}`));
     throw err;
   }
+}
+
+const CHANNEL_HOLD_REASON: Record<string, string> = {
+  needs_reauth: "The channel needs to be reconnected. Reconnect it to publish this post.",
+  paused: "The channel is paused. Resume it to publish this post.",
+  disabled: "The channel is disconnected. Connect it again to publish this post.",
+};
+
+/** Park a post whose channel cannot publish, saying why (queue, API) and telling integrations (post.held, alert). */
+async function holdForChannel(postId: string, ws: string, channel: { id: string; platform: string; status: string }) {
+  const reason = CHANNEL_HOLD_REASON[channel.status] ?? CHANNEL_HOLD_REASON.disabled!;
+  await setStatus(postId, ws, "held", { last_error: reason });
+  await reflectEditorial(postId, ws, "held"); // PSA3
+  await emitPostEvent(ws, "post.held", postId, { reason, platform: channel.platform }).catch(() => {});
+  await dispatchAlert({ type: "delivery_held", workspaceId: ws, channelId: channel.id, platform: channel.platform, detail: reason }).catch(() => {});
 }

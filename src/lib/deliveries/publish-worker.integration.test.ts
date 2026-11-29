@@ -367,9 +367,14 @@ describe("publish worker (AUD27)", () => {
 
   it("channel needs_reauth -> post held (not attempted)", async () => {
     if (!TEST_DB) return;
-    const { postId } = await scenario("needs_reauth");
+    const { postId, channelId } = await scenario("needs_reauth");
     await processPublish({ postId }, helpers);
     expect(await status(postId)).toBe("held");
+    // Not silent: the reason is on the delivery and integrators get post.held.
+    const row = await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) });
+    expect(row?.last_error).toMatch(/reconnect/i);
+    const held = (await db.query.events.findMany({ where: eq(schema.events.type, "post.held") })).find(e => e.subject_id === postId);
+    expect(held?.payload).toMatchObject({ channelId, platform: "tiktok", status: "held", reason: row?.last_error });
   });
 
   it("a pre-mutation media failure (missing media) fails cleanly without calling publish [PSA2]", async () => {
