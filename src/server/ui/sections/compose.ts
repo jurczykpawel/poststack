@@ -41,6 +41,7 @@ const CONTENT_TYPES = [
 ] as const;
 
 const ADD_MEDIA_MSG = "Add media";
+const ARTICLE_URL_MSG = "Article URL is required";
 const CHOOSE_CHANNEL_MSG = "Choose at least one channel";
 
 const composeSchema = z.object({
@@ -82,7 +83,7 @@ const composeSchema = z.object({
   const draft = (input.publish?.mode ?? "draft") === "draft";
   if (!draft && !input.posts.length) ctx.addIssue({ code: "custom", path: ["posts"], message: CHOOSE_CHANNEL_MSG });
   if (input.contentType === "article") {
-    if (!input.articleUrl) ctx.addIssue({ code: "custom", path: ["articleUrl"], message: "Article URL is required" });
+    if (!input.articleUrl && !draft) ctx.addIssue({ code: "custom", path: ["articleUrl"], message: ARTICLE_URL_MSG });
     if (input.posts.some(p => p.platform !== "linkedin")) ctx.addIssue({ code: "custom", path: ["posts"], message: "Articles require LinkedIn" });
     if ((input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Article allows one thumbnail" });
   } else if (!input.mediaUrl && !draft) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: ADD_MEDIA_MSG });
@@ -328,14 +329,15 @@ function composeScript(): Html {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
             if (!draft && (!this.tt.valid || !this.tt.consent || this.tt.consentKey !== this.tiktokConsentKey())) b.push("Confirm the TikTok settings");
           }
-          if (this.type === "article" && (!this.articleUrl.trim() || sp.some(p => p.platform !== "linkedin") || media.length > 1)) b.push("An article needs its URL, LinkedIn only and at most one thumbnail");
+          if (!draft && this.type === "article" && !this.articleUrl.trim()) b.push("Add the article URL");
+          if (this.type === "article" && (sp.some(p => p.platform !== "linkedin") || media.length > 1)) b.push("An article takes LinkedIn only and at most one thumbnail");
           if (this.type === "story" && sp.some(p => !["facebook", "instagram"].includes(p.platform))) b.push("Stories go to Facebook or Instagram only");
           return b;
         },
         canSubmit() { return !this.blockers().length; },
         buildPayload() {
           return {
-            articleUrl: this.type === "article" ? this.articleUrl.trim() : undefined,
+            articleUrl: this.type === "article" ? this.articleUrl.trim() || undefined : undefined,
             brand: this.brand, title: this.title.trim(), contentType: this.allMedia().length > 1 ? "carousel" : this.type,
             mediaUrls: this.allMedia().length > 1 || this.type === "carousel" ? this.allMedia() : undefined,
             mediaUrl: this.mediaUrl.trim(), coverUrl: this.coverUrl.trim() || undefined,
@@ -453,7 +455,7 @@ async function composePage(
                   <div class="fld-row">
                     <label class="fld" x-show="allMedia().length&lt;2"><span>Type</span><select x-model="type" x-ref="contentType" x-effect="type; $nextTick(() => $refs.contentType.dispatchEvent(new Event('change', {bubbles:true})))" aria-label="Content type">${typeOpts}</select></label>
                     <div class="fld" x-show="allMedia().length>1" x-cloak><span>Type</span><strong x-text="'Carousel (2–' + mediaLimit() + ' media)'"></strong></div>
-                    <label class="fld" x-show="type === 'article'"><span>Article URL</span><input type="url" x-model="articleUrl" :required="type === 'article'" placeholder="https://example.com/article" /></label>
+                    <label class="fld" x-show="type === 'article'"><span>Article URL</span><input type="url" x-model="articleUrl" :required="type === 'article' &amp;&amp; publishMode !== 'draft'" placeholder="https://example.com/article" /></label>
                     <label class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="type !== 'article' &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
                   </div>
                   <label class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" placeholder="https://cdn…/cover.png" /></label>
@@ -657,7 +659,7 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
       const issues = result.error.issues;
       const fixable = issues.every((issue) => {
         const field = issue.path.filter((part) => typeof part === "string").join(".");
-        if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, CHOOSE_CHANNEL_MSG].includes(issue.message)) return true;
+        if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, ARTICLE_URL_MSG, CHOOSE_CHANNEL_MSG].includes(issue.message)) return true;
         if (issue.code === "too_small") return field === "title" || field === "brand";
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });

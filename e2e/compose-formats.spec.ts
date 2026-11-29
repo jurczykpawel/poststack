@@ -92,3 +92,43 @@ test("Compose saves a Draft without media (browser validation does not block it)
     await client.end();
   }
 });
+
+test("Compose saves an article Draft without its URL", async ({ page }) => {
+  const { errors } = watchConsole(page);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  const title = "Article draft without URL e2e";
+  try {
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
+    await page.getByRole("option", { name: "LinkedIn article", exact: true }).click();
+    // The article type goes to LinkedIn only; a draft needs no channel.
+    for (const name of await page.locator(".target.on .t-nm").allTextContents()) {
+      await page.locator(".target").filter({ hasText: name }).click();
+    }
+    await expect(page.locator(".target.on")).toHaveCount(0);
+    await page.getByLabel("Title (internal)").fill(title);
+    const articleUrl = page.getByLabel("Article URL");
+    await expect(articleUrl).toHaveValue("");
+    await expect(articleUrl).not.toHaveAttribute("required", /.*/);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect(page).toHaveURL(/\/content\//);
+    const { rows } = await client.query("select content_type from content where title=$1", [title]);
+    expect(rows).toEqual([{ content_type: "article" }]);
+
+    // Leaving Draft makes the article URL required again.
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
+    await page.getByRole("option", { name: "LinkedIn article", exact: true }).click();
+    await page.getByRole("button", { name: "Publish now", exact: true }).click();
+    await expect(page.getByLabel("Article URL")).toHaveAttribute("required", /.*/);
+    expect(errors).toEqual([]);
+  } finally {
+    await client.query("delete from content where title=$1", [title]);
+    await client.end();
+  }
+});

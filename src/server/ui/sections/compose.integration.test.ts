@@ -446,7 +446,7 @@ interface ComposeState {
   tt: { mode: string; privacy: string; disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean;
     consent: boolean; consentKey: string; allowDuet: boolean; videoDurationSec: number };
   onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean; blockers(): string[];
-  captionFor(platform: string): string; buildPayload(): { language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
+  captionFor(platform: string): string; buildPayload(): { articleUrl?: string; language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
 }
 async function composeState(): Promise<ComposeState> {
   const out = await pageHtml();
@@ -609,6 +609,17 @@ it("offers Story and article formats with an article URL field", async () => {
   expect(out).toContain('x-model="articleUrl"');
 });
 
+it("saves an article draft without its URL and asks for it only when publishing", async () => {
+  const c = await composeState();
+  c.brand = "techskills.academy"; c.onBrandChange();
+  for (const key of Object.keys(c.sel)) c.sel[key].on = false;
+  c.title = "Article idea"; c.type = "article"; c.publishMode = "draft";
+  expect(c.blockers()).toEqual([]);
+  expect(c.buildPayload().articleUrl).toBeUndefined();
+  c.publishMode = "now";
+  expect(c.blockers()).toContain("Add the article URL");
+});
+
 it("includes the selected language in the browser payload", async () => {
   const c = await composeState();
   expect(c.language).toBe("");
@@ -673,6 +684,22 @@ describe("Compose drafts without channels or media", () => {
     expect(row).toMatchObject({ status: "draft", title: "Rough idea" });
     expect(await db.query.posts.findMany({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.content_id, id)) })).toEqual([]);
     expect((await app.request(`/content/${id}`, { headers: { cookie } })).status).toBe(200);
+  });
+
+  it("stores an article draft without its URL", async () => {
+    if (!TEST_DB) return;
+    const res = await send({ brand: "techskills.academy", title: "Article without a link", contentType: "article", mediaUrl: "", posts: [], publish: { mode: "draft" } });
+    expect(res.status).toBe(303);
+    const id = res.headers.get("location")!.split("/").pop()!;
+    expect(await db.query.content.findFirst({ where: eq(content.id, id) })).toMatchObject({ status: "draft", content_type: "article" });
+  });
+
+  it("requires the article URL when publishing", async () => {
+    if (!TEST_DB) return;
+    const res = await send({ brand: "techskills.academy", title: "Article too early", contentType: "article", mediaUrl: "", posts: [], publish: { mode: "now" } });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain("Article URL is required");
+    expect(await db.query.content.findFirst({ where: eq(content.title, "Article too early") })).toBeUndefined();
   });
 
   it("explains what is missing when publishing without a channel or media", async () => {
