@@ -229,3 +229,57 @@ describe("channel removal", () => {
     expect(await db.query.insightConnections.findFirst({ where: eq(s.insightConnections.channel_id, other.id) })).toMatchObject({ collection_mode: "on" });
   });
 });
+
+describe("Telegram channel removal", () => {
+  async function telegramChannel(token: string) {
+    const platformId = String(Math.floor(Math.random() * 1e9));
+    const [row] = await db.insert(s.channels).values({
+      workspace_id: ws, platform: "telegram", platform_id: platformId,
+      token_encrypted: crypto.encryptTokens({ access_token: token }),
+      webhook_secret: "webhook", status: "active",
+    }).returning();
+    return row;
+  }
+
+  it.each(["service", "dashboard", "rest"])("%s removes the bot's webhook so Telegram stops sending updates here", async path => {
+    const token = `123456:${randomUUID().replaceAll("-", "")}`;
+    const own = await telegramChannel(token);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(String(url));
+      return Response.json({ ok: true, result: true });
+    }));
+    try {
+      if (path === "service") await svc.deleteChannel(ws, own.id);
+      else {
+        const res = await app.request(path === "dashboard" ? `/channels/${own.id}/remove` : `/api/v1/channels/${own.id}`, {
+          method: path === "dashboard" ? "POST" : "DELETE", headers: { cookie },
+        });
+        expect(res.status).toBe(path === "dashboard" ? 303 : 204);
+      }
+    } finally { vi.unstubAllGlobals(); }
+    expect(calls).toEqual([`https://api.telegram.org/bot${token}/deleteWebhook`]);
+    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+  });
+
+  it("still removes the channel when Telegram refuses or is unreachable", async () => {
+    const token = `123456:${randomUUID().replaceAll("-", "")}`;
+    const own = await telegramChannel(token);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network down"); }));
+    try {
+      await svc.deleteChannel(ws, own.id);
+    } finally { vi.unstubAllGlobals(); }
+    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("network down"));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(token);
+  });
+
+  it("does not call Telegram when another channel is removed", async () => {
+    const own = await channel();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    try { await svc.deleteChannel(ws, own.id); } finally { vi.unstubAllGlobals(); }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

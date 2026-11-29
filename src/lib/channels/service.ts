@@ -6,10 +6,11 @@
 // PublicChannel is the UI-facing projection of a channel row. It exposes `provider_account_id`
 // (= the row's `platform_id`) so the ported PostStack section markup reads naturally; capabilities
 // are computed (never stored) via channels/capabilities.
-import { and, asc, desc, eq, isNull, isNotNull, ilike, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, isNotNull, ilike, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, channelRateState, insightConnections, type Platform } from "@/db/schema";
 import { getProvider } from "@/lib/platforms/registry";
+import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
@@ -395,7 +396,9 @@ export async function setChannelGmailQuery(workspaceId: string, id: string, quer
 
 /** Disconnect a channel while retaining its history. */
 export async function deleteChannel(workspaceId: string, id: string): Promise<void> {
-  await db.transaction(async (tx) => {
+  const removed = await db.transaction(async (tx) => {
+    const [previous] = await tx.select({ platform: channels.platform, platform_id: channels.platform_id, token_encrypted: channels.token_encrypted })
+      .from(channels).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at))).for("update");
     const [removed] = await tx.update(channels).set({
       deleted_at: new Date(), status: "disabled", token_encrypted: "",
       token_expires_at: null, messaging_token_expires_at: null, data_access_expires_at: null,
@@ -405,7 +408,31 @@ export async function deleteChannel(workspaceId: string, id: string): Promise<vo
     await tx.update(insightConnections).set({
       collection_mode: "off", reason: "collection_off", claim_token: null, claim_until: null,
     }).where(and(eq(insightConnections.channel_id, id), eq(insightConnections.workspace_id, workspaceId)));
+    return previous;
   });
+  if (removed.platform === "telegram") await removeTelegramWebhook(workspaceId, id, removed);
+}
+
+/**
+ * A Telegram bot keeps POSTing updates to the last webhook it was given, so a removed channel would keep
+ * sending customer messages here. Best effort: a Telegram error is logged and never blocks the removal.
+ */
+async function removeTelegramWebhook(workspaceId: string, id: string, channel: { platform_id: string; token_encrypted: string }) {
+  let token = "";
+  try {
+    token = decryptTokens(channel.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", "telegram", channel.platform_id]).access_token;
+    if (!token) return;
+    // The bot may have been connected again (in any workspace) since: its webhook is in use then.
+    const reconnected = await db.query.channels.findFirst({
+      where: and(eq(channels.platform, "telegram"), eq(channels.platform_id, channel.platform_id), isNull(channels.deleted_at), ne(channels.status, "disabled")),
+      columns: { id: true },
+    });
+    if (reconnected) return;
+    await (getProvider("telegram") as TelegramProvider).deleteWebhook(token);
+  } catch (error) {
+    const message = (error instanceof Error ? error.message : String(error)).replaceAll(token || "\0", "[token]");
+    console.warn(`Could not remove the Telegram webhook of removed channel ${id}: ${message}`);
+  }
 }
 
 /**
