@@ -56,7 +56,7 @@ the proxy, the registry, or the host, or when you're not using StackPilot.
 - Network access to GHCR. The images are **public** — no login needed. (Private forks only:
   `docker login ghcr.io` with a PAT that has `read:packages`.)
 - **A public HTTPS endpoint in front of the stack.** The bundled `nginx` serves plain **HTTP on
-  port 80**; Meta OAuth **and** webhooks only work over HTTPS, so you must terminate TLS in front:
+  port 80** (another host port: `HTTP_PORT=8080` in `.env`; the app itself always stays on 3000 inside the stack); Meta OAuth **and** webhooks only work over HTTPS, so you must terminate TLS in front:
   - **Cloudflare** (simplest): a proxied DNS record at your host → free edge TLS forwarding to `:80`.
     Set `TRUSTED_PROXY=cloudflare` in `.env` so per-IP rate limiting reads the real client IP.
   - **or a TLS reverse proxy** (Caddy / Traefik / nginx-with-certs) forwarding `https://your-domain`
