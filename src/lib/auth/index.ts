@@ -77,9 +77,12 @@ export async function authenticate(
 ): Promise<AuthContext | null> {
   const apiKey = readApiKeyCredential(request);
   if (apiKey === null) return authenticateSession(request, requiredWorkspaceId);
-  const auth = await authenticateApiKey(apiKey, requiredWorkspaceId).catch(() => null);
-  if (auth && !(await hasFeature("api_access"))) throw new ProRequiredError("api_access", API_KEYS_PAUSED);
-  return auth;
+  const key = await authenticateApiKey(apiKey, requiredWorkspaceId).catch(() => null);
+  if (!key) return null;
+  // A paused key is refused, so it is not "used": last_used_at moves only for accepted requests.
+  if (!(await hasFeature("api_access"))) throw new ProRequiredError("api_access", API_KEYS_PAUSED);
+  void db.update(apiKeys).set({ last_used_at: new Date() }).where(eq(apiKeys.id, key.id)).catch(() => {});
+  return key.auth;
 }
 
 /**
@@ -95,7 +98,7 @@ export async function authenticateDashboard(request: Request): Promise<SessionAu
 async function authenticateApiKey(
   rawKey: string,
   requiredWorkspaceId?: string
-): Promise<AuthContext | null> {
+): Promise<{ id: string; auth: AuthContext } | null> {
   const keyHash = createHash("sha256").update(rawKey).digest("hex");
 
   const apiKey = await db.query.apiKeys.findFirst({
@@ -116,18 +119,9 @@ async function authenticateApiKey(
     if (!grant) return null;
   }
 
-  // Update last_used_at in background (non-blocking)
-  void db
-    .update(apiKeys)
-    .set({ last_used_at: new Date() })
-    .where(eq(apiKeys.id, apiKey.id))
-    .catch(() => {});
-
   return {
-    userId: `api-key:${apiKey.id}`,
-    workspaceId: apiKey.workspace_id,
-    authMethod: "api_key",
-    scopes: apiKey.scopes ?? [],
+    id: apiKey.id,
+    auth: { userId: `api-key:${apiKey.id}`, workspaceId: apiKey.workspace_id, authMethod: "api_key", scopes: apiKey.scopes ?? [] },
   };
 }
 

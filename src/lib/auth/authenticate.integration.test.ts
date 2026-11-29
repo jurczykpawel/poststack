@@ -292,10 +292,15 @@ describe("API keys when the plan loses API access", () => {
     const paused = await brands();
     expect(paused.status).toBe(402);
     expect((await paused.json()).error).toMatchObject({ code: "pro_required", message: expect.stringMatching(/paused/i), details: { feature: "api_access" } });
-    expect((await db.query.apiKeys.findFirst({ where: eq(s.apiKeys.key_hash, KEY_HASH) }))?.expires_at).toBeNull();
+    const pausedKey = await db.query.apiKeys.findFirst({ where: eq(s.apiKeys.key_hash, KEY_HASH) });
+    expect(pausedKey?.expires_at).toBeNull();
+    // A refused request does not count as use (the panel would show "Used now" next to "Paused").
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect((await db.query.apiKeys.findFirst({ where: eq(s.apiKeys.key_hash, KEY_HASH) }))?.last_used_at).toBeNull();
 
     await licenseInstance("pro");
     expect((await brands()).status).toBe(200);
+    await expect.poll(async () => (await db.query.apiKeys.findFirst({ where: eq(s.apiKeys.key_hash, KEY_HASH) }))?.last_used_at).toBeInstanceOf(Date);
   });
 });
 
