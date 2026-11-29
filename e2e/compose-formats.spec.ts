@@ -75,9 +75,10 @@ test("Compose saves a Draft without media (browser validation does not block it)
     await expect(mediaUrl).not.toHaveAttribute("required", /.*/);
     await page.locator("form.compose-form button[type='submit']").click();
     await expect(page).toHaveURL(/\/content\//);
-    const { rows } = await client.query("select title, media_url, video_url from posts where title=$1", [title]);
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every(row => row.media_url === null && row.video_url === null)).toBe(true);
+    const { rows } = await client.query("select media_urls from content where title=$1", [title]);
+    expect(rows).toEqual([{ media_urls: [] }]);
+    const { rows: posts } = await client.query("select media_url, video_url from posts p join content c on c.id = p.content_id where c.title=$1", [title]);
+    expect(posts.every(row => row.media_url === null && row.video_url === null)).toBe(true);
 
     // Leaving Draft makes the media field required again.
     await page.goto("/compose");
