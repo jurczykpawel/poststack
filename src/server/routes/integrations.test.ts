@@ -103,7 +103,7 @@ describe("integrations routes (ReelStack webhook)", () => {
     expect(mockRegister).toHaveBeenCalledOnce();
     expect(mockRegister).toHaveBeenCalledWith(
       { checksum: "a".repeat(64), mime: "video/mp4", kind: "video" },
-      expect.objectContaining({ storage: expect.anything() }),
+      expect.objectContaining({ storage: expect.anything(), trustedSource: true }),
       WS,
     );
   });

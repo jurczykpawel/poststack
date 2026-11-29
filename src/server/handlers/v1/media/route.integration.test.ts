@@ -105,6 +105,18 @@ const post = (body: unknown, key = RAW_KEY) =>
     body: JSON.stringify(body),
   });
 
+// An object a trusted integration (ReelStack) wrote into the bucket, registered into this workspace.
+async function storeVideo() {
+  const key = casKey(SHA, "video/mp4");
+  await getStorage().putBytes(key, mp4, "video/mp4");
+  const { registerKnownMedia } = await import("@/lib/media/service");
+  const row = await registerKnownMedia({ checksum: SHA, mime: "video/mp4", kind: "video", size: mp4.length }, { storage: getStorage(), trustedSource: true }, WS);
+  return { id: row.id, storageKey: row.storage_key!, url: row.url };
+}
+const remove = (id: string, key = WRITE_KEY) => app.request(`/api/v1/media/${id}`, {
+  method: "DELETE", headers: { authorization: `Bearer ${key}` },
+});
+
 describe("POST /api/v1/media — sha256 reference fast-path", () => {
   it("requires media:write before validating the request", async () => {
     if (!TEST_DB) return;
@@ -112,9 +124,9 @@ describe("POST /api/v1/media — sha256 reference fast-path", () => {
     expect((await post({}, WRITE_KEY)).status).toBe(422);
   });
 
-  it("links an already-stored object by reference WITHOUT fetching the source URL", async () => {
+  it("links an object already in this workspace's library by reference WITHOUT fetching the source URL", async () => {
     if (!TEST_DB) return;
-    await getStorage().putBytes(casKey(SHA, "video/mp4"), mp4, "video/mp4", { sha256: SHA });
+    await storeVideo();
     const fetchSpy = vi.fn(async () => new Response(mp4, { status: 200, headers: { "content-type": "video/mp4" } }));
     vi.stubGlobal("fetch", fetchSpy);
 
@@ -124,6 +136,48 @@ describe("POST /api/v1/media — sha256 reference fast-path", () => {
     expect(body.data.checksum).toBe(SHA);
     expect(body.data.storageKey).toBe(casKey(SHA, "video/mp4"));
     expect(fetchSpy).not.toHaveBeenCalled(); // proof of the no-fetch fast-path
+  });
+
+  it("never links another workspace's file by hash: same answer as an unknown hash, owner's delete removes it", async () => {
+    if (!TEST_DB) return;
+    const { seedWorkspace } = await import("../../../../../tests/helpers/workspace");
+    const other = await seedWorkspace(db, schema, { slug: `media-hash-other-${Date.now()}` });
+    const OTHER_KEY = `sk_live_media_other_${Date.now()}_0123456789ab`;
+    await db.insert(schema.apiKeys).values({
+      workspace_id: other, name: "other", key_hash: createHash("sha256").update(OTHER_KEY).digest("hex"),
+      key_prefix: OTHER_KEY.slice(0, 16), scopes: ["media:write"],
+    });
+    try {
+      // Workspace A uploads a file; B knows only its hash (it is in the public URL).
+      const uploaded = await app.request("/api/v1/media", {
+        method: "POST", headers: { authorization: `Bearer ${WRITE_KEY}`, "content-type": "application/octet-stream" }, body: mp4,
+      });
+      expect(uploaded.status).toBe(201);
+      const owner = (await uploaded.json()).data as { id: string; checksum: string; storageKey: string };
+      expect((await getStorage().head(owner.storageKey)).exists).toBe(true);
+
+      const fetchSpy = vi.fn(async () => new Response(null, { status: 404 }));
+      vi.stubGlobal("fetch", fetchSpy);
+      const attempt = async (sha256: string) => {
+        const response = await post({ url: "https://example.com/not-mine.mp4", sha256, mime: "video/mp4", kind: "video" }, OTHER_KEY);
+        const body = await response.json();
+        await drain();
+        const final = (await (await get(body.data.id, OTHER_KEY)).json()).data;
+        return { status: response.status, initial: body.data.status, final: final.status, error: final.error };
+      };
+      const known = await attempt(owner.checksum);
+      const unknown = await attempt("e".repeat(64));
+      expect(known).toEqual(unknown);
+      expect(known).toMatchObject({ status: 202, initial: "ingesting", final: "failed" });
+      expect(fetchSpy).toHaveBeenCalledTimes(2); // B must send (here: let us fetch) the bytes itself
+      const otherRows = await db.query.media.findMany({ where: and(eq(schema.media.workspace_id, other), eq(schema.media.status, "ready")) });
+      expect(otherRows).toEqual([]);
+
+      expect((await remove(owner.id)).status).toBe(200);
+      expect(await getStorage().head(owner.storageKey)).toEqual({ exists: false });
+    } finally {
+      await db.delete(schema.workspaces).where(eq(schema.workspaces.id, other));
+    }
   });
 
   it("falls back to fetch+store when the referenced object is NOT in the bucket", async () => {
@@ -282,17 +336,6 @@ it("lists and uploads media with the publishing scope and standard response enve
   expect(await library.json()).toMatchObject({ error: null, data: [{ id: stored.data.id, url: stored.data.url, kind: "image" }] });
 });
 
-const remove = (id: string, key = WRITE_KEY) => app.request(`/api/v1/media/${id}`, {
-  method: "DELETE", headers: { authorization: `Bearer ${key}` },
-});
-const storeVideo = async () => {
-  const key = casKey(SHA, "video/mp4");
-  await getStorage().putBytes(key, mp4, "video/mp4");
-  const response = await post({ url: "https://example.com/video.mp4", sha256: SHA, mime: "video/mp4", kind: "video", size: mp4.length });
-  expect(response.status).toBe(201);
-  return (await response.json()).data as { id: string; storageKey: string; url: string };
-};
-
 describe("DELETE /api/v1/media/:id", () => {
   const uploadByUrl = async (url: string) => {
     vi.stubGlobal("fetch", async () => new Response(mp4, { headers: { "content-type": "video/mp4" } }));
@@ -363,7 +406,9 @@ describe("DELETE /api/v1/media/:id", () => {
     const { registerKnownMedia } = await import("@/lib/media/service");
     const other = await seedWorkspace(db, schema, { slug: `media-delete-other-${Date.now()}` });
     try {
-      const shared = await registerKnownMedia({ checksum: SHA, mime: "video/mp4", kind: "video" }, { storage: getStorage() }, other);
+      // The other workspace sent the same bytes itself (upload/fetch), so the object is shared.
+      await getStorage().putBytes("temporary/shared.mp4", mp4, "video/mp4");
+      const shared = await registerKnownMedia({ checksum: SHA, mime: "video/mp4", kind: "video" }, { storage: getStorage(), temporary: "temporary/shared.mp4" }, other);
       expect((await remove(shared.id)).status).toBe(404);
       expect((await remove(stored.id)).status).toBe(200);
       expect(await getStorage().head(stored.storageKey)).toMatchObject({ exists: true });

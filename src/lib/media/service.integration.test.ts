@@ -63,6 +63,12 @@ const fakeProbe = async () => ({
   durationSec: 12,
 });
 const bytes = new Uint8Array([1, 2, 3, 4]);
+// A workspace that sends the bytes itself (upload or fetch) proves it holds the file.
+async function stageCopy(storage: InstanceType<typeof InMemoryStorage>) {
+  const temporary = `temporary/${Date.now()}.mp4`;
+  await storage.putBytes(temporary, bytes, "video/mp4");
+  return temporary;
+}
 
 function stubFetch() {
   const storage = new InMemoryStorage("https://cdn.test");
@@ -183,11 +189,11 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     const key = casKey(checksum, "video/mp4");
     await storage.putBytes(key, bytes, "video/mp4");
     const input = { checksum, mime: "video/mp4", kind: "video" as const };
-    const original = await registerKnownMedia(input, { storage }, WS);
-    const repaired = await registerKnownMedia({ ...input, durationSec: 30 }, { storage }, WS);
+    const original = await registerKnownMedia(input, { storage, trustedSource: true }, WS);
+    const repaired = await registerKnownMedia({ ...input, durationSec: 30 }, { storage, trustedSource: true }, WS);
     expect(repaired.id).toBe(original.id);
     expect(repaired.duration_sec).toBe(30);
-    expect((await registerKnownMedia({ ...input, durationSec: 60 }, { storage }, WS)).duration_sec).toBe(30);
+    expect((await registerKnownMedia({ ...input, durationSec: 60 }, { storage, trustedSource: true }, WS)).duration_sec).toBe(30);
   });
 
   const CHK = "a".repeat(64);
@@ -197,7 +203,7 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     const storage = new InMemoryStorage("https://cdn.test");
     const key = casKey(CHK, "video/mp4");
     await storage.putBytes(key, bytes, "video/mp4", { sha256: CHK });
-    const m = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video", durationSec: 9 }, { storage }, WS);
+    const m = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video", durationSec: 9 }, { storage, trustedSource: true }, WS);
     expect(m.workspace_id).toBe(WS);
     expect(m.checksum).toBe(CHK);
     expect(m.storage_key).toBe(key);
@@ -205,11 +211,32 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     expect(m.url).toBe(storage.publicUrl(key));
   });
 
+  it("refuses to link another workspace's object by hash alone, before looking at the bucket", async () => {
+    if (!TEST_DB) return;
+    const storage = new InMemoryStorage("https://cdn.test");
+    const key = casKey(CHK, "video/mp4");
+    await storage.putBytes(key, bytes, "video/mp4", { sha256: CHK });
+    await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage, trustedSource: true }, WS);
+    const WS2 = await seedWorkspace(db, schema, { slug: `mediaref-${Date.now()}` });
+    const head = vi.spyOn(storage, "head");
+    try {
+      await expect(registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage }, WS2))
+        .rejects.toMatchObject({ code: "not_present", status: 422 });
+      await expect(registerKnownMedia({ checksum: "e".repeat(64), mime: "video/mp4", kind: "video" }, { storage }, WS2))
+        .rejects.toMatchObject({ code: "not_present", status: 422 });
+      expect(head).not.toHaveBeenCalled();
+      expect(await db.query.media.findMany({ where: eq(schema.media.workspace_id, WS2) })).toEqual([]);
+    } finally {
+      head.mockRestore();
+      await db.delete(schema.workspaces).where(eq(schema.workspaces.id, WS2));
+    }
+  });
+
   it("throws not_present (422) when the object is absent, so the caller can fall back to registerByUrl", async () => {
     if (!TEST_DB) return;
     const storage = new InMemoryStorage("https://cdn.test");
     await expect(
-      registerKnownMedia({ checksum: "b".repeat(64), mime: "video/mp4", kind: "video" }, { storage }, WS),
+      registerKnownMedia({ checksum: "b".repeat(64), mime: "video/mp4", kind: "video" }, { storage, trustedSource: true }, WS),
     ).rejects.toMatchObject({ code: "not_present", status: 422 });
   });
 
@@ -218,7 +245,7 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     const storage = new InMemoryStorage("https://cdn.test");
     const key = casKey(CHK, "video/mp4");
     await storage.putBytes(key, bytes, "video/mp4", { sha256: CHK });
-    const a = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage }, WS);
+    const a = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage, trustedSource: true }, WS);
     const b = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage }, WS);
     expect(b.id).toBe(a.id);
   });
@@ -228,7 +255,7 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     const storage = new InMemoryStorage("https://cdn.test");
     const key = casKey(CHK, undefined);
     await storage.putBytes(key, bytes, "application/octet-stream");
-    const m = await registerKnownMedia({ checksum: CHK, kind: "video" }, { storage }, WS);
+    const m = await registerKnownMedia({ checksum: CHK, kind: "video" }, { storage, trustedSource: true }, WS);
     expect(m.storage_key).toBe(key);
     expect(m.mime).toBeNull();
   });
@@ -239,8 +266,8 @@ describe("media registerKnownMedia (link by reference, no re-upload, workspace-s
     const key = casKey(CHK, "video/mp4");
     await storage.putBytes(key, bytes, "video/mp4", { sha256: CHK });
     const WS2 = await seedWorkspace(db, schema, { slug: `mediak2-${Date.now()}` });
-    const a = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage }, WS);
-    const b = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage }, WS2);
+    const a = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage, trustedSource: true }, WS);
+    const b = await registerKnownMedia({ checksum: CHK, mime: "video/mp4", kind: "video" }, { storage, temporary: await stageCopy(storage) }, WS2);
     expect(b.id).not.toBe(a.id);
     expect(b.workspace_id).toBe(WS2);
     await db.delete(schema.workspaces).where(eq(schema.workspaces.id, WS2));

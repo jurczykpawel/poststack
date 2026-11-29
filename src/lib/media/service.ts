@@ -108,25 +108,51 @@ export interface KnownMedia {
   durationSec?: number;
 }
 
+export interface RegisterKnownDeps {
+  storage: Storage;
+  /** Temporary object holding bytes the caller just sent or fetched; copied into CAS if the key is missing. */
+  temporary?: string;
+  handleId?: string;
+  /**
+   * The object was written into the bucket by an operator-configured, authenticated integration
+   * (e.g. the ReelStack webhook), not named by a workspace client.
+   */
+  trustedSource?: boolean;
+}
+
 /**
- * Register media that ALREADY lives in the content-addressed bucket (e.g. a reel rendered by
- * ReelStack into the shared `tsa-media-public` bucket), scoped to a workspace. Verifies the object
- * is present via a storage HEAD and links a DB row. Uploads can supply a temporary object to copy
- * into CAS if the key is missing. CAS dedup is PER workspace (checksum unique per workspace_id). Throws
- * ApiError("not_present", …, 422) when the object is absent so the caller can fall back to
- * registerByUrl (a missing dependency object is an unprocessable request, not a 409 conflict).
+ * The single decision whether a workspace may link an existing CAS object without sending its bytes.
+ * Allowed only when the workspace already has the file in its library, the caller holds the bytes
+ * (`temporary`), or a trusted integration wrote the object. Anything else is refused as `not_present`
+ * BEFORE the bucket is consulted, so the answer never depends on another workspace's library and a
+ * workspace cannot keep someone else's object public after its owner deleted it.
+ */
+function mayLinkByReference(ownRow: unknown, deps: RegisterKnownDeps): boolean {
+  return Boolean(ownRow || deps.temporary || deps.trustedSource);
+}
+
+/**
+ * Register media that ALREADY lives in the content-addressed bucket, scoped to a workspace. Verifies the
+ * object is present via a storage HEAD and links a DB row. Uploads and fetches supply a temporary object
+ * to copy into CAS if the key is missing. CAS dedup is PER workspace (checksum unique per workspace_id).
+ * Throws ApiError("not_present", …, 422) when the object is absent or may not be linked by reference
+ * (see mayLinkByReference), so the caller can fall back to registerByUrl.
  */
 export async function registerKnownMedia(
   m: KnownMedia,
-  deps: { storage: Storage; temporary?: string; handleId?: string },
+  deps: RegisterKnownDeps,
   workspaceId: string,
 ): Promise<MediaRow> {
   const { storage, temporary, handleId } = deps;
   const key = casKey(m.checksum, m.mime);
+  const byChecksum = and(eq(media.workspace_id, workspaceId), eq(media.checksum, m.checksum));
+  const notPresent = () => new ApiError("not_present", `Object ${key} not present in media bucket`, 422);
+  if (!mayLinkByReference(await db.query.media.findFirst({ where: byChecksum, columns: { id: true } }), deps)) throw notPresent();
   const register = () => db.transaction(async tx => {
     await lockBlob(tx, key);
-    const byChecksum = and(eq(media.workspace_id, workspaceId), eq(media.checksum, m.checksum));
     let row = await tx.query.media.findFirst({ where: byChecksum });
+    // The library row may have been deleted since the check above.
+    if (!mayLinkByReference(row, deps)) return;
     if ((!row || (temporary && key === row.storage_key)) && !(await storage.head(key)).exists) return;
     if (row) {
       row = await fillMissingDuration(tx, row, m.durationSec);
@@ -158,7 +184,7 @@ export async function registerKnownMedia(
     row = await register();
   }
   if (row) return row;
-  if (!temporary) throw new ApiError("not_present", `Object ${key} not present in media bucket`, 422);
+  if (!temporary) throw notPresent();
   throw new ApiError("conflict", "Media changed during registration. Retry the upload.", 409);
 }
 

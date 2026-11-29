@@ -64,7 +64,7 @@ export function integrationsRoutes(deps: IntegrationsDeps = {}) {
         const storage = deps.storage ?? getStorage();
         try {
           // ReelStack reels are always MP4; mime is fixed so the CAS key matches what ReelStack wrote.
-          await register({ checksum: payload.outputSha256, mime: "video/mp4", kind: "video" }, { storage }, workspaceId);
+          await register({ checksum: payload.outputSha256, mime: "video/mp4", kind: "video" }, { storage, trustedSource: true }, workspaceId);
         } catch (e) {
           // not_present → reel isn't in our bucket (different bucket / standalone / race). Ack anyway:
           // ReelStack treats a delivered POST as done and won't replay, and registerKnownMedia is idempotent.
