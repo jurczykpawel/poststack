@@ -145,7 +145,20 @@ export class TelegramProvider extends SocialProvider {
     }
   }
 
-  /** Stop Telegram from delivering updates to this instance (the channel was removed). Throws on failure. */
+  /** GET /getWebhookInfo — the address the bot delivers updates to ("" when none is set). Throws on failure. */
+  async getWebhookUrl(token: string): Promise<string> {
+    const res = await fetch(`${this.base(token)}/getWebhookInfo`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: { url?: string }; description?: string };
+    if (!res.ok || !body.ok || typeof body.result?.url !== "string") {
+      throw new Error(`Telegram getWebhookInfo failed: ${body.description ?? res.status}`);
+    }
+    return body.result.url;
+  }
+
+  /** Remove the bot's webhook and its pending updates. Throws on failure. */
   async deleteWebhook(token: string): Promise<void> {
     const res = await fetch(`${this.base(token)}/deleteWebhook`, {
       method: "POST",

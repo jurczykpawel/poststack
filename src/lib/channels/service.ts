@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { channels, channelRateState, insightConnections, type Platform } from "@/db/schema";
 import { getProvider } from "@/lib/platforms/registry";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
+import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
@@ -415,7 +416,9 @@ export async function deleteChannel(workspaceId: string, id: string): Promise<vo
 
 /**
  * A Telegram bot keeps POSTing updates to the last webhook it was given, so a removed channel would keep
- * sending customer messages here. Best effort: a Telegram error is logged and never blocks the removal.
+ * sending customer messages here. The webhook is removed only while it points at this instance: the bot
+ * may have been connected to another one since. Best effort: a Telegram error is logged and never blocks
+ * the removal.
  */
 async function removeTelegramWebhook(workspaceId: string, id: string, channel: { platform_id: string; token_encrypted: string }) {
   let token = "";
@@ -428,7 +431,12 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
       columns: { id: true },
     });
     if (reconnected) return;
-    await (getProvider("telegram") as TelegramProvider).deleteWebhook(token);
+    const provider = getProvider("telegram") as TelegramProvider;
+    if (await provider.getWebhookUrl(token) !== telegramWebhookUrl()) {
+      console.warn(`Kept the Telegram webhook of removed channel ${id}: it does not point at this instance`);
+      return;
+    }
+    await provider.deleteWebhook(token);
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).replaceAll(token || "\0", "[token]");
     console.warn(`Could not remove the Telegram webhook of removed channel ${id}: ${message}`);

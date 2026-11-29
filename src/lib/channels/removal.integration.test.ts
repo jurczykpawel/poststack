@@ -241,14 +241,28 @@ describe("Telegram channel removal", () => {
     return row;
   }
 
-  it.each(["service", "dashboard", "rest"])("%s removes the bot's webhook so Telegram stops sending updates here", async path => {
+  const instanceUrl = "http://localhost:3000/api/webhooks/telegram";
+
+  /** Bot API stand-in; `getWebhookInfo` answers with the documented WebhookInfo shape. */
+  function botApi(webhookUrl: string, override: Partial<Record<"getWebhookInfo" | "deleteWebhook", () => Response>> = {}) {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = String(url).split("/").pop() as "getWebhookInfo" | "deleteWebhook";
+      calls.push({ method, url: String(url), body: init?.body as string | undefined });
+      if (override[method]) return override[method]!();
+      return Response.json({ ok: true, result: method === "getWebhookInfo"
+        ? { url: webhookUrl, has_custom_certificate: false, pending_update_count: 0 } : true });
+    }));
+    return calls;
+  }
+
+  const expectDisconnected = async (id: string) =>
+    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+
+  it.each(["service", "dashboard", "rest"])("%s removes the bot's webhook when it points at this instance", async path => {
     const token = `123456:${randomUUID().replaceAll("-", "")}`;
     const own = await telegramChannel(token);
-    const calls: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      calls.push(String(url));
-      return Response.json({ ok: true, result: true });
-    }));
+    const calls = botApi(instanceUrl);
     try {
       if (path === "service") await svc.deleteChannel(ws, own.id);
       else {
@@ -258,21 +272,52 @@ describe("Telegram channel removal", () => {
         expect(res.status).toBe(path === "dashboard" ? 303 : 204);
       }
     } finally { vi.unstubAllGlobals(); }
-    expect(calls).toEqual([`https://api.telegram.org/bot${token}/deleteWebhook`]);
-    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+    expect(calls.map(c => c.url)).toEqual(["getWebhookInfo", "deleteWebhook"].map(m => `https://api.telegram.org/bot${token}/${m}`));
+    expect(JSON.parse(calls[1].body!)).toEqual({ drop_pending_updates: true });
+    await expectDisconnected(own.id);
   });
 
-  it("still removes the channel when Telegram refuses or is unreachable", async () => {
+  it.each([
+    ["another instance", "https://other.example.test/api/webhooks/telegram"],
+    ["another path on this host", "http://localhost:3000/hooks/telegram"],
+    ["no webhook", ""],
+  ])("leaves the bot untouched when its webhook is %s", async (_, webhookUrl) => {
     const token = `123456:${randomUUID().replaceAll("-", "")}`;
     const own = await telegramChannel(token);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network down"); }));
-    try {
-      await svc.deleteChannel(ws, own.id);
-    } finally { vi.unstubAllGlobals(); }
-    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+    const calls = botApi(webhookUrl);
+    try { await svc.deleteChannel(ws, own.id); } finally { vi.unstubAllGlobals(); }
+    expect(calls.map(c => c.method)).toEqual(["getWebhookInfo"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(own.id));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(token);
+    await expectDisconnected(own.id);
+  });
+
+  it.each([
+    ["is unreachable", (token: string) => { throw new Error(`network down for /bot${token}/getWebhookInfo`); }],
+    ["is refused", (token: string) => Response.json({ ok: false, error_code: 401, description: `Unauthorized ${token}` }, { status: 401 })],
+    ["has no result", () => Response.json({ ok: true })],
+  ] as const)("removes the channel but no webhook when getWebhookInfo %s", async (_, answer) => {
+    const token = `123456:${randomUUID().replaceAll("-", "")}`;
+    const own = await telegramChannel(token);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const calls = botApi(instanceUrl, { getWebhookInfo: () => answer(token) });
+    try { await svc.deleteChannel(ws, own.id); } finally { vi.unstubAllGlobals(); }
+    expect(calls.map(c => c.method)).toEqual(["getWebhookInfo"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("getWebhookInfo"));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(token);
+    await expectDisconnected(own.id);
+  });
+
+  it("still removes the channel when Telegram refuses to delete the webhook", async () => {
+    const token = `123456:${randomUUID().replaceAll("-", "")}`;
+    const own = await telegramChannel(token);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    botApi(instanceUrl, { deleteWebhook: () => { throw new Error(`network down for /bot${token}/deleteWebhook`); } });
+    try { await svc.deleteChannel(ws, own.id); } finally { vi.unstubAllGlobals(); }
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("network down"));
     expect(warn.mock.calls.flat().join(" ")).not.toContain(token);
+    await expectDisconnected(own.id);
   });
 
   it("does not call Telegram when another channel is removed", async () => {

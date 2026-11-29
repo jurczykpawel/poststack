@@ -15,7 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - Compose: a draft without media can be saved; the browser no longer requires the Media URL field in Draft mode.
 - Sessions ended by a newer release (a password reset in PostStack Cloud increments `users.session_generation`) stay ended when that database runs this version.
-- Telegram: removing a channel removes the bot's webhook, so Telegram stops sending its messages to this instance. A Telegram error is logged and does not block the removal.
+- Telegram: removing a channel removes the bot's webhook when it points at this instance, so Telegram stops sending its messages here. A webhook pointing elsewhere (the bot was moved to another instance) is left untouched, with its pending messages. A Telegram error is logged and does not block the removal.
 - Validation messages name the field in plain words ("Name must be at most 100 characters" instead of "Too big: expected string to have <=100 characters"), several messages show as separate sentences without doubled periods, and rule form messages say what to enter.
 - Brands: the New brand form reports field errors before the plan limit, and the limit message links to the plans.
 - API keys: a request refused because PRO is missing (402) no longer updates "last used", so a paused key does not show "Used now".
