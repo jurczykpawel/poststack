@@ -3,7 +3,7 @@ import { z } from "zod";
 import { authenticateWithScope } from "@/lib/auth";
 import { created, ok, ApiErrors, ApiError, zodDetails } from "@/lib/api/response";
 import { camelizeKeys } from "@/lib/api/serialize";
-import { deleteMedia, getMedia, registerKnownMedia, listReadyMedia } from "@/lib/media/service";
+import { deleteMedia, getMedia, registerKnownMedia, listReadyMedia, SHA256_HEX } from "@/lib/media/service";
 import { getStorage } from "@/lib/storage";
 import { enqueueIngest } from "@/lib/media/async-ingest";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 const registerBody = z
   .object({
     url: z.string().url().max(LIMITS.url),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    sha256: z.string().regex(SHA256_HEX).optional(),
     mime: z.string().max(128).optional(),
     kind: z.enum(["video", "image"]).optional(),
     size: z.number().int().positive().optional(),

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import crypto from "node:crypto";
 import { ok, ApiError, apiErrorResponse, ApiErrors } from "@/lib/api/response";
-import { registerKnownMedia as defaultRegister } from "@/lib/media/service";
+import { registerKnownMedia as defaultRegister, SHA256_HEX } from "@/lib/media/service";
 import { getConfig } from "@/lib/settings/config";
 import { getStorage } from "@/lib/storage";
 import type { Storage } from "@/lib/storage/types";
@@ -61,6 +61,8 @@ export function integrationsRoutes(deps: IntegrationsDeps = {}) {
       }
 
       if (payload.event === "reel.completed" && payload.status === "completed" && payload.outputSha256) {
+        // The digest becomes a storage key: never let anything but a SHA-256 hex digest reach it.
+        if (!SHA256_HEX.test(payload.outputSha256)) throw new ApiError("invalid_request", "outputSha256 must be a SHA-256 hex digest", 422);
         const storage = deps.storage ?? getStorage();
         try {
           // ReelStack reels are always MP4; mime is fixed so the CAS key matches what ReelStack wrote.

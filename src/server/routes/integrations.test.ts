@@ -131,6 +131,15 @@ describe("integrations routes (ReelStack webhook)", () => {
     expect(await res.json()).toMatchObject({ data: { received: true } });
   });
 
+  it("5b. outputSha256 that is not a SHA-256 hex digest → 422, register NOT called", async () => {
+    for (const outputSha256 of ["../../secrets/x", "A".repeat(64), "a".repeat(63)]) {
+      const { body, headers } = signed({ ...VALID_PAYLOAD, outputSha256 });
+      const res = await hit(body, headers);
+      expect(res.status).toBe(422);
+    }
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
   it("6. event not reel.completed → 200, register NOT called", async () => {
     const { body, headers } = signed({ ...VALID_PAYLOAD, event: "reel.failed", status: "failed" });
     const res = await hit(body, headers);

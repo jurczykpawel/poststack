@@ -127,6 +127,8 @@ export interface RegisterKnownDeps {
  * BEFORE the bucket is consulted, so the answer never depends on another workspace's library and a
  * workspace cannot keep someone else's object public after its owner deleted it.
  */
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 function mayLinkByReference(ownRow: unknown, deps: RegisterKnownDeps): boolean {
   return Boolean(ownRow || deps.temporary || deps.trustedSource);
 }
@@ -144,6 +146,7 @@ export async function registerKnownMedia(
   workspaceId: string,
 ): Promise<MediaRow> {
   const { storage, temporary, handleId } = deps;
+  if (!SHA256_HEX.test(m.checksum)) throw new ApiError("invalid_request", "checksum must be a SHA-256 hex digest", 422);
   const key = casKey(m.checksum, m.mime);
   const byChecksum = and(eq(media.workspace_id, workspaceId), eq(media.checksum, m.checksum));
   const notPresent = () => new ApiError("not_present", `Object ${key} not present in media bucket`, 422);
