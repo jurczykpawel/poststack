@@ -220,8 +220,8 @@ export function limitFor(tier: string | null | undefined, kind: LimitKind): numb
 /** Thrown when creating one more of `kind` would exceed the tier's count limit. Mapped to 402. */
 export class LimitExceededError extends Error {
   constructor(public readonly kind: LimitKind, public readonly limit: number) {
-    const noun = kind === "apiKeys" ? "API key(s)" : "brand(s)";
-    super(`Your plan allows ${limit} ${noun} — upgrade for more.`);
+    const noun = kind === "apiKeys" ? "API key" : "brand";
+    super(`Your plan includes ${limit} ${noun}${limit === 1 ? "" : "s"}. Upgrade to PRO for more.`);
     this.name = "LimitExceededError";
   }
 }

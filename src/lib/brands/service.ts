@@ -26,19 +26,18 @@ function validateAccent(accent: string | null | undefined): string | null {
 /** A DB executor: the pool client or a transaction handle. */
 export type DbExec = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export async function createBrand(
-  input: {
-    key: string;
-    name: string;
-    accent?: string | null;
-    icon?: string | null;
-    story_template?: string | null;
-    default_ai_disclosure?: AiDisclosureLevel | null;
-    default_ai_disclosure_note?: string | null;
-  },
-  workspaceId: string,
-  exec: DbExec = db,
-): Promise<BrandRow> {
+export interface BrandInput {
+  key: string;
+  name: string;
+  accent?: string | null;
+  icon?: string | null;
+  story_template?: string | null;
+  default_ai_disclosure?: AiDisclosureLevel | null;
+  default_ai_disclosure_note?: string | null;
+}
+
+/** Validate a new brand's fields (422 with the field's message) and return the values to store. */
+function brandValues(input: BrandInput) {
   const key = input.key.trim();
   if (!key) throw new ApiError("invalid_request", "Brand key is required", 422);
   if (key.length > 64) throw new ApiError("invalid_request", "Brand key must be at most 64 characters", 422);
@@ -47,20 +46,23 @@ export async function createBrand(
   }
   const name = brandName.safeParse(input.name);
   if (!name.success) throw new ApiError("invalid_request", name.error.issues[0]!.message, 422);
-  const story_template = validateStoryTemplate(input.story_template);
+  return {
+    key,
+    name: name.data,
+    accent: validateAccent(input.accent),
+    icon: input.icon ?? null,
+    story_template: validateStoryTemplate(input.story_template),
+    // AIDISC2: the brand's default AI declaration. Undefined stays NULL = this brand sets no default.
+    default_ai_disclosure: input.default_ai_disclosure ?? null,
+    default_ai_disclosure_note: input.default_ai_disclosure_note ?? null,
+  };
+}
+
+export async function createBrand(input: BrandInput, workspaceId: string, exec: DbExec = db): Promise<BrandRow> {
+  const values = brandValues(input);
   const inserted = await exec
     .insert(brands)
-    .values({
-      workspace_id: workspaceId,
-      key,
-      name: name.data,
-      accent: validateAccent(input.accent),
-      icon: input.icon ?? null,
-      story_template,
-      // AIDISC2: the brand's default AI declaration. Undefined stays NULL = this brand sets no default.
-      default_ai_disclosure: input.default_ai_disclosure ?? null,
-      default_ai_disclosure_note: input.default_ai_disclosure_note ?? null,
-    })
+    .values({ workspace_id: workspaceId, ...values })
     .returning()
     .catch((err: unknown) => {
       if (isUniqueViolation(err)) throw new ApiError("conflict", "This brand already exists", 409);
@@ -69,7 +71,9 @@ export async function createBrand(
   return inserted[0]!;
 }
 
-export function createBrandWithinLimit(input: Parameters<typeof createBrand>[0], workspaceId: string) {
+export function createBrandWithinLimit(input: BrandInput, workspaceId: string) {
+  // Field errors first: a customer fixes the form before learning about the plan limit.
+  brandValues(input);
   const scope = eq(brands.workspace_id, workspaceId);
   return createWithinLimit("brands", {
     exempt: async tx => !!(await tx.query.brands.findFirst({

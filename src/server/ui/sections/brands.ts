@@ -431,7 +431,9 @@ export function registerBrands(r: Hono, guard: MiddlewareHandler): void {
       // htmx (the Add brand sheet): 422 fragment into the sheet — it stays open and keeps what was typed.
       const inline = c.req.header("hx-request") === "true";
       if (err instanceof LimitExceededError || err instanceof ProRequiredError) {
-        return inline ? c.html(html`<div class="notice notice-err">${err.message}</div>`, 422) : brandsPage(c, err.message, 402);
+        return inline
+          ? c.html(html`<div class="notice notice-err">${err.message} <a href="${env.LICENSE_UPGRADE_URL}" target="_blank" rel="noopener">See plans</a></div>`, 422)
+          : brandsPage(c, err.message, 402);
       }
       if (err instanceof ApiError) return inline ? c.html(html`<div class="notice notice-err">${err.message}</div>`, 422) : brandsPage(c, err.message, err.status);
       throw err;
