@@ -70,7 +70,7 @@ test("Compose saves a Draft without media (browser validation does not block it)
     await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
     await page.getByLabel("Title (internal)").fill(title);
     await expect(page.getByRole("button", { name: "Draft", exact: true })).toHaveClass(/\bon\b/);
-    const mediaUrl = page.getByLabel("Media URL");
+    const mediaUrl = page.locator("input[x-model='mediaUrl']");
     await expect(mediaUrl).toHaveValue("");
     await expect(mediaUrl).not.toHaveAttribute("required", /.*/);
     await page.locator("form.compose-form button[type='submit']").click();
@@ -84,7 +84,7 @@ test("Compose saves a Draft without media (browser validation does not block it)
     await page.getByRole("button", { name: "Brand", exact: true }).click();
     await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
     await page.getByRole("button", { name: "Publish now", exact: true }).click();
-    await expect(page.getByLabel("Media URL")).toHaveAttribute("required", /.*/);
+    await expect(page.locator("input[x-model='mediaUrl']")).toHaveAttribute("required", /.*/);
     expect(errors).toEqual([]);
   } finally {
     await client.query("delete from content where title=$1", [title]);

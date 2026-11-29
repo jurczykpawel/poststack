@@ -118,6 +118,8 @@ describe.skipIf(!TEST_DB)("QA4 — validation messages people read", () => {
   });
 
   it("FREE brand limit: field errors come first, the limit message links to plans", async () => {
+    await db.delete(s.instanceLicense); // FREE: one brand
+    gate.invalidateLicenseCache();
     await db.insert(s.brands).values({ workspace_id: WS, key: "first", name: "First" });
     const badKey = await form("/brands", { key: "bad key!", name: "Second" });
     expect(badKey.status).toBe(422);
