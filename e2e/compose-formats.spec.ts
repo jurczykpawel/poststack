@@ -58,3 +58,36 @@ test("Compose authors a LinkedIn article without a thumbnail and offers Stories"
     await client.end();
   }
 });
+
+test("Compose saves a Draft without media (browser validation does not block it)", async ({ page }) => {
+  const { errors } = watchConsole(page);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  const title = "Draft without media e2e";
+  try {
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.getByLabel("Title (internal)").fill(title);
+    await expect(page.getByRole("button", { name: "Draft", exact: true })).toHaveClass(/\bon\b/);
+    const mediaUrl = page.getByLabel("Media URL");
+    await expect(mediaUrl).toHaveValue("");
+    await expect(mediaUrl).not.toHaveAttribute("required", /.*/);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect(page).toHaveURL(/\/content\//);
+    const { rows } = await client.query("select title, media_url, video_url from posts where title=$1", [title]);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every(row => row.media_url === null && row.video_url === null)).toBe(true);
+
+    // Leaving Draft makes the media field required again.
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.getByRole("button", { name: "Publish now", exact: true }).click();
+    await expect(page.getByLabel("Media URL")).toHaveAttribute("required", /.*/);
+    expect(errors).toEqual([]);
+  } finally {
+    await client.query("delete from content where title=$1", [title]);
+    await client.end();
+  }
+});
