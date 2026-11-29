@@ -6,7 +6,7 @@ import { encryptString, decryptString, openStoredText } from "@/lib/crypto";
 import { assertValidHeaderMap, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 import { ApiError } from "@/lib/api/response";
 import { isKnownEventType } from "@/lib/events";
-import { webhookUrlError } from "@/lib/webhooks/safe-target";
+import { INVALID_WEBHOOK_HOST, webhookUrlError } from "@/lib/webhooks/safe-target";
 
 export type { HeaderMap };
 // Adds the decrypted `headers` map alongside the raw (ciphertext) `custom_headers_encrypted` column —
@@ -51,7 +51,9 @@ async function assertValidUrl(url: string): Promise<void> {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new ApiError("invalid_request", "Endpoint URL must be http or https", 422);
   }
-  if (await webhookUrlError(url)) {
+  const problem = await webhookUrlError(url);
+  if (problem === INVALID_WEBHOOK_HOST) throw new ApiError("invalid_request", "Endpoint URL is not a valid host name", 422);
+  if (problem) {
     throw new ApiError("invalid_request", "Endpoint URL points at a private, local or reserved address, which this instance does not deliver to", 422);
   }
 }

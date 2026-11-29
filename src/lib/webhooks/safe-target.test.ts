@@ -75,3 +75,17 @@ describe("webhookAllow — flag ON (self-host opt-in)", () => {
     ).rejects.toThrow(/refused/);
   });
 });
+
+describe("webhookUrlError — host name syntax (checked at save time)", () => {
+  it.each(["https://q4r2do..example.com/x", `https://${"a".repeat(64)}.example.com/x`, "https://-lead.example.com/x", "https://trail-.example.com/x"])(
+    "rejects %s", async (url) => {
+      const { webhookUrlError, INVALID_WEBHOOK_HOST } = await loadWithFlag(false);
+      expect(await webhookUrlError(url)).toBe(INVALID_WEBHOOK_HOST);
+    });
+
+  it.each(["https://hooks.example.com/x", "https://example.com./x", "http://n8n_main:5678/x", "https://xn--bcher-kva.example/x", "https://93.184.216.34/x"])(
+    "accepts %s", async (url) => {
+      const { webhookUrlError } = await loadWithFlag(true);
+      expect(await webhookUrlError(url)).toBeNull();
+    });
+});

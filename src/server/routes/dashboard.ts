@@ -47,7 +47,7 @@ import { t } from "@/lib/i18n";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { configStatus } from "@/lib/settings/config";
 import { getAlertWebhook, upsertAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
-import { webhookUrlError } from "@/lib/webhooks/safe-target";
+import { INVALID_WEBHOOK_HOST, webhookUrlError } from "@/lib/webhooks/safe-target";
 import { parseHeaderLines } from "@/lib/webhooks/header-map";
 import { buildDraftContext } from "@/lib/ai/draft-context";
 import type { Feature } from "@/lib/license/features";
@@ -1650,8 +1650,10 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     if (!/^https?:\/\//.test(url)) {
       return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Enter a valid http(s) URL — nothing saved."));
     }
-    if (await webhookUrlError(url)) {
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "That URL points at a private, local or reserved address, which this instance does not deliver to — nothing saved."));
+    const problem = await webhookUrlError(url);
+    if (problem) {
+      const why = problem === INVALID_WEBHOOK_HOST ? "That URL's host name is not valid" : "That URL points at a private, local or reserved address, which this instance does not deliver to";
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${why} — nothing saved.`));
     }
     let extraFields: Record<string, unknown> = {};
     if (typeof form.extra === "string" && form.extra.trim()) {

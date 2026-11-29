@@ -61,6 +61,12 @@ describe.skipIf(!TEST_DB)("webhook endpoint service", () => {
     expect(fromDb!.secret).not.toMatch(/^whsec_/);
   });
 
+  it("createEndpoint rejects a malformed host name instead of failing every delivery later", async () => {
+    for (const url of ["https://q4r2do..example.com/x", `https://${"a".repeat(64)}.example.com/x`, "https://-lead.example.com/x"]) {
+      await expect(svc.createEndpoint(WS, { url })).rejects.toMatchObject({ status: 422, message: "Endpoint URL is not a valid host name" });
+    }
+  });
+
   it("createEndpoint defaults to all events when eventTypes is empty", async () => {
     const ep = await svc.createEndpoint(WS, { url: "https://hook.example.com/all" });
     expect(ep.event_types).toEqual([]);
