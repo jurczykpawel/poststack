@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.11] - 2026-11-30
+
 ### Security
 - Media: `POST /api/v1/media` with `sha256` links a stored file without downloading only when this workspace already has that file in its library. Any other hash is downloaded from `url` like a plain URL, so a workspace can no longer add another workspace's file by its hash, learn whether it exists, or keep it public after its owner deleted it. The ReelStack webhook still links reels by hash.
 
