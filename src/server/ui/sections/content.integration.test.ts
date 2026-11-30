@@ -6,7 +6,9 @@ import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 // publishPost is covered elsewhere; mock it (no media/storage) but reflect the scheduled state onto
 // the post so the swapped panel can be asserted. publishPosts / resolveBrand stay real.
-vi.mock("@/lib/content/publish", () => ({ publishPost: vi.fn() }));
+// The real module loads the database client on import.
+vi.hoisted(() => { process.env.DATABASE_URL ??= process.env.TEST_DATABASE_URL; });
+vi.mock("@/lib/content/publish", async (importOriginal) => ({ ...await importOriginal<object>(), publishPost: vi.fn() }));
 import { publishPost } from "@/lib/content/publish";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -152,6 +154,88 @@ describe("content cockpit", () => {
     });
     expect(await res.text()).toContain("20000");
     expect((await db.query.posts.findFirst({ where: eq(posts.id, postId) }))!.description).toBe(before!.description);
+  });
+
+  async function seedArticle(ws = workspaceId, articleUrl: string | null = null) {
+    await db.insert(brands).values({ workspace_id: ws, key: "tsa", name: "Tech Skills Academy" });
+    await db.insert(channels).values({ workspace_id: ws, platform: "linkedin", platform_id: `li-${ws}`, display_name: "Article profile", brand_key: "tsa", token_encrypted: "unused", webhook_secret: "w" });
+    const [c] = await db.insert(content).values({ workspace_id: ws, title: "Long read", content_type: "article", status: "draft", profile: "tsa" }).returning();
+    const [p] = await db.insert(posts).values({ workspace_id: ws, content_id: c!.id, platform: "linkedin", description: "intro", article_url: articleUrl, status: "planned" }).returning();
+    return { contentId: c!.id, postId: p!.id };
+  }
+  const save = (ids: { contentId: string; postId: string }, fields: Record<string, string>) =>
+    app.request(`/content/${ids.contentId}/posts/${ids.postId}/description`, { method: "POST", headers: htmx, body: new URLSearchParams(fields) });
+  const stored = async (postId: string) => (await db.query.posts.findFirst({ where: eq(posts.id, postId) }))!;
+
+  it("offers the article URL field only when editing an article post", async () => {
+    if (!TEST_DB) return;
+    const video = await seedMapped();
+    const other = await (await app.request(`/content/${video.contentId}/posts/${video.postId}/edit`, { headers: { cookie } })).text();
+    expect(other).not.toContain('name="articleUrl"');
+    await db.delete(channels).where(eq(channels.workspace_id, workspaceId));
+    await db.delete(brands).where(eq(brands.workspace_id, workspaceId));
+    const article = await seedArticle(workspaceId, "https://example.com/old");
+    const out = await (await app.request(`/content/${article.contentId}/posts/${article.postId}/edit`, { headers: { cookie } })).text();
+    expect(out).toMatch(/name="articleUrl"[^>]*value="https:\/\/example\.com\/old"/);
+  });
+
+  it("saves the article URL from the post card and clears it when left empty", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedArticle();
+    expect((await save(ids, { description: "intro", articleUrl: " https://example.com/read " })).status).toBe(200);
+    expect((await stored(ids.postId)).article_url).toBe("https://example.com/read");
+    await save(ids, { description: "intro", articleUrl: "" });
+    expect((await stored(ids.postId)).article_url).toBeNull();
+  });
+
+  it.each(["ftp://example.com/read", "https://user:secret@example.com/read", "not a url"])(
+    "keeps the card form with a message at the field for the article URL %s", async (articleUrl) => {
+      if (!TEST_DB) return;
+      const ids = await seedArticle();
+      const out = await (await save(ids, { description: "typed caption", articleUrl })).text();
+      expect(out).toContain("Article URL must be an http(s) address without a username or password.");
+      expect(out).toContain(`value="${articleUrl}"`);
+      expect(out).toContain("typed caption</textarea>");
+      expect(await stored(ids.postId)).toMatchObject({ article_url: null, description: "intro" });
+    });
+
+  it("keeps the URL of a scheduled article when the field is emptied", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedArticle(workspaceId, "https://example.com/read");
+    const channel = (await db.query.channels.findFirst({ where: eq(channels.workspace_id, workspaceId) }))!;
+    const [d] = await db.insert(deliveries).values({ workspace_id: workspaceId, channel_id: channel.id, format: "article", status: "scheduled", payload: { format: "article", media: [], title: "Long read", options: { articleUrl: "https://example.com/read" } }, scheduled_at: new Date(Date.now() + 3600_000), run_at: new Date(Date.now() + 3600_000) }).returning();
+    await db.update(posts).set({ delivery_id: d!.id, status: "scheduled" }).where(eq(posts.id, ids.postId));
+    const res = await save(ids, { description: "intro", articleUrl: "" });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Add the article URL before publishing");
+    expect((await stored(ids.postId)).article_url).toBe("https://example.com/read");
+  });
+
+  it("does not save the article URL of another workspace's post", async () => {
+    if (!TEST_DB) return;
+    const [foreign] = await db.insert(workspaces).values({ name: "Foreign", slug: `foreign-${Date.now()}` }).returning();
+    try {
+      const ids = await seedArticle(foreign!.id);
+      for (const articleUrl of ["https://example.com/read", "ftp://example.com/read"]) {
+        expect((await save(ids, { description: "taken", articleUrl })).status).toBe(404);
+      }
+      expect(await stored(ids.postId)).toMatchObject({ article_url: null, description: "intro" });
+    } finally {
+      await db.delete(workspaces).where(eq(workspaces.id, foreign!.id));
+    }
+  });
+
+  it.each([
+    ["publish", "Add the article URL before publishing"],
+    ["publish-batch", "Published 0 (1 skipped: Add the article URL before publishing)"],
+  ])("says what an article without a URL needs on %s", async (action, message) => {
+    if (!TEST_DB) return;
+    const ids = await seedArticle();
+    const path = action === "publish" ? `/content/${ids.contentId}/posts/${ids.postId}/publish` : `/content/${ids.contentId}/publish-batch`;
+    const res = await app.request(path, { method: "POST", headers: htmx, body: new URLSearchParams({ postIds: ids.postId, mode: "now" }) });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"]).toEqual({ tone: "warn", msg: message });
+    expect(publishPost).not.toHaveBeenCalled();
   });
 
   it("redirects to login without a session", async () => {

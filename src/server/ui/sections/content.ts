@@ -13,7 +13,7 @@ import { getInstanceLicense } from "@/lib/license/gate";
 import { listContent, getContent, getPost, patchPost, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform } from "@/lib/brands/resolve";
-import { publishPosts } from "@/lib/content/publish-batch";
+import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
 import { renderPage } from "../layout";
 import { statusBadge, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
@@ -28,6 +28,7 @@ import { postPreview } from "../components/post-preview";
 import { deliveryPostCard, type PostCardData } from "@/lib/posts/preview";
 
 type Html = ReturnType<typeof html>;
+const ARTICLE_URL_INVALID = "Article URL must be an http(s) address without a username or password.";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Editorial content type → media glyph. Moving-media keywords get the video icon; everything else the image icon.
@@ -277,13 +278,25 @@ function postCard(contentId: string, v: PostView): Html {
   </article>`;
 }
 
-function postCardEdit(contentId: string, post: PostRow): Html {
+interface EditState {
+  typed?: Partial<PostRow>;
+  articleUrlError?: string;
+}
+
+function articleUrlField(post: PostRow, error?: string): Html {
+  const errorId = `article-url-error-${post.id}`;
+  return html`<label class="fld"><span>Article URL</span><input type="url" name="articleUrl" maxlength="${LIMITS.url}" value="${post.article_url ?? ""}" placeholder="https://example.com/article" ${error ? raw(`aria-invalid="true" aria-describedby="${errorId}"`) : ""} /></label>
+    ${error ? html`<div class="notice notice-err" role="alert" id="${errorId}">${error}</div>` : ""}`;
+}
+
+function postCardEdit(contentId: string, post: PostRow, article: boolean, articleUrlError?: string): Html {
   const save = `/content/${contentId}/posts/${post.id}/description`;
   const cancel = `/content/${contentId}/posts/${post.id}/card`;
   return html`<article class="post-card post-card-editing" id="${cardId(post.id)}">
     <header class="post-card-head">${platformCell(post.platform)} ${statusBadge(post.status)}</header>
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
       <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description">${post.description ?? ""}</textarea>
+      ${article ? articleUrlField(post, articleUrlError) : ""}
       <label class="fld"><span>Post language</span><select name="language" aria-label="Post language">
         <option value="" ${!post.language ? "selected" : ""}>Not set</option>
         <option value="pl" ${post.language === "pl" ? "selected" : ""}>Polski</option>
@@ -406,12 +419,13 @@ async function renderPublishPanel(ws: string, contentId: string): Promise<Html |
   return publishPanel(contentId, views);
 }
 
-async function cardFragment(ws: string, contentId: string, postId: string, edit: boolean): Promise<Html | null> {
+async function cardFragment(ws: string, contentId: string, postId: string, edit: false | EditState): Promise<Html | null> {
   const post = await getPost(postId, ws);
   if (!post) return null;
   const content = post.content_id ? await getContent(post.content_id, ws) : null;
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
-  return edit ? postCardEdit(contentId, view!.post) : postCard(contentId, view!);
+  if (!edit) return postCard(contentId, view!);
+  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type === "article", edit.articleUrlError);
 }
 
 function whenFromForm(form: Record<string, unknown>): "now" | string {
@@ -433,7 +447,7 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
   r.get("/content/:id/posts/:postId/edit", guard, async (c) => {
     const a = await auth(c);
     if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
-    const frag = await cardFragment(a.workspaceId, c.req.param("id"), c.req.param("postId"), true);
+    const frag = await cardFragment(a.workspaceId, c.req.param("id"), c.req.param("postId"), {});
     return frag ? c.html(frag) : c.text("not found", 404);
   });
 
@@ -473,14 +487,30 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
     const { id, postId } = c.req.param();
     const form = await c.req.parseBody();
-    const parsed = postPatch.safeParse({ description: String(form.description ?? ""), ...(form.language !== undefined ? { language: String(form.language) } : {}) });
+    const typed = {
+      description: String(form.description ?? ""),
+      ...(form.language !== undefined ? { language: String(form.language) } : {}),
+    };
+    const articleUrl = form.articleUrl === undefined ? undefined : String(form.articleUrl).trim();
+    const parsed = postPatch.safeParse({ ...typed, ...(articleUrl === undefined ? {} : { articleUrl: articleUrl || null }) });
+    const articleUrlFailure = async (articleUrlError: string) => {
+      const frag = await cardFragment(a.workspaceId, id, postId, { typed: { ...typed, article_url: articleUrl }, articleUrlError });
+      return frag ? c.html(frag) : c.text("not found", 404);
+    };
     if (!parsed.success) {
-      const frag = await cardFragment(a.workspaceId, id, postId, true);
+      if (parsed.error.issues.every((issue) => issue.path[0] === "articleUrl")) return articleUrlFailure(ARTICLE_URL_INVALID);
+      const frag = await cardFragment(a.workspaceId, id, postId, {});
       if (!frag) return c.text("not found", 404);
       toastHeader(c, "warn", `Description must be at most ${LIMITS.text} characters`);
       return c.html(html`<div class="notice notice-err" role="alert">Description must be at most ${LIMITS.text} characters.</div>${frag}`);
     }
-    await patchPost(postId, a.workspaceId, parsed.data);
+    try {
+      await patchPost(postId, a.workspaceId, parsed.data);
+    } catch (err) {
+      // A pending article delivery cannot lose its URL.
+      if (err instanceof ApiError && err.status === 422 && parsed.data.articleUrl === null) return articleUrlFailure(ARTICLE_URL_NEEDED);
+      throw err;
+    }
     const frag = await cardFragment(a.workspaceId, id, postId, false);
     if (!frag) return c.text("not found", 404);
     if (isHtmx(c)) {
@@ -518,11 +548,12 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const results = await publishPosts(postIds, when, a.workspaceId);
     const ok = results.filter((res) => res.ok).length;
     const failed = results.length - ok;
+    const why = results.some((res) => !res.ok && res.reason === ARTICLE_URL_NEEDED) ? `: ${ARTICLE_URL_NEEDED}` : "";
     const panel = await renderPublishPanel(a.workspaceId, id);
     if (!panel) return c.text("not found", 404);
     if (isHtmx(c)) {
       const verb = when === "now" ? "Published" : "Scheduled";
-      toastHeader(c, failed ? "warn" : "ok", `${verb} ${ok}${failed ? ` (${failed} skipped)` : ""}`);
+      toastHeader(c, failed ? "warn" : "ok", `${verb} ${ok}${failed ? ` (${failed} skipped${why})` : ""}`);
       return c.html(panel);
     }
     return c.redirect(`/content/${id}`, 303);

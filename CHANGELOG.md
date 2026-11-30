@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Compose: a draft without media, including a LinkedIn article draft without its URL, can be saved; the Media URL and Article URL fields are required only when publishing or scheduling.
+- Content: the post card of an article has an Article URL field, so a draft saved without it can be completed in the panel. Publishing it without the URL says "Add the article URL before publishing" (bulk publishing names this reason next to the skipped count). The REST API is unchanged.
 - Sessions ended by a newer release (a password reset in PostStack Cloud increments `users.session_generation`) stay ended when that database runs this version.
 - Telegram: removing a channel removes the bot's webhook when it points at this instance, so Telegram stops sending its messages here. A webhook pointing elsewhere (the bot was moved to another instance) is left untouched, with its pending messages. A Telegram error is logged and does not block the removal.
 - Validation messages name the field in plain words ("Name must be at most 100 characters" instead of "Too big: expected string to have <=100 characters"), several messages show as separate sentences without doubled periods, and rule form messages say what to enter.

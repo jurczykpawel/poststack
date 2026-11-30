@@ -5,6 +5,8 @@ import { ApiError } from "@/lib/api/response";
 import { resolveChannelForBrandPlatform } from "@/lib/brands/resolve";
 import { publishPost, type PublishPostDeps } from "./publish";
 
+export const ARTICLE_URL_NEEDED = "Add the article URL before publishing";
+
 export type ResolveResult = { channelId: string; label: string } | { reason: string };
 
 /**
@@ -21,6 +23,7 @@ export async function resolveBrandChannelForPost(postId: string, workspaceId: st
   if (!brandKey) return { reason: "Content has no brand — set its profile" };
   const ch = await resolveChannelForBrandPlatform(workspaceId, brandKey, post.platform);
   if (!ch) return { reason: `No ${post.platform} channel mapped for ${brandKey}` };
+  if (content?.content_type === "article" && !post.article_url) return { reason: ARTICLE_URL_NEEDED };
   return { channelId: ch.id, label: ch.label };
 }
 

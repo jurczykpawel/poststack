@@ -132,3 +132,52 @@ test("Compose saves an article Draft without its URL", async ({ page }) => {
     await client.end();
   }
 });
+
+test("an article Draft gets its URL in the post card and can then be scheduled", async ({ page }) => {
+  await setPro(page.request);
+  const { errors } = watchConsole(page);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  const title = "Article draft completed on the card e2e";
+  let workspaceId = "";
+  try {
+    const { rows: [channel] } = await client.query("select workspace_id, brand_key from channels where platform='instagram' limit 1");
+    workspaceId = channel.workspace_id;
+    await client.query("insert into channels(workspace_id,platform,platform_id,display_name,brand_key,token_encrypted,webhook_secret,status) values($1,'linkedin','card-article','Card article profile',$2,'unused','unused','active')", [workspaceId, channel.brand_key]);
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
+    await page.getByRole("option", { name: "LinkedIn article", exact: true }).click();
+    for (const platform of ["Instagram", "Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: platform }).click();
+    await page.getByLabel("Title (internal)").fill(title);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect(page).toHaveURL(/\/content\//);
+
+    const card = page.locator(".post-card").filter({ hasText: "LinkedIn" });
+    await card.getByRole("button", { name: "Publish now", exact: true }).click();
+    await expect(page.locator(".toast-msg").filter({ hasText: "Add the article URL before publishing" })).toBeVisible();
+
+    await card.getByRole("button", { name: "Edit", exact: true }).click();
+    await card.getByLabel("Article URL").fill("ftp://example.com/article");
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card.getByRole("alert")).toHaveText("Article URL must be an http(s) address without a username or password.");
+    await card.getByLabel("Article URL").fill("https://example.com/article");
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+
+    // Scheduled far ahead: the delivery is created, nothing is sent anywhere.
+    await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
+    await page.getByLabel("Schedule time").fill(new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 16));
+    await card.getByRole("button", { name: "Schedule", exact: true }).click();
+    await expect(card.getByRole("link", { name: "view delivery →" })).toBeVisible();
+    const { rows } = await client.query("select d.format, d.status, d.payload->'options'->>'articleUrl' as url from posts p join deliveries d on d.id=p.delivery_id join content c on c.id=p.content_id where c.title=$1", [title]);
+    expect(rows).toEqual([{ format: "article", status: "scheduled", url: "https://example.com/article" }]);
+    expect(errors).toEqual([]);
+  } finally {
+    await client.query("delete from deliveries where channel_id in (select id from channels where platform_id='card-article')");
+    await client.query("delete from content where title=$1", [title]);
+    await client.query("delete from channels where workspace_id=$1 and platform_id='card-article'", [workspaceId]);
+    await client.end();
+  }
+});
