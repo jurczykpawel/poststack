@@ -694,6 +694,13 @@ describe("Compose drafts without channels or media", () => {
     expect(await db.query.content.findFirst({ where: eq(content.id, id) })).toMatchObject({ status: "draft", content_type: "article" });
   });
 
+  it.each(["ftp://example.com/article", "https://user:secret@example.com/article"])("rejects an article draft with the URL %s", async (articleUrl) => {
+    if (!TEST_DB) return;
+    const res = await send({ brand: "techskills.academy", title: "Article with a bad link", contentType: "article", articleUrl, mediaUrl: "", posts: [], publish: { mode: "draft" } });
+    expect(res.status).toBe(400);
+    expect(await db.query.content.findFirst({ where: eq(content.title, "Article with a bad link") })).toBeUndefined();
+  });
+
   it("requires the article URL when publishing", async () => {
     if (!TEST_DB) return;
     const res = await send({ brand: "techskills.academy", title: "Article too early", contentType: "article", mediaUrl: "", posts: [], publish: { mode: "now" } });
