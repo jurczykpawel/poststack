@@ -60,7 +60,7 @@
   },
   "overrides": {
     "esbuild": "0.28.2",
-    "minimatch": "11.0.4"
+    "minimatch": "11.0.13"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
