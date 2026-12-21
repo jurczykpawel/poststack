@@ -2199,7 +2199,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
                   let total = 0, late = 0;
                   for (const s of this.steps) {
                     if (s.type === 'delay') total += Number(s.delay_minutes) || 0;
-                    else if (s.content && s.content.trim() && total > 1440) late++;
+                    else if (s.content && s.content.trim() && total >= 1440) late++;
                   }
                   return late;
                 },

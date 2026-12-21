@@ -17,4 +17,8 @@ test("sequence editor warns when a delay pushes a message past Meta's 24 h windo
   await expect(warning).toBeVisible();
   await form.locator("input[type=number]").nth(1).fill("60");
   await expect(warning).toBeHidden();
+  await form.locator("input[type=number]").nth(1).fill("1440"); // exactly 24 h: Meta's window is already closed
+  await expect(warning).toBeVisible();
+  await form.locator("input[type=number]").nth(1).fill("1439");
+  await expect(warning).toBeHidden();
 });
