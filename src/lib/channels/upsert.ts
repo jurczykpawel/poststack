@@ -186,7 +186,8 @@ export async function upsertChannels(
           setWhere: sourceId ? isNull(channels.deleted_at) : undefined,
           set: {
             display_name: account.displayName,
-            username: account.username ?? null,
+            // A reconnect where the provider returns no handle keeps the stored one.
+            username: account.username ? account.username : sql`${channels.username}`,
             profile_picture: account.profilePicture ?? null,
             video_carousel: account.videoCarousel ?? "unknown",
             token_encrypted: encryptedTokens,
@@ -339,7 +340,8 @@ async function augmentMessagingTokens(
           target: [channels.workspace_id, channels.platform, channels.platform_id],
           set: {
             display_name: account.displayName,
-            username: account.username ?? null,
+            // A reconnect where the provider returns no handle keeps the stored one.
+            username: account.username ? account.username : sql`${channels.username}`,
             profile_picture: account.profilePicture ?? null,
             token_encrypted: encryptedTokens,
             messaging_token_expires_at: augment.expiresAt,

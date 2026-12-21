@@ -54,7 +54,7 @@ beforeEach(async () => {
   await db.insert(s.workspaces).values({ id: WS, name: "YT", slug: `yt-${WS}` });
   // A connected YouTube channel with a still-valid access token (no refresh needed).
   await db.insert(s.channels).values({
-    id: CH, workspace_id: WS, platform: "youtube", platform_id: YT_CHANNEL_ID, display_name: "My Channel",
+    id: CH, workspace_id: WS, platform: "youtube", platform_id: YT_CHANNEL_ID, display_name: "My Channel", username: "@mine",
     token_encrypted: encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: Math.floor(Date.now() / 1000) + 3600 }),
     webhook_secret: "s", status: "active",
   });
@@ -210,6 +210,10 @@ it.each(["link", "preview", "source"])("keeps YouTube comment %s", async (check)
 });
 
 describe("YouTube @handle backfill (real Postgres)", () => {
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ username: null }).where(eq(s.channels.id, CH));
+  });
   const username = async () => (await db.select({ u: s.channels.username }).from(s.channels).where(eq(s.channels.id, CH)))[0]!.u;
   const mine = (body: unknown, status = 200) => vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -233,5 +237,43 @@ describe("YouTube @handle backfill (real Postgres)", () => {
     const fetchImpl = mine({ error: "boom" }, 500);
     await expect(poll.pollYouTubeChannel(CH, { fetchImpl })).resolves.toMatchObject({ notModified: false });
     expect(await username()).toBeNull();
+  });
+
+  const meta = async () => (await db.select({ m: s.channels.metadata }).from(s.channels).where(eq(s.channels.id, CH)))[0]!.m as Record<string, unknown>;
+
+  it("does not write the handle to a channel soft-deleted while channels.list is in flight", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/channels?")) {
+        await db.update(s.channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(s.channels.id, CH));
+        return new Response(JSON.stringify({ items: [{ id: YT_CHANNEL_ID, snippet: { title: "x", customUrl: "@gone" } }] }), { status: 200 });
+      }
+      return Response.json({ etag: 'W/"e"', items: [] });
+    }) as unknown as typeof fetch;
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(await username()).toBeNull();
+  });
+
+  it("an answer without a handle is remembered: no call on the next poll, and the call counts in quotaSpent", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = mine({ items: [{ id: YT_CHANNEL_ID, snippet: { title: "My Channel" } }] });
+    const first = await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(channelCalls(fetchImpl)).toBe(1);
+    expect(typeof (await meta()).handle_checked_at).toBe("string");
+    expect(first.quotaSpent).toBe((await poll.pollYouTubeChannel(CH, { fetchImpl })).quotaSpent + 1);
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(channelCalls(fetchImpl)).toBe(1);
+    await db.update(s.channels).set({ metadata: { handle_checked_at: new Date(Date.now() - 8 * 86400_000).toISOString() } }).where(eq(s.channels.id, CH));
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(channelCalls(fetchImpl)).toBe(2);
+  });
+
+  it("an error is not remembered: the next poll asks again", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = mine({ error: "boom" }, 500);
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(channelCalls(fetchImpl)).toBe(2);
+    expect((await meta()).handle_checked_at).toBeUndefined();
   });
 });

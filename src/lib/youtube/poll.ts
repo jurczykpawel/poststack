@@ -31,19 +31,32 @@ function laterIso(a: string | null, b: string): string {
   return a && Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
+const HANDLE_RECHECK_MS = 7 * 86_400_000;
+
+function handleRecentlyChecked(metadata: unknown): boolean {
+  const at = (metadata as { handle_checked_at?: unknown } | null)?.handle_checked_at;
+  return typeof at === "string" && Date.now() - Date.parse(at) < HANDLE_RECHECK_MS;
+}
+
 /**
  * One-time backfill of `channels.username` (the @handle shown on the card) for channels connected
- * before the callback stored it. Costs 1 quota unit, only while username is null; a failure is logged
- * and never breaks the poll.
+ * before the callback stored it. Costs 1 quota unit, only while username is null. A valid answer with
+ * no handle is remembered in `metadata.handle_checked_at` and not re-asked for 7 days; errors stay
+ * retryable. A failure is logged and never breaks the poll. Returns the quota spent.
  */
-async function backfillHandle(channelId: string, accessToken: string, fetchImpl?: typeof fetch): Promise<void> {
+async function backfillHandle(channel: { id: string; workspace_id: string }, accessToken: string, fetchImpl?: typeof fetch): Promise<number> {
   try {
     const ch = await getMyChannel({ accessToken, fetchImpl });
-    if (!ch?.handle) return;
-    await db.update(channels).set({ username: ch.handle }).where(and(eq(channels.id, channelId), isNull(channels.username)));
+    const live = and(eq(channels.id, channel.id), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at), isNull(channels.username));
+    if (ch?.handle) {
+      await db.update(channels).set({ username: ch.handle }).where(live);
+    } else if (ch) {
+      await db.update(channels).set({ metadata: sql`${channels.metadata} || ${JSON.stringify({ handle_checked_at: new Date().toISOString() })}::jsonb` }).where(live);
+    }
   } catch (err) {
-    console.error(`[youtube-handle-backfill] channel ${channelId}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+    console.error(`[youtube-handle-backfill] channel ${channel.id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
   }
+  return 1;
 }
 
 type YtChannel = {
@@ -161,7 +174,7 @@ export async function pollYouTubeChannel(
 ): Promise<YouTubePollResult> {
   const channel = await db.query.channels.findFirst({
     where: eq(channels.id, channelId),
-    columns: { id: true, workspace_id: true, platform: true, status: true, platform_id: true, token_encrypted: true, last_comment_cursor: true, username: true },
+    columns: { id: true, workspace_id: true, platform: true, status: true, platform_id: true, token_encrypted: true, last_comment_cursor: true, username: true, metadata: true },
   });
   if (!channel || channel.platform !== "youtube" || channel.status === "disabled") {
     return { ingested: 0, quotaSpent: 0, notModified: false };
@@ -178,7 +191,7 @@ export async function pollYouTubeChannel(
     throw err;
   }
 
-  if (!channel.username) await backfillHandle(channel.id, accessToken, opts.fetchImpl);
+  const handleQuota = !channel.username && !handleRecentlyChecked(channel.metadata) ? await backfillHandle(channel, accessToken, opts.fetchImpl) : 0;
 
   const cursor = parseCursor(channel.last_comment_cursor);
   let result;
@@ -199,7 +212,7 @@ export async function pollYouTubeChannel(
     throw err;
   }
 
-  if (result.notModified) return { ingested: 0, quotaSpent: 0, notModified: true };
+  if (result.notModified) return { ingested: 0, quotaSpent: handleQuota, notModified: true };
 
   // Process oldest-first so the cursor advances monotonically and the thread reads chronologically.
   let ingested = 0;
@@ -215,7 +228,7 @@ export async function pollYouTubeChannel(
     .set({ last_comment_cursor: JSON.stringify({ etag: result.etag ?? null, sincePublishedAt: newest }) })
     .where(eq(channels.id, channel.id));
 
-  return { ingested, quotaSpent: result.quotaSpent, notModified: false };
+  return { ingested, quotaSpent: result.quotaSpent + handleQuota, notModified: false };
 }
 
 /** Poll every active YouTube channel (the scheduled sweep). Each channel is isolated. */

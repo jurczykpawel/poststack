@@ -51,6 +51,16 @@ function getChannel() {
 }
 
 describe("upsertChannels (real Postgres)", () => {
+  it("reconnect updates a changed handle but keeps the stored one when the provider returns none", async () => {
+    if (!TEST_DB) return;
+    await upsertChannels(WS, "youtube", [{ platformId: PAGE, displayName: "YT", username: "@old", tokens: { access_token: "t" } }]);
+    expect((await getChannel())!.username).toBe("@old");
+    await upsertChannels(WS, "youtube", [{ platformId: PAGE, displayName: "YT", username: "@new", tokens: { access_token: "t" } }]);
+    expect((await getChannel())!.username).toBe("@new");
+    await upsertChannels(WS, "youtube", [{ platformId: PAGE, displayName: "YT", tokens: { access_token: "t" } }]);
+    expect((await getChannel())!.username).toBe("@new");
+  });
+
   const reconnectPaths = [
     { name: "Facebook OAuth", platform: "facebook", opts: {} },
     { name: "Instagram via Facebook OAuth", platform: "instagram", opts: {} },
