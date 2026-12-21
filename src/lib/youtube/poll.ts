@@ -10,7 +10,7 @@ import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
-import { pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, type YtComment } from "./client";
+import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, type YtComment } from "./client";
 
 interface PollCursor {
   etag: string | null;
@@ -29,6 +29,21 @@ function parseCursor(raw: string | null): PollCursor {
 
 function laterIso(a: string | null, b: string): string {
   return a && Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+/**
+ * One-time backfill of `channels.username` (the @handle shown on the card) for channels connected
+ * before the callback stored it. Costs 1 quota unit, only while username is null; a failure is logged
+ * and never breaks the poll.
+ */
+async function backfillHandle(channelId: string, accessToken: string, fetchImpl?: typeof fetch): Promise<void> {
+  try {
+    const ch = await getMyChannel({ accessToken, fetchImpl });
+    if (!ch?.handle) return;
+    await db.update(channels).set({ username: ch.handle }).where(and(eq(channels.id, channelId), isNull(channels.username)));
+  } catch (err) {
+    console.error(`[youtube-handle-backfill] channel ${channelId}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+  }
 }
 
 type YtChannel = {
@@ -146,7 +161,7 @@ export async function pollYouTubeChannel(
 ): Promise<YouTubePollResult> {
   const channel = await db.query.channels.findFirst({
     where: eq(channels.id, channelId),
-    columns: { id: true, workspace_id: true, platform: true, status: true, platform_id: true, token_encrypted: true, last_comment_cursor: true },
+    columns: { id: true, workspace_id: true, platform: true, status: true, platform_id: true, token_encrypted: true, last_comment_cursor: true, username: true },
   });
   if (!channel || channel.platform !== "youtube" || channel.status === "disabled") {
     return { ingested: 0, quotaSpent: 0, notModified: false };
@@ -162,6 +177,8 @@ export async function pollYouTubeChannel(
     }
     throw err;
   }
+
+  if (!channel.username) await backfillHandle(channel.id, accessToken, opts.fetchImpl);
 
   const cursor = parseCursor(channel.last_comment_cursor);
   let result;

@@ -208,3 +208,30 @@ it.each(["link", "preview", "source"])("keeps YouTube comment %s", async (check)
   expect(drafts).toHaveLength(2);
   if (check === "source") expect(drafts.map(d => d.inbound_comment_id).sort()).toEqual(logs.map(l => l.id).sort());
 });
+
+describe("YouTube @handle backfill (real Postgres)", () => {
+  const username = async () => (await db.select({ u: s.channels.username }).from(s.channels).where(eq(s.channels.id, CH)))[0]!.u;
+  const mine = (body: unknown, status = 200) => vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/channels?")) return new Response(JSON.stringify(body), { status });
+    return Response.json({ etag: 'W/"e"', items: [] });
+  }) as unknown as typeof fetch;
+  const channelCalls = (f: typeof fetch) => (f as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).includes("/channels?")).length;
+
+  it("fills a null username once from channels.list, then makes no more calls", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = mine({ items: [{ id: YT_CHANNEL_ID, snippet: { title: "My Channel", customUrl: "@flowgrammer-ai" } }] });
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(await username()).toBe("@flowgrammer-ai");
+    expect(channelCalls(fetchImpl)).toBe(1);
+    await poll.pollYouTubeChannel(CH, { fetchImpl });
+    expect(channelCalls(fetchImpl)).toBe(1);
+  });
+
+  it("never breaks the poll when channels.list fails", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = mine({ error: "boom" }, 500);
+    await expect(poll.pollYouTubeChannel(CH, { fetchImpl })).resolves.toMatchObject({ notModified: false });
+    expect(await username()).toBeNull();
+  });
+});

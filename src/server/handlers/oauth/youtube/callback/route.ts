@@ -51,6 +51,7 @@ export async function GET(request: Request) {
     const account = {
       platformId: ch.id,
       displayName: ch.title,
+      username: ch.handle ?? undefined,
       profilePicture: ch.thumbnail ?? undefined,
       tokens: { access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt },
     };
