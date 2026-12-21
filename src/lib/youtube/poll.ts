@@ -8,6 +8,7 @@ import { resolveContactConversation } from "@/lib/workers/resolve-contact";
 import { evaluateRules } from "@/lib/rules/executor";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-backfill";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
 import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, type YtComment } from "./client";
@@ -31,13 +32,6 @@ function laterIso(a: string | null, b: string): string {
   return a && Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
-const HANDLE_RECHECK_MS = 7 * 86_400_000;
-
-function handleRecentlyChecked(metadata: unknown): boolean {
-  const at = (metadata as { handle_checked_at?: unknown } | null)?.handle_checked_at;
-  return typeof at === "string" && Date.now() - Date.parse(at) < HANDLE_RECHECK_MS;
-}
-
 /**
  * One-time backfill of `channels.username` (the @handle shown on the card) for channels connected
  * before the callback stored it. Costs 1 quota unit, only while username is null. A valid answer with
@@ -47,12 +41,7 @@ function handleRecentlyChecked(metadata: unknown): boolean {
 async function backfillHandle(channel: { id: string; workspace_id: string }, accessToken: string, fetchImpl?: typeof fetch): Promise<number> {
   try {
     const ch = await getMyChannel({ accessToken, fetchImpl });
-    const live = and(eq(channels.id, channel.id), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at), isNull(channels.username));
-    if (ch?.handle) {
-      await db.update(channels).set({ username: ch.handle }).where(live);
-    } else if (ch) {
-      await db.update(channels).set({ metadata: sql`${channels.metadata} || ${JSON.stringify({ handle_checked_at: new Date().toISOString() })}::jsonb` }).where(live);
-    }
+    if (ch) await saveHandleResult(channel, ch.handle ?? null);
   } catch (err) {
     console.error(`[youtube-handle-backfill] channel ${channel.id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
   }
