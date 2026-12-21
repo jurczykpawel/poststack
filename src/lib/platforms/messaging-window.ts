@@ -13,6 +13,11 @@ export const CLOSING_SOON_MS = 6 * 60 * 60 * 1000; // warn when <6h of the 24h w
 /** Platforms with the Meta 24h DM window. Comment threads and non-Meta platforms are exempt. */
 const META_DM_PLATFORMS = new Set(["facebook", "instagram"]);
 
+/** True for the platforms subject to Meta's 24 h DM window. */
+export function isMetaPlatform(platform: string): boolean {
+  return META_DM_PLATFORMS.has(platform);
+}
+
 export type MessagingWindowKind = "na" | "open" | "closing_soon" | "human_agent" | "expired" | "closed";
 
 export interface MessagingWindowState {

@@ -1,10 +1,10 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { SequenceStepJob } from "@/lib/queue/types";
 import { db } from "@/lib/db";
 import { sequenceEnrollments, conversations, contactChannels, contacts, channels } from "@/db/schema";
 import { addJob, addJobTx } from "@/lib/queue/client";
-import { messagingWindowState } from "@/lib/platforms/messaging-window";
+import { messagingWindowState, isMetaPlatform } from "@/lib/platforms/messaging-window";
 
 interface SequenceStep {
   type: "message" | "delay";
@@ -67,10 +67,14 @@ export async function processSequenceStep(
   // during the pause and the enrollment marches on. Re-check later so it resumes from the same step
   // once un-paused. The lookup runs for every step type, so this check sits before the message
   // branch (a delay step has no conversation only if none exists yet — then it isn't paused).
-  const conversation = await db.query.conversations.findFirst({
+  // The step is delivered in the contact's DM thread (the 24 h window anchors on it); a comment thread
+  // never carries `last_inbound_at`. Prefer the DM thread deterministically, else any thread.
+  const threads = await db.query.conversations.findMany({
     where: and(eq(conversations.contact_id, enrollment.contact_id), eq(conversations.channel_id, enrollment.channel_id)),
     columns: { id: true, is_automation_paused: true, platform: true, thread_type: true, last_inbound_at: true },
+    orderBy: [asc(conversations.created_at), asc(conversations.id)],
   });
+  const conversation = threads.find((t) => t.thread_type === "dm") ?? threads[0];
   // A manually paused CHANNEL holds the enrollment exactly like a paused conversation: if
   // the cursor advanced during a channel pause, the step's message would be parked `held` and — for
   // a pause longer than the drain window — silently expire (lost step). Defer instead, so it resumes
@@ -107,7 +111,12 @@ export async function processSequenceStep(
         where: and(eq(contactChannels.contact_id, enrollment.contact_id), eq(contactChannels.channel_id, enrollment.channel_id)),
         columns: { platform_sender_id: true },
       });
-      if (conversation && cc) {
+      const dmThread = conversation?.thread_type === "dm" ? conversation : undefined;
+      if (conversation && cc && !dmThread && isMetaPlatform(conversation.platform)) {
+        // Only a comment thread: no DM was ever opened, so no 24 h window exists. Don't call Meta.
+        skipReason = `Step ${stepIndex + 1} not sent: no DM thread with this contact, so Meta's 24h messaging window was never opened`;
+        helpers.logger.info(`Enrollment ${enrollmentId}: ${skipReason}`);
+      } else if (conversation && cc) {
         // Meta rejects an automated (RESPONSE) message outside the 24 h window with a terminal error,
         // so don't call Meta: skip the step, record why, and let the drip continue. Automations never
         // use the HUMAN_AGENT tag, hence humanAgentApproved stays off. Same helper as manual replies.
@@ -134,7 +143,8 @@ export async function processSequenceStep(
         ...(isLast
           ? { current_step_index: nextStepIndex, status: "completed" as const, completed_at: new Date(), next_step_at: null }
           : { current_step_index: nextStepIndex, next_step_at: new Date(Date.now() + delayMs) }),
-        ...(skipReason ? { last_skip_reason: skipReason } : {}),
+        // Set on a skip, cleared when a later step is actually sent; other step types keep it.
+        ...(skipReason ? { last_skip_reason: skipReason } : outgoing ? { last_skip_reason: null } : {}),
       })
       .where(
         and(

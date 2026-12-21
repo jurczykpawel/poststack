@@ -1590,6 +1590,41 @@ describe("sequence-step worker", () => {
     expect(await jobCount("outgoing-message")).toBe(1);
   });
 
+  it("a Meta contact with only a comment thread has no DM window: step skipped with a reason, no outbound", async () => {
+    if (!TEST_DB) return;
+    const C = "eeeeeeee-0000-0000-0000-0000000bb130";
+    await db.insert(s.contacts).values({ id: C, workspace_id: WS });
+    await db.insert(s.contactChannels).values({ contact_id: C, channel_id: CH, platform_sender_id: "only-comment" });
+    await db.insert(s.conversations).values({ workspace_id: WS, channel_id: CH, contact_id: C, platform: "facebook", thread_type: "comment", thread_ref: "post-1" });
+    const { enrId } = await seedEnrollment([{ type: "message", content: "hi" }], { contact_id: C });
+    await w.processSequenceStep({ enrollmentId: enrId } as never, helpers);
+    expect(await jobCount("outgoing-message")).toBe(0);
+    const after = await db.query.sequenceEnrollments.findFirst({ where: eq(s.sequenceEnrollments.id, enrId) });
+    expect(after?.last_skip_reason).toMatch(/24 ?h|DM/);
+    expect(after?.status).toBe("completed");
+  });
+
+  it("anchors the window on the DM thread even when a comment thread exists", async () => {
+    if (!TEST_DB) return;
+    const C = "eeeeeeee-0000-0000-0000-0000000bb131";
+    await db.insert(s.contacts).values({ id: C, workspace_id: WS });
+    await db.insert(s.contactChannels).values({ contact_id: C, channel_id: CH, platform_sender_id: "both-threads" });
+    await db.insert(s.conversations).values({ workspace_id: WS, channel_id: CH, contact_id: C, platform: "facebook", thread_type: "comment", thread_ref: "post-2" });
+    await db.insert(s.conversations).values({ workspace_id: WS, channel_id: CH, contact_id: C, platform: "facebook", thread_type: "dm", last_inbound_at: new Date() });
+    const { enrId } = await seedEnrollment([{ type: "message", content: "hi" }], { contact_id: C });
+    await w.processSequenceStep({ enrollmentId: enrId } as never, helpers);
+    expect(await jobCount("outgoing-message")).toBe(1);
+  });
+
+  it("clears last_skip_reason when a later step is sent", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+    const { enrId } = await seedEnrollment([{ type: "message", content: "now" }], { last_skip_reason: "old reason" });
+    await w.processSequenceStep({ enrollmentId: enrId } as never, helpers);
+    const after = await db.query.sequenceEnrollments.findFirst({ where: eq(s.sequenceEnrollments.id, enrId) });
+    expect(after?.last_skip_reason).toBeNull();
+  });
+
   // a re-run of the same step (a retry whose advance didn't stick) must not enqueue a
   // second outbound or a second next-step: the deterministic per-step job keys dedup.
   it("re-running the same step does not double-send (idempotent per step)", async () => {
