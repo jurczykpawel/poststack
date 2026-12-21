@@ -38,3 +38,20 @@ describe("connect-pages picker cookie", () => {
     expect(readPick(c, "linkedin", AUTH)).toBeNull();
   });
 });
+
+describe("listPickOptions", () => {
+  it("keeps the member's handle as username so the card can show it", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/providers", () => ({
+      platformForConnectId: (p: string) => p,
+      getProviderForPlatform: () => ({
+        healthCheck: async () => ({ accountId: "m1", displayName: "Member", handle: "@member" }),
+        enumerateSubAccounts: async () => [],
+      }),
+    }));
+    const { listPickOptions } = await import("./pick");
+    const [person] = await listPickOptions("linkedin", { accessToken: "a" } as never);
+    expect(person!.account.username).toBe("@member");
+    vi.doUnmock("@/lib/providers");
+  });
+});

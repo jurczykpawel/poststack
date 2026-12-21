@@ -54,7 +54,7 @@ export async function listPickOptions(platform: string, tokens: TokenSet): Promi
   const td = fromTokenSet(tokens);
   return [
     { value: PERSON, kind: "person", name: me.displayName ?? me.accountId,
-      account: { platformId: me.accountId, displayName: me.displayName ?? me.accountId, profilePicture: me.avatarUrl, tokens: td } },
+      account: { platformId: me.accountId, displayName: me.displayName ?? me.accountId, username: me.handle, profilePicture: me.avatarUrl, tokens: td } },
     ...pages.map((p): PickOption => ({ value: `page:${p.providerAccountId}`, kind: "page", name: p.displayName ?? p.providerAccountId,
       account: { platformId: p.providerAccountId, displayName: p.displayName ?? p.providerAccountId, tokens: fromTokenSet(p.token), metadata: p.metadata } })),
   ];
