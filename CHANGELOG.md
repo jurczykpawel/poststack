@@ -9,6 +9,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.14] - 2026-12-21
+
+### Fixed
+- Channels: a YouTube channel shows its @handle next to its name (card and detail page) instead of only the channel id. Channels connected earlier get their handle filled in automatically within about 15 minutes of the upgrade; a channel without a handle keeps showing its id and is asked again at most once a week.
+- Channels: reconnecting a channel whose platform returns no handle keeps the handle stored before.
+- Connect pages: the personal account option keeps its @handle.
+
 ## [0.27.13] - 2026-12-21
 
 ### Added
