@@ -1,7 +1,7 @@
 import { and, eq, count } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { autoReplyRules, pendingApprovals, channels } from "@/db/schema";
+import { autoReplyRules, channels } from "@/db/schema";
 import { ok, noContent, ApiErrors } from "@/lib/api/response";
 import { MAX_ACTIVE_RULES } from "@/lib/rules/executor";
 import { firstUnlicensedRuleFeature } from "@/lib/rules/feature-gate";
