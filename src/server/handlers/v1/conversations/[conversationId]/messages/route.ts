@@ -10,6 +10,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { addJobTx } from "@/lib/queue/client";
 import { can } from "@/lib/channels/capabilities";
 import { z } from "zod";
+import { emailMeta } from "@/lib/conversations/email-meta";
 import { replyText } from "@/lib/messages/reply-text";
 
 export const runtime = "nodejs";
@@ -35,7 +36,7 @@ export async function GET(
   const { conversationId } = await params;
   const conversation = await db.query.conversations.findFirst({
     where: and(eq(conversations.id, conversationId), eq(conversations.workspace_id, auth.workspaceId)),
-    columns: { id: true },
+    columns: { id: true, thread_type: true, thread_ref: true, subject: true },
   });
   if (!conversation) return ApiErrors.notFound();
 
@@ -71,7 +72,7 @@ export async function GET(
   const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].created_at.toISOString() : null;
 
   // Return in chronological order (oldest first) for the UI
-  return ok([...items].reverse(), { has_more: hasMore, next_cursor: nextCursor });
+  return ok([...items].reverse(), { has_more: hasMore, next_cursor: nextCursor, ...emailMeta(conversation) });
 }
 
 const sendSchema = z.object({

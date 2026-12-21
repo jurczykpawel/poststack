@@ -363,6 +363,8 @@ export const openApiSpec = {
           last_message_preview: { type: "string", nullable: true },
           unread_count: { type: "integer" },
           is_automation_paused: { type: "boolean" },
+          subject: { type: "string", nullable: true, description: "Email subject (email threads only; null otherwise)" },
+          email_thread_id: { type: "string", nullable: true, description: "Gmail thread id (email threads only; null otherwise)" },
           contact: { $ref: "#/components/schemas/Contact" },
           channel: { $ref: "#/components/schemas/Channel" },
         },
@@ -1475,6 +1477,7 @@ export const openApiSpec = {
         ...requiresScope("conversations:read"),
         tags: ["Conversations"],
         summary: "List messages in a conversation",
+        description: "`meta` also carries `subject` and `email_thread_id` (email threads; null otherwise). Gmail labels are not stored, so they are not exposed.",
         parameters: [
           ...cursorParameters(50, "ISO timestamp from meta.next_cursor"),
         ],

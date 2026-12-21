@@ -5,6 +5,7 @@ import { conversations, workspaceMembers } from "@/db/schema";
 import { ok, ApiErrors } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { resumeDueEnrollments } from "@/lib/sequences/resume";
+import { emailMeta } from "@/lib/conversations/email-meta";
 import { updateConversation } from "@/lib/conversations/update";
 import { z } from "zod";
 
@@ -32,6 +33,10 @@ export async function GET(
       is_automation_paused: true,
       // Projected so an API consumer can READ the assignment it set via PATCH.
       assigned_to: true,
+      // Email threads: subject + Gmail thread id (thread_ref) for clients that title/link them.
+      thread_type: true,
+      thread_ref: true,
+      subject: true,
     },
     with: {
       channel: { columns: { id: true, display_name: true, platform: true } },
@@ -43,7 +48,8 @@ export async function GET(
   });
 
   if (!conversation) return ApiErrors.notFound();
-  return ok(conversation);
+  const { thread_type, thread_ref, ...rest } = conversation;
+  return ok({ ...rest, ...emailMeta({ thread_type, thread_ref, subject: conversation.subject }) });
 }
 
 const patchSchema = z.object({

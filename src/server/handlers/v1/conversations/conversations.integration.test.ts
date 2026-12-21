@@ -101,6 +101,23 @@ describe("conversations handlers (real Postgres)", () => {
     expect(res.status).toBe(200);
   });
 
+  it("exposes email subject and Gmail thread id on the conversation and its messages (null for other threads)", async () => {
+    if (!TEST_DB) return;
+    const dm = (await (await detail.GET(req(`/${CONV}`), ctx)).json()).data;
+    expect(dm.subject).toBeNull();
+    expect(dm.email_thread_id).toBeNull();
+    expect((await (await msgs.GET(req(`/${CONV}/messages`), ctx)).json()).meta).toMatchObject({ subject: null, email_thread_id: null });
+
+    const MAIL = "11110000-0000-0000-0000-0000000000e1";
+    await db.insert(s.conversations).values({ id: MAIL, workspace_id: WS, channel_id: CH, contact_id: CONTACT, platform: "gmail", thread_type: "email", thread_ref: "18c0ffee", subject: "Faktura 3/2026" });
+    const mctx = { params: Promise.resolve({ conversationId: MAIL }) };
+    const mail = (await (await detail.GET(req(`/${MAIL}`), mctx)).json()).data;
+    expect(mail.subject).toBe("Faktura 3/2026");
+    expect(mail.email_thread_id).toBe("18c0ffee");
+    expect(mail.thread_ref).toBeUndefined(); // internal column is not leaked
+    expect((await (await msgs.GET(req(`/${MAIL}/messages`), mctx)).json()).meta).toMatchObject({ subject: "Faktura 3/2026", email_thread_id: "18c0ffee" });
+  });
+
   // assigning a conversation is restricted to members of its workspace.
   it("rejects assigning to a non-member (422), accepts a workspace member (200)", async () => {
     if (!TEST_DB) return;
