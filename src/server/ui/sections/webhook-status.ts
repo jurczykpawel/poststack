@@ -3,7 +3,7 @@ import type { Tone } from "../components/status";
 // Plain-language meaning of each inbound webhook handling status, for the /webhooks legend and the Activity webhook log.
 export const WEBHOOK_STATUS_LEGEND: ReadonlyArray<readonly [string, Tone, string]> = [
   ["fired", "ok", "Matched an active rule — an auto-reply was sent or queued."],
-  ["recorded", "info", "Stored for engagement only (a like/reaction on your post) — no rule runs on these."],
+  ["recorded", "info", "Stored for engagement only (a like/reaction on your post, a comment with no text such as an image, GIF or sticker, or a comment without a sender) — no rule runs on these."],
   ["received", "neutral", "Arrived and logged, still being processed (transient)."],
   ["no_match", "neutral", "Valid event, but no rule's keywords/trigger matched."],
   ["paused", "warn", "A rule would match, but it's currently paused."],
