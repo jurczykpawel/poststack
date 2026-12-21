@@ -9,6 +9,19 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.12] - 2026-12-21
+
+### Added
+- Compose: a comment auto-reply can answer with a DM, a public reply under the comment, or both, with a field for the public reply text. The form says what is missing instead of saving the post without an auto-reply.
+- Sequences: the editor warns when a step on Facebook or Instagram would go out 24 hours or more after the triggering message, outside Meta's messaging window.
+
+### Fixed
+- Comments: every Meta comment webhook event ends in a final status. A comment with only an image, GIF or sticker is logged and shown in the inbox as `[image]` and never runs keyword rules; a comment on a channel that is not connected is marked ignored.
+- Posts: deleting a post (`DELETE /api/v1/posts/{id}`) also deletes the comment auto-reply rule it created, so it no longer answers comments. While that rule has approvals waiting, the delete is refused with 409, like deleting the rule itself.
+- Sequences: a Facebook or Instagram step outside Meta's 24 hour window (or for a contact who never sent a DM) is skipped instead of being sent, and the enrollment moves on. The reason is stored on the enrollment (`last_skip_reason`; schema delta applied automatically on startup).
+- README: the Backups section covers the media bucket, and S3-compatible storage (B2, R2, MinIO) is listed for posts with photos or videos.
+- Webhook log: the `recorded` status description also covers image-only and sender-less comments.
+
 ## [0.27.11] - 2026-11-30
 
 ### Security
