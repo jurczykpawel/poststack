@@ -9,6 +9,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.15] - 2026-12-21
+
+### Fixed
+- Channels: Facebook pages and TikTok accounts show their @handle next to the name (Facebook page username, TikTok creator username) instead of only the numeric id. Channels connected earlier get it filled in by the hourly channel check; a page without a username keeps showing its id and is asked again at most once a week.
+
 ## [0.27.14] - 2026-12-21
 
 ### Fixed
