@@ -263,7 +263,7 @@ function composeScript(): Html {
         onBrandChange() {
           var s = {};
           this.availPlatforms.forEach(function (p) {
-            s[p.platform] = { on: true, override: "", firstComment: "", autoStory: false, autoStoryMode: "", arEnabled: false, arKeyword: "", arDmText: "", arResponse: "dm", arSequenceId: "" };
+            s[p.platform] = { on: true, override: "", firstComment: "", autoStory: false, autoStoryMode: "", arEnabled: false, arKeyword: "", arDmText: "", arResponse: "dm", arSequenceId: "", arReplyMode: "dm", arCommentText: "" };
           });
           this.sel = s; this.capTab = "base";
           var tik = this.availPlatforms.find((p) => p.platform === "tiktok");
@@ -357,7 +357,11 @@ function composeScript(): Html {
                 if (s.arResponse === "sequence" && this.hasSequences() && s.arSequenceId) {
                   post.autoReply = { keywords: kw, responseType: "sequence", sequenceId: s.arSequenceId };
                 } else if ((s.arDmText || "").trim()) {
-                  post.autoReply = { keywords: kw, responseType: "text", dmText: s.arDmText.trim(), replyMode: "dm" };
+                  var ct = (s.arCommentText || "").trim();
+                  var mode = s.arReplyMode === "comment" || s.arReplyMode === "both" ? s.arReplyMode : "dm";
+                  if (mode !== "dm" && !ct) mode = "dm";
+                  post.autoReply = { keywords: kw, responseType: "text", dmText: s.arDmText.trim(), replyMode: mode };
+                  if (mode !== "dm") post.autoReply.commentReplyText = ct;
                 }
               }
               return post;
@@ -557,6 +561,12 @@ async function composePage(
                             <label class="fld"><span>Keyword</span><input type="text" x-model="sel[p.platform].arKeyword" maxlength="100" placeholder="LINK" /></label>
                             <template x-if="hasSequences()">
                               <label class="fld"><span>Then</span><select x-model="sel[p.platform].arResponse"><option value="dm">Send a DM</option><option value="sequence">Enroll in a sequence</option></select></label>
+                            </template>
+                            <template x-if="sel[p.platform].arResponse !== 'sequence' || !hasSequences()">
+                              <label class="fld"><span>Reply with</span><select x-model="sel[p.platform].arReplyMode" aria-label="Reply with"><option value="dm">DM only</option><option value="comment">Public reply under the comment</option><option value="both">Public reply + DM</option></select></label>
+                            </template>
+                            <template x-if="(sel[p.platform].arResponse !== 'sequence' || !hasSequences()) && sel[p.platform].arReplyMode !== 'dm'">
+                              <label class="fld grow"><span>Public reply text</span><input type="text" x-model="sel[p.platform].arCommentText" maxlength="2000" placeholder="Sent you a DM 📩" /></label>
                             </template>
                             <template x-if="sel[p.platform].arResponse !== 'sequence' || !hasSequences()">
                               <label class="fld grow"><span>DM to send</span><input type="text" x-model="sel[p.platform].arDmText" maxlength="2000" placeholder="Here's the link you asked for…" /></label>

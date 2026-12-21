@@ -188,6 +188,8 @@ describe("unified Compose section", () => {
     expect(out).toContain("First comment");
     expect(out).toContain("Auto-Story");
     expect(out).toContain("Comment → DM");
+    expect(out).toContain("Public reply under the comment");
+    expect(out).toContain("Public reply text");
   });
 
   it("POST persists per-post automation (first_comment, auto_story, auto_reply) onto the posts", async () => {
