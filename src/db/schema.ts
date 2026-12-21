@@ -747,6 +747,8 @@ export const sequenceEnrollments = pgTable("sequence_enrollments", {
 	enrolled_at: timestamp("enrolled_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 	next_step_at: timestamp("next_step_at", { precision: 3, mode: 'date' }),
 	completed_at: timestamp("completed_at", { precision: 3, mode: 'date' }),
+	// Why the most recent step was skipped instead of sent (e.g. outside Meta's 24 h window); null when none was.
+	last_skip_reason: text("last_skip_reason"),
 }, (table) => [
 	uniqueIndex("sequence_enrollments_sequence_id_contact_id_key").using("btree", table.sequence_id.asc().nullsLast(), table.contact_id.asc().nullsLast()),
 	// Supports the retention husk-prune NOT EXISTS guard, which looks up an active

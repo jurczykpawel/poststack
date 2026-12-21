@@ -2194,6 +2194,15 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
             <form hx-post="/sequences" hx-ext="json-enc" hx-target="#sequences-list" hx-swap="innerHTML" class="stack" style="margin-top:.75rem"
               x-data="{
                 steps: [{ type: 'message', content: '', delay_minutes: 60 }],
+                // Meta (Facebook/Instagram) only allows automated DMs within 24 h of the contact's last message.
+                lateMessages() {
+                  let total = 0, late = 0;
+                  for (const s of this.steps) {
+                    if (s.type === 'delay') total += Number(s.delay_minutes) || 0;
+                    else if (s.content && s.content.trim() && total > 1440) late++;
+                  }
+                  return late;
+                },
                 stepsJson() {
                   return JSON.stringify(this.steps
                     .filter(s => s.type === 'delay' ? Number(s.delay_minutes) > 0 : (s.content && s.content.trim()))
@@ -2218,6 +2227,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
                 </template>
                 <button class="btn btn-sm" type="button" @click="steps.push({ type: 'message', content: '', delay_minutes: 60 })" x-show="steps.length < 50">+ step</button>
               </div>
+              <p class="notice notice-warn" data-window-warning x-show="lateMessages() > 0" x-cloak>On Facebook and Instagram, <span x-text="lateMessages()"></span> message step(s) fall more than 24 h after the start. Meta only allows automated messages within 24 h of the contact's last message, so those steps are skipped unless the contact writes again.</p>
               <input type="hidden" name="steps_json" :value="stepsJson()" />
               <div id="sequence-new-err"></div>
               <button class="btn btn-primary" type="submit" style="align-self:flex-start">Create sequence</button>

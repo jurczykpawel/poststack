@@ -1543,6 +1543,11 @@ describe("outgoing-first-comment worker (FIRSTCOMMENT1)", () => {
 });
 
 describe("sequence-step worker", () => {
+  // Meta steps are only sent inside the 24 h window; keep the shared conversation fresh for the tests below.
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+  });
   const seedEnrollment = async (steps: Array<Record<string, unknown>>, over: Record<string, unknown> = {}) => {
     const [seq] = await db.insert(s.sequences).values({
       workspace_id: WS, name: "Seq", status: "active", steps,
@@ -1563,6 +1568,26 @@ describe("sequence-step worker", () => {
     expect(await jobCount("outgoing-message")).toBe(1);
     const after = await db.query.sequenceEnrollments.findFirst({ where: eq(s.sequenceEnrollments.id, enrId) });
     expect(after?.status).toBe("completed");
+  });
+
+  // Meta rejects a RESPONSE message outside the 24 h window (terminal error 2018278), so a due step
+  // must not reach Meta: it is skipped with a visible reason, and the drip moves on.
+  it("skips a Meta step outside the 24h window with a recorded reason (no outbound job)", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date(Date.now() - 30 * 3_600_000) }).where(eq(s.conversations.id, CONV));
+    const { enrId } = await seedEnrollment([{ type: "message", content: "late" }, { type: "message", content: "next" }]);
+    await w.processSequenceStep({ enrollmentId: enrId } as never, helpers);
+    expect(await jobCount("outgoing-message")).toBe(0);
+    const after = await db.query.sequenceEnrollments.findFirst({ where: eq(s.sequenceEnrollments.id, enrId) });
+    expect(after?.current_step_index).toBe(1);
+    expect(after?.last_skip_reason).toMatch(/24 ?h/);
+    expect(await jobCount("sequence-step")).toBe(1); // later steps are still scheduled
+
+    // Inside the window the same step is sent.
+    await db.update(s.conversations).set({ last_inbound_at: new Date(Date.now() - 3_600_000) }).where(eq(s.conversations.id, CONV));
+    const { enrId: e2 } = await seedEnrollment([{ type: "message", content: "ontime" }]);
+    await w.processSequenceStep({ enrollmentId: e2 } as never, helpers);
+    expect(await jobCount("outgoing-message")).toBe(1);
   });
 
   // a re-run of the same step (a retry whose advance didn't stick) must not enqueue a

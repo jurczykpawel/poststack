@@ -4,6 +4,7 @@ import type { SequenceStepJob } from "@/lib/queue/types";
 import { db } from "@/lib/db";
 import { sequenceEnrollments, conversations, contactChannels, contacts, channels } from "@/db/schema";
 import { addJob, addJobTx } from "@/lib/queue/client";
+import { messagingWindowState } from "@/lib/platforms/messaging-window";
 
 interface SequenceStep {
   type: "message" | "delay";
@@ -68,7 +69,7 @@ export async function processSequenceStep(
   // branch (a delay step has no conversation only if none exists yet — then it isn't paused).
   const conversation = await db.query.conversations.findFirst({
     where: and(eq(conversations.contact_id, enrollment.contact_id), eq(conversations.channel_id, enrollment.channel_id)),
-    columns: { id: true, is_automation_paused: true },
+    columns: { id: true, is_automation_paused: true, platform: true, thread_type: true, last_inbound_at: true },
   });
   // A manually paused CHANNEL holds the enrollment exactly like a paused conversation: if
   // the cursor advanced during a channel pause, the step's message would be parked `held` and — for
@@ -93,6 +94,7 @@ export async function processSequenceStep(
   // not sent the step — the enrollment still advances so it resumes naturally if they re-subscribe
   // before a later step.
   let outgoing: { conversationId: string; recipientPlatformId: string } | null = null;
+  let skipReason: string | null = null;
   if (isMessage) {
     const contact = await db.query.contacts.findFirst({
       where: eq(contacts.id, enrollment.contact_id),
@@ -106,7 +108,16 @@ export async function processSequenceStep(
         columns: { platform_sender_id: true },
       });
       if (conversation && cc) {
-        outgoing = { conversationId: conversation.id, recipientPlatformId: cc.platform_sender_id };
+        // Meta rejects an automated (RESPONSE) message outside the 24 h window with a terminal error,
+        // so don't call Meta: skip the step, record why, and let the drip continue. Automations never
+        // use the HUMAN_AGENT tag, hence humanAgentApproved stays off. Same helper as manual replies.
+        const win = messagingWindowState({ platform: conversation.platform, threadType: conversation.thread_type, lastInboundAt: conversation.last_inbound_at });
+        if (win.canSend) {
+          outgoing = { conversationId: conversation.id, recipientPlatformId: cc.platform_sender_id };
+        } else {
+          skipReason = `Step ${stepIndex + 1} not sent: outside Meta's 24h messaging window (last customer message ${conversation.last_inbound_at ? conversation.last_inbound_at.toISOString() : "none on record"})`;
+          helpers.logger.info(`Enrollment ${enrollmentId}: ${skipReason}`);
+        }
       } else {
         helpers.logger.info(`No conversation/contactChannel for enrollment ${enrollmentId}, advancing without sending`);
       }
@@ -119,11 +130,12 @@ export async function processSequenceStep(
     // finds no row and does nothing.
     const advanced = await tx
       .update(sequenceEnrollments)
-      .set(
-        isLast
-          ? { current_step_index: nextStepIndex, status: "completed", completed_at: new Date(), next_step_at: null }
-          : { current_step_index: nextStepIndex, next_step_at: new Date(Date.now() + delayMs) },
-      )
+      .set({
+        ...(isLast
+          ? { current_step_index: nextStepIndex, status: "completed" as const, completed_at: new Date(), next_step_at: null }
+          : { current_step_index: nextStepIndex, next_step_at: new Date(Date.now() + delayMs) }),
+        ...(skipReason ? { last_skip_reason: skipReason } : {}),
+      })
       .where(
         and(
           eq(sequenceEnrollments.id, enrollmentId),
