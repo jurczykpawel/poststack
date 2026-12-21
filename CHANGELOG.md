@@ -9,6 +9,22 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.13] - 2026-12-21
+
+### Added
+- Sequences: `GET /api/v1/sequences/{id}/enrollments` lists enrollments with `status`, `current_step`, `last_skip_reason` and timestamps (cursor pagination, `skipped=true` filter). The sequences page shows how many steps were skipped and the most common reasons.
+- Conversations: `GET /api/v1/conversations/{id}` and its messages return the email `subject` and Gmail `email_thread_id` for email threads (null for other platforms).
+
+### Changed
+- `POST /api/v1/channels/connect-token` answers `platform: "gmail"` with a 400 that points to the dashboard connect flow (Channels → Gmail).
+- `POST /api/v1/channels/{id}/gmail-filter`: the query is trimmed, an unchanged query changes nothing, and an empty query returns `gmail_query: null`.
+
+### Fixed
+- Gmail: a mail that starts matching the ingest filter later (for example a label added after newer mail was ingested) is ingested once, within a 3-day lookback. Mail already in the mailbox when a channel is connected, when its filter changes, or on the first poll after this upgrade is marked as seen and never imported, so no old mail is replied to.
+- Gmail: a mail that fails to download no longer causes other mail of the same batch to be queued again or an older mail to be skipped.
+- Gmail: changing the filter first collects mail that arrived under the old filter. If Gmail does not answer, the filter is not changed and the operator sees "Gmail did not answer; the filter was not changed. Try again." A paused mailbox does not pull in mail when its filter changes.
+- Gmail: mail keeps its own date in the inbox instead of the time it was ingested.
+
 ## [0.27.12] - 2026-12-21
 
 ### Added
