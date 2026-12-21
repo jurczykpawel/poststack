@@ -10,6 +10,7 @@ import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
 import { parseScheduledAt } from "@/lib/deliveries/schedule";
 import { ApiError } from "@/lib/api/response";
+import { ruleHasPendingApprovals, RULE_PENDING_APPROVALS_MESSAGE } from "@/lib/rules/pending-approvals";
 import { encodeCursor, decodeCursor } from "@/lib/api/pagination";
 import { parseSort } from "@/lib/api/sort";
 import type { ContentWritable, PostWritable } from "./schemas";
@@ -318,6 +319,7 @@ export async function deletePost(id: string, workspaceId: string): Promise<boole
     if (rows.length === 0) return false;
     const ruleId = (rows[0].autoReply as { ruleId?: unknown } | null)?.ruleId;
     if (typeof ruleId === "string") {
+      if (await ruleHasPendingApprovals(ruleId, workspaceId, tx)) throw new ApiError("conflict", RULE_PENDING_APPROVALS_MESSAGE, 409);
       await tx.delete(autoReplyRules).where(and(eq(autoReplyRules.id, ruleId), eq(autoReplyRules.workspace_id, workspaceId)));
     }
     return true;

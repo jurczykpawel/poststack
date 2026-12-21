@@ -156,6 +156,28 @@ describe("editorial posts service (workspace-scoped)", () => {
     await db.delete(schema.autoReplyRules).where(eq(schema.autoReplyRules.workspace_id, WS));
   });
 
+  it("refuses to delete a post whose rule has pending approvals (409, nothing deleted)", async () => {
+    if (!TEST_DB) return;
+    const [rule] = await db.insert(schema.autoReplyRules).values({
+      workspace_id: WS, name: "needs approval", trigger_type: "comment_keyword", is_active: true,
+      trigger_config: {}, response_type: "text", response_config: { text: "x" },
+    }).returning({ id: schema.autoReplyRules.id });
+    const p = await svc.createPost({ platform: "instagram", description: "reel" }, WS);
+    await db.update(schema.posts).set({ auto_reply: { ruleId: rule.id, status: "active" } }).where(eq(schema.posts.id, p.id));
+    const [ch] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `ig-${Date.now()}`, token_encrypted: "x", webhook_secret: "s", status: "active" }).returning({ id: schema.channels.id });
+    const [ct] = await db.insert(schema.contacts).values({ workspace_id: WS }).returning({ id: schema.contacts.id });
+    const [cv] = await db.insert(schema.conversations).values({ workspace_id: WS, channel_id: ch.id, contact_id: ct.id, platform: "instagram" }).returning({ id: schema.conversations.id });
+    await db.insert(schema.pendingApprovals).values({ workspace_id: WS, rule_id: rule.id, conversation_id: cv.id, contact_id: ct.id, channel_id: ch.id, recipient_platform_id: "r1", proposed_content: "Thanks!" });
+    await expect(svc.deletePost(p.id, WS)).rejects.toMatchObject({ status: 409 });
+    expect(await svc.getPost(p.id, WS)).toBeDefined();
+    expect((await db.select().from(schema.autoReplyRules).where(eq(schema.autoReplyRules.id, rule.id))).length).toBe(1);
+    await db.delete(schema.pendingApprovals).where(eq(schema.pendingApprovals.workspace_id, WS));
+    await db.delete(schema.conversations).where(eq(schema.conversations.workspace_id, WS));
+    await db.delete(schema.contacts).where(eq(schema.contacts.workspace_id, WS));
+    await db.delete(schema.channels).where(eq(schema.channels.workspace_id, WS));
+    await db.delete(schema.autoReplyRules).where(eq(schema.autoReplyRules.workspace_id, WS));
+  });
+
   it("UNIFY P2.2: accepts + persists an auto_reply config on a post (camelCase round-trip)", async () => {
     if (!TEST_DB) return;
     const p = await svc.createPost(

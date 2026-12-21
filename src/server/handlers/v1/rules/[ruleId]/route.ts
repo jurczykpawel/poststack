@@ -8,6 +8,7 @@ import { firstUnlicensedRuleFeature } from "@/lib/rules/feature-gate";
 import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
 import { z } from "zod";
+import { ruleHasPendingApprovals, RULE_PENDING_APPROVALS_MESSAGE } from "@/lib/rules/pending-approvals";
 import { createRuleSchema, invalidSequenceResponse } from "../route";
 
 export const runtime = "nodejs";
@@ -273,15 +274,7 @@ export async function DELETE(
   // waiting on a decision — leaving those contacts with no reply and no signal. Make the operator
   // resolve (approve/reject) them first, symmetric with the guarded sequence-delete and
   // channel-delete — the in-flight-state DELETE-guard class.
-  const pending = await db.query.pendingApprovals.findFirst({
-    where: and(
-      eq(pendingApprovals.rule_id, ruleId),
-      eq(pendingApprovals.workspace_id, auth.workspaceId),
-      eq(pendingApprovals.status, "pending"),
-    ),
-    columns: { id: true },
-  });
-  if (pending) return ApiErrors.conflict("Rule has pending approvals — resolve (approve or reject) them first");
+  if (await ruleHasPendingApprovals(ruleId, auth.workspaceId)) return ApiErrors.conflict(RULE_PENDING_APPROVALS_MESSAGE);
 
   const result = await db
     .delete(autoReplyRules)
