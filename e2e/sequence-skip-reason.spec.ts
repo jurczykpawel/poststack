@@ -3,9 +3,15 @@ import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
 import { gotoOk, setPro, watchConsole } from "./helpers";
 
-const REASON = "Outside Meta's 24 h messaging window";
+// The worker's real strings: step number and a per-contact timestamp inside the text.
+const REASONS = [
+  "Step 2 not sent: outside Meta's 24h messaging window (last customer message 2026-12-18T09:12:33.123Z)",
+  "Step 1 not sent: outside Meta's 24h messaging window (last customer message none on record)",
+  "Step 3 not sent: outside Meta's 24h messaging window (last customer message 2026-12-19T10:00:00.000Z)",
+];
+const NORMALISED = "not sent: outside Meta's 24h messaging window";
 
-test("sequences page shows how many enrollments skipped a step and why", async ({ page }) => {
+test("sequences page shows the total skipped and the grouped reasons", async ({ page }) => {
   await setPro(page.request);
   const errors = watchConsole(page);
   const db = new Client({ connectionString: E2E_DATABASE_URL });
@@ -18,12 +24,17 @@ test("sequences page shows how many enrollments skipped a step and why", async (
     channel = (await db.query(`INSERT INTO channels (workspace_id,platform,platform_id,display_name,token_encrypted,webhook_secret,status)
       VALUES ($1,'facebook','seq-skip-pg','Skip page','x','s','active') RETURNING id`, [ws])).rows[0].id;
     contact = (await db.query("INSERT INTO contacts (workspace_id,display_name) VALUES ($1,'Skip contact') RETURNING id", [ws])).rows[0].id;
-    await db.query(`INSERT INTO sequence_enrollments (sequence_id,contact_id,channel_id,status,last_skip_reason)
-      VALUES ($1,$2,$3,'completed',$4)`, [seq, contact, channel, REASON]);
+    for (const reason of REASONS) {
+      await db.query(`INSERT INTO sequence_enrollments (sequence_id,contact_id,channel_id,status,last_skip_reason)
+        VALUES ($1,$2,$3,'completed',$4)`, [seq, contact, channel, reason]);
+    }
 
     await gotoOk(page, "/sequences");
     const row = page.locator("tr", { hasText: "Skip reason seq" });
-    await expect(row.locator("[data-skip-reason]")).toHaveText(`1 skipped: ${REASON}`);
+    await expect(row.locator("[data-skip-total]")).toHaveText("3 skipped");
+    // One line for the cause, not one per contact.
+    await expect(row.locator("[data-skip-reason]")).toHaveCount(1);
+    await expect(row.locator("[data-skip-reason]")).toHaveText(`3× ${NORMALISED}`);
     expect(errors.errors).toEqual([]);
   } finally {
     if (seq) await db.query("DELETE FROM sequences WHERE id=$1", [seq]); // cascades the enrollment

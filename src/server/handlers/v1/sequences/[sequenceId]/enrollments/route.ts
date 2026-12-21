@@ -56,17 +56,17 @@ export async function GET(
     .select({
       id: sequenceEnrollments.id,
       status: sequenceEnrollments.status,
-      currentStep: sequenceEnrollments.current_step_index,
-      lastSkipReason: sequenceEnrollments.last_skip_reason,
-      enrolledAt: sequenceEnrollments.enrolled_at,
-      completedAt: sequenceEnrollments.completed_at,
-      nextStepAt: sequenceEnrollments.next_step_at,
-      channelId: sequenceEnrollments.channel_id,
+      current_step: sequenceEnrollments.current_step_index,
+      last_skip_reason: sequenceEnrollments.last_skip_reason,
+      enrolled_at: sequenceEnrollments.enrolled_at,
+      completed_at: sequenceEnrollments.completed_at,
+      next_step_at: sequenceEnrollments.next_step_at,
+      channel_id: sequenceEnrollments.channel_id,
       contactId: contacts.id,
       contactName: contacts.display_name,
     })
     .from(sequenceEnrollments)
-    .innerJoin(contacts, eq(contacts.id, sequenceEnrollments.contact_id))
+    .innerJoin(contacts, and(eq(contacts.id, sequenceEnrollments.contact_id), eq(contacts.workspace_id, auth.workspaceId)))
     .where(and(...conds))
     .orderBy(desc(sequenceEnrollments.enrolled_at), desc(sequenceEnrollments.id))
     .limit(limit + 1);
@@ -75,5 +75,5 @@ export async function GET(
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   const items = page.map(({ contactId, contactName, ...e }) => ({ ...e, contact: { id: contactId, display_name: contactName } }));
-  return ok(items, { has_more: hasMore, next_cursor: hasMore && last ? encodeCursor(last.enrolledAt, last.id) : null });
+  return ok(items, { has_more: hasMore, next_cursor: hasMore && last ? encodeCursor(last.enrolled_at, last.id) : null });
 }

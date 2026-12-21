@@ -56,24 +56,24 @@ afterAll(async () => {
 const get = (qs = "") => list.GET(new Request(`http://x/${qs}`, { headers: { authorization: `Bearer ${KEY}` } }), { params: Promise.resolve({ sequenceId: seqId }) });
 
 describe("GET /sequences/:id/enrollments", () => {
-  it("returns status, currentStep and lastSkipReason, newest first, paginated", async () => {
+  it("returns status, current_step and last_skip_reason, newest first, paginated", async () => {
     if (!TEST_DB) return;
     const p1 = await (await get("?limit=2")).json();
     expect(p1.data).toHaveLength(2);
-    expect(p1.data[0]).toMatchObject({ status: "completed", currentStep: 2, lastSkipReason: REASON });
+    expect(p1.data[0]).toMatchObject({ status: "completed", current_step: 2, last_skip_reason: REASON });
     expect(p1.data[0].contact).toMatchObject({ display_name: "C2" });
-    expect(p1.data[1]).toMatchObject({ currentStep: 1, lastSkipReason: null });
+    expect(p1.data[1]).toMatchObject({ current_step: 1, last_skip_reason: null });
     expect(p1.meta.has_more).toBe(true);
     const p2 = await (await get(`?limit=2&cursor=${encodeURIComponent(p1.meta.next_cursor)}`)).json();
     expect(p2.data).toHaveLength(1);
-    expect(p2.data[0]).toMatchObject({ status: "active", currentStep: 0 });
+    expect(p2.data[0]).toMatchObject({ status: "active", current_step: 0 });
     expect(p2.meta.has_more).toBe(false);
   });
 
   it("skipped=true lists only enrollments with a skip reason", async () => {
     if (!TEST_DB) return;
     const r = await (await get("?skipped=true")).json();
-    expect(r.data.map((e: { lastSkipReason: string }) => e.lastSkipReason)).toEqual([REASON]);
+    expect(r.data.map((e: { last_skip_reason: string }) => e.last_skip_reason)).toEqual([REASON]);
   });
 
   it("404 for another workspace's sequence, 422 for a bad cursor", async () => {
