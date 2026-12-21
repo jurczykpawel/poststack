@@ -19,7 +19,7 @@ const schema = z.discriminatedUnion("platform", [z.object({
   refresh_token: z.string().trim().min(1).max(4096),
   client_key: z.string().trim().min(1).max(256),
   client_secret: z.string().trim().min(1).max(4096),
-})]);
+}), z.object({ platform: z.literal("gmail") }).passthrough()]);
 
 // POST /api/v1/channels/connect-token — connect with a pasted Meta or TikTok token.
 export async function POST(request: Request) {
@@ -30,6 +30,12 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);
+  }
+
+  // A Google refresh token only works with the OAuth client that issued it, so pasted Gmail tokens
+  // cannot be refreshed by this instance's client; the consent flow has to run in the dashboard.
+  if (parsed.data.platform === "gmail") {
+    return ApiErrors.badRequest("Gmail cannot be connected with a pasted token: connect it from the dashboard (Channels → Gmail tile), which runs Google consent with this instance's own OAuth client");
   }
 
   let accounts;

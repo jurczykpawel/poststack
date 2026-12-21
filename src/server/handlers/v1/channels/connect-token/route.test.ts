@@ -127,3 +127,14 @@ it("passes each resolved Page token to the shared connect path for scope inspect
   expect((await POST(post({ platform: "facebook", token: "master-token".padEnd(40, "x") }))).status).toBe(201);
   expect(mockUpsert).toHaveBeenLastCalledWith("ws-1", "facebook", accounts, { connectionMode: "manual_token" });
 });
+
+describe("POST /api/v1/channels/connect-token — gmail", () => {
+  it("400 naming the dashboard connect flow; nothing is connected", async () => {
+    mockAuth.mockResolvedValue({ workspaceId: "ws-1" });
+    const res = await POST(post({ platform: "gmail", access_token: "a", refresh_token: "r" }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.message).toMatch(/dashboard/i);
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});

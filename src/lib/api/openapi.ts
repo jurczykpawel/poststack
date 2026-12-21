@@ -1080,7 +1080,7 @@ export const openApiSpec = {
         ...requiresScope("channels:write"),
         tags: ["Channels"],
         summary: "Connect a channel with a pasted Meta or TikTok token",
-        description: "TikTok normally connects through the instance app using OAuth. Advanced connections accept tokens and credentials from the issuing TikTok app, validate user info and refresh immediately to establish expiry. Credentials are stored encrypted and never returned. Requires PRO for a new TikTok channel.",
+        description: "TikTok normally connects through the instance app using OAuth. Advanced connections accept tokens and credentials from the issuing TikTok app, validate user info and refresh immediately to establish expiry. Credentials are stored encrypted and never returned. Requires PRO for a new TikTok channel. Gmail is not supported here (400): a Google refresh token is bound to the OAuth client that issued it, so the instance cannot refresh a pasted token; connect Gmail from the dashboard (Channels → Gmail tile).",
         requestBody: { required: true, content: { "application/json": { schema: { oneOf: [
           { type: "object", required: ["platform", "token"], properties: { platform: { type: "string", enum: ["facebook", "instagram"] }, token: { type: "string", minLength: 20, writeOnly: true } } },
           { type: "object", required: ["platform", "access_token", "refresh_token", "client_key", "client_secret"], properties: {
@@ -1090,10 +1090,11 @@ export const openApiSpec = {
             client_key: { type: "string", minLength: 1, maxLength: 256, writeOnly: true },
             client_secret: { type: "string", minLength: 1, maxLength: 4096, writeOnly: true },
           } },
+          { type: "object", required: ["platform"], description: "Always answered with 400 (use the dashboard flow)", properties: { platform: { type: "string", enum: ["gmail"] } } },
         ] } } } },
         responses: {
           "201": { description: "Connected; data contains only the connected account count" },
-          "400": { description: "Token validation failed" },
+          "400": { description: "Token validation failed, or platform gmail (dashboard connect flow only)" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "422": { description: "Validation error" },
