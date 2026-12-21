@@ -5,6 +5,7 @@ import { scanExpiringTokens } from "@/lib/workers/token-refresh-scan";
 import { refreshLicense } from "@/lib/license/gate";
 import { sweepAccountSources } from "@/lib/channels/account-source";
 import { sweepChannelHealth } from "@/lib/channels/health-sweep";
+import { backfillChannelHandles } from "@/lib/channels/handle-sweep";
 import { scanExpiringConnections } from "@/lib/channels/expiry-scan";
 import { sweepYouTubeChannels } from "@/lib/youtube/poll";
 import { sweepEmailChannels } from "@/lib/email/poll";
@@ -49,6 +50,7 @@ export const cronTaskList = {
   // dead-letters the next send (and surface it in the panel + an alert).
   "channel-health-sweep": async () => {
     await sweepChannelHealth();
+    await backfillChannelHandles().catch((err) => console.error(`[channel-health-sweep] handle backfill: ${err instanceof Error ? err.message : String(err)}`));
   },
   // Daily proactive expiry scan: warn 7 days before a managed connection's 90-day data-access wall.
   "managed-expiry-scan": async () => {
