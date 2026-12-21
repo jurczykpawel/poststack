@@ -12,6 +12,8 @@ beforeAll(async () => {
   process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
   process.env.APP_URL = "http://localhost:3000";
   process.env.ENCRYPTION_KEY = "0000000000000000000000000000000000000000000000000000000000000001";
+  process.env.META_APP_ID = "111";
+  process.env.META_APP_SECRET = "sec";
   ({ FacebookProvider } = await import("./facebook"));
 });
 
@@ -131,5 +133,56 @@ describe("FacebookProvider.getPostPreview (POSTPREVIEW1)", () => {
     expect(await new FacebookProvider().getPostPreview!({ access_token: "t" }, "x")).toEqual({ text: null, imageUrl: null, url: null, postedAt: null });
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ error: { code: 100, message: "Unsupported get request" } }), { status: 400 })) as typeof fetch;
     await expect(new FacebookProvider().getPostPreview!({ access_token: "t" }, "x")).rejects.toThrow();
+  });
+});
+
+describe("FacebookProvider username on connect", () => {
+  const debugPage = () => Response.json({ data: { app_id: "111", is_valid: true, type: "PAGE", profile_id: "P1" } });
+  const debugUser = () => Response.json({ data: { app_id: "111", is_valid: true, type: "USER", scopes: ["pages_show_list"] } });
+
+  it("stores the page username on the single-page (page token) path", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/debug_token")) return debugPage();
+      if (url.includes("/me?")) return Response.json({ id: "P1", name: "Page One", username: "flowgrammer.ai" });
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const accounts = await new FacebookProvider().connectWithToken("PAGE_TOKEN");
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({ platformId: "P1", displayName: "Page One", username: "flowgrammer.ai" });
+  });
+
+  it("stores each page username on the managed-pages path", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/debug_token")) return debugUser();
+      if (url.includes("/me/accounts")) {
+        return Response.json({
+          data: [
+            { id: "P1", name: "Page One", access_token: "PT1", username: "flowgrammer.ai" },
+            { id: "P2", name: "Page Two", access_token: "PT2", username: "second.page" },
+          ],
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const accounts = await new FacebookProvider().connectWithToken("SYSUSER_TOKEN");
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0].username).toBe("flowgrammer.ai");
+    expect(accounts[1].username).toBe("second.page");
+  });
+
+  it("leaves username undefined when the page has no username", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/debug_token")) return debugUser();
+      if (url.includes("/me/accounts")) {
+        return Response.json({ data: [{ id: "P1", name: "Page One", access_token: "PT1" }] });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const accounts = await new FacebookProvider().connectWithToken("SYSUSER_TOKEN");
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].username).toBeUndefined();
   });
 });

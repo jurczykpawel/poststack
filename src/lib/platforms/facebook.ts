@@ -23,6 +23,7 @@ const GRAPH_API = GRAPH_API_BASE;
 interface FbPage {
   id: string;
   name: string;
+  username?: string;
   access_token: string;
   tasks?: string[];
   picture?: { data: { url: string } };
@@ -115,7 +116,7 @@ export class FacebookProvider extends SocialProvider {
   private async fetchSinglePage(pageToken: string): Promise<ConnectedAccount[]> {
     const res = await fetch(
       `${GRAPH_API}/me?` +
-        new URLSearchParams({ access_token: pageToken, fields: "id,name,picture" }),
+        new URLSearchParams({ access_token: pageToken, fields: "id,name,username,picture" }),
       { redirect: "error", signal: AbortSignal.timeout(10_000) },
     );
     if (!res.ok) {
@@ -127,6 +128,7 @@ export class FacebookProvider extends SocialProvider {
       {
         platformId: page.id,
         displayName: page.name,
+        ...(typeof page.username === "string" && page.username ? { username: page.username } : {}),
         profilePicture: page.picture?.data?.url,
         tokens: { access_token: pageToken }, // page tokens don't expire
       },
@@ -137,7 +139,7 @@ export class FacebookProvider extends SocialProvider {
    *  me/accounts edge so a managed connection with many Pages isn't truncated to the first response
    *  page, and skips an entry we can't mint (no page token) or a malformed id (PSA55). */
   private async fetchPageAccounts(userToken: string): Promise<ConnectedAccount[]> {
-    const pages = await fetchAllManagedPages<FbPage>(userToken, "id,name,access_token,picture,tasks");
+    const pages = await fetchAllManagedPages<FbPage>(userToken, "id,name,username,access_token,picture,tasks");
     const accounts: ConnectedAccount[] = [];
     for (const page of pages) {
       const id = asString(page.id);
@@ -146,6 +148,7 @@ export class FacebookProvider extends SocialProvider {
         videoCarousel: facebookVideoCarouselState(await inspectMetaToken(page.access_token).catch(() => null), id, page.tasks),
         platformId: id,
         displayName: page.name,
+        ...(typeof page.username === "string" && page.username ? { username: page.username } : {}),
         profilePicture: page.picture?.data?.url,
         tokens: {
           access_token: page.access_token,
