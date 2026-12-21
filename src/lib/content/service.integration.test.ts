@@ -128,6 +128,34 @@ describe("editorial posts service (workspace-scoped)", () => {
     expect(await svc.getPost(p.id, WS)).toBeUndefined();
   });
 
+  it("deleting a post deletes the auto-reply rule it provisioned, and only in its own workspace", async () => {
+    if (!TEST_DB) return;
+    const mkRule = async (ws: string) => (await db.insert(schema.autoReplyRules).values({
+      workspace_id: ws, name: "post rule", trigger_type: "comment_keyword", is_active: true,
+      trigger_config: {}, response_type: "text", response_config: { text: "x" },
+    }).returning({ id: schema.autoReplyRules.id }))[0].id;
+    const ruleId = await mkRule(WS);
+    const unrelated = await mkRule(WS);
+    const p = await svc.createPost({ platform: "instagram", description: "reel" }, WS);
+    await db.update(schema.posts).set({ auto_reply: { ruleId, status: "active" } }).where(eq(schema.posts.id, p.id));
+
+    expect(await svc.deletePost(p.id, WS)).toBe(true);
+    const left = (await db.select({ id: schema.autoReplyRules.id }).from(schema.autoReplyRules).where(eq(schema.autoReplyRules.workspace_id, WS))).map((r) => r.id);
+    expect(left).not.toContain(ruleId);
+    expect(left).toContain(unrelated);
+
+    // A post whose blob points at another workspace's rule must not delete it.
+    const WS2 = await seedWorkspace(db, schema, { slug: `content3-${Date.now()}` });
+    const foreign = await mkRule(WS2);
+    const p2 = await svc.createPost({ platform: "instagram", description: "reel2" }, WS);
+    await db.update(schema.posts).set({ auto_reply: { ruleId: foreign, status: "active" } }).where(eq(schema.posts.id, p2.id));
+    expect(await svc.deletePost(p2.id, WS)).toBe(true);
+    expect((await db.select().from(schema.autoReplyRules).where(eq(schema.autoReplyRules.id, foreign))).length).toBe(1);
+    await db.delete(schema.autoReplyRules).where(eq(schema.autoReplyRules.workspace_id, WS2));
+    await db.delete(schema.workspaces).where(eq(schema.workspaces.id, WS2));
+    await db.delete(schema.autoReplyRules).where(eq(schema.autoReplyRules.workspace_id, WS));
+  });
+
   it("UNIFY P2.2: accepts + persists an auto_reply config on a post (camelCase round-trip)", async () => {
     if (!TEST_DB) return;
     const p = await svc.createPost(

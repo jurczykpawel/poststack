@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ilike, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
-import { channels, content as contentTable, posts, deliveries } from "@/db/schema";
+import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
 import { rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
 import { lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
@@ -310,6 +310,16 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
 }
 
 export async function deletePost(id: string, workspaceId: string): Promise<boolean> {
-  const rows = await db.delete(posts).where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning({ id: posts.id });
-  return rows.length > 0;
+  // The post's auto-reply blob carries the id of the `comment_keyword` rule provisioned from it
+  // (autoreply/provision.ts). Delete that rule with the post so it stops answering comments and
+  // does not linger in the rules list. Workspace-scoped on both deletes.
+  return db.transaction(async (tx) => {
+    const rows = await tx.delete(posts).where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning({ autoReply: posts.auto_reply });
+    if (rows.length === 0) return false;
+    const ruleId = (rows[0].autoReply as { ruleId?: unknown } | null)?.ruleId;
+    if (typeof ruleId === "string") {
+      await tx.delete(autoReplyRules).where(and(eq(autoReplyRules.id, ruleId), eq(autoReplyRules.workspace_id, workspaceId)));
+    }
+    return true;
+  });
 }
