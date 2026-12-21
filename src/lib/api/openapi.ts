@@ -357,7 +357,7 @@ export const openApiSpec = {
         type: "object",
         properties: {
           id: { type: "string", format: "uuid" },
-          platform: { type: "string", enum: ["facebook", "instagram", "telegram"] },
+          platform: { type: "string", enum: ["facebook", "instagram", "telegram", "gmail"] },
           status: { type: "string", enum: ["open", "closed", "snoozed"] },
           last_message_at: { type: "string", format: "date-time", nullable: true },
           last_message_preview: { type: "string", nullable: true },
@@ -1090,7 +1090,7 @@ export const openApiSpec = {
             client_key: { type: "string", minLength: 1, maxLength: 256, writeOnly: true },
             client_secret: { type: "string", minLength: 1, maxLength: 4096, writeOnly: true },
           } },
-          { type: "object", required: ["platform"], description: "Always answered with 400 (use the dashboard flow)", properties: { platform: { type: "string", enum: ["gmail"] } } },
+          { type: "object", required: ["platform"], description: "Not accepted: answered with 400. Connect Gmail in the dashboard (Channels → Gmail tile); a token issued by another Google client cannot be refreshed by this instance", properties: { platform: { type: "string", enum: ["gmail"] } } },
         ] } } } },
         responses: {
           "201": { description: "Connected; data contains only the connected account count" },
@@ -1629,7 +1629,7 @@ export const openApiSpec = {
         ...requiresScope("sequences:read"),
         tags: ["Sequences"],
         summary: "List a sequence's enrollments (newest first), including why a step was skipped",
-        description: "Each item has `status`, `currentStep`, `lastSkipReason` (null unless the most recent step was skipped, e.g. outside Meta's 24 h messaging window), timestamps and the contact. `skipped=true` returns only enrollments with a skip reason.",
+        description: "Each item has `status`, `current_step`, `last_skip_reason` (null unless the most recent step was skipped, e.g. outside Meta's 24 h messaging window), timestamps and the contact. `skipped=true` returns only enrollments with a skip reason.",
         parameters: [
           pathParam("sequenceId", "uuid"),
           ...cursorParameters(50),
@@ -1638,9 +1638,9 @@ export const openApiSpec = {
         responses: {
           "200": { description: "Enrollments", content: cursorResponse({ type: "object", properties: {
             id: { type: "string", format: "uuid" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] },
-            currentStep: { type: "integer" }, lastSkipReason: { type: "string", nullable: true },
-            enrolledAt: { type: "string", format: "date-time" }, completedAt: { type: "string", format: "date-time", nullable: true },
-            nextStepAt: { type: "string", format: "date-time", nullable: true }, channelId: { type: "string", format: "uuid" },
+            current_step: { type: "integer" }, last_skip_reason: { type: "string", nullable: true },
+            enrolled_at: { type: "string", format: "date-time" }, completed_at: { type: "string", format: "date-time", nullable: true },
+            next_step_at: { type: "string", format: "date-time", nullable: true }, channel_id: { type: "string", format: "uuid" },
             contact: { type: "object", properties: { id: { type: "string", format: "uuid" }, display_name: { type: "string", nullable: true } } },
           } }, "meta") },
           "401": { $ref: "#/components/responses/Unauthorized" },

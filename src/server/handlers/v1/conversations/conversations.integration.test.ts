@@ -108,6 +108,13 @@ describe("conversations handlers (real Postgres)", () => {
     expect(dm.email_thread_id).toBeNull();
     expect((await (await msgs.GET(req(`/${CONV}/messages`), ctx)).json()).meta).toMatchObject({ subject: null, email_thread_id: null });
 
+    // A comment thread has a non-empty thread_ref (the post id): it must not surface as an email thread id.
+    const CMT = "11110000-0000-0000-0000-0000000000e2";
+    await db.insert(s.conversations).values({ id: CMT, workspace_id: WS, channel_id: CH, contact_id: CONTACT, platform: "facebook", thread_type: "comment", thread_ref: "post_123", subject: "ignored" });
+    const cmt = (await (await detail.GET(req(`/${CMT}`), { params: Promise.resolve({ conversationId: CMT }) })).json()).data;
+    expect(cmt.subject).toBeNull();
+    expect(cmt.email_thread_id).toBeNull();
+
     const MAIL = "11110000-0000-0000-0000-0000000000e1";
     await db.insert(s.conversations).values({ id: MAIL, workspace_id: WS, channel_id: CH, contact_id: CONTACT, platform: "gmail", thread_type: "email", thread_ref: "18c0ffee", subject: "Faktura 3/2026" });
     const mctx = { params: Promise.resolve({ conversationId: MAIL }) };

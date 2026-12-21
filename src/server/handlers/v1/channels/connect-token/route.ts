@@ -32,10 +32,11 @@ export async function POST(request: Request) {
     return ApiErrors.validationError(parsed.error);
   }
 
-  // A Google refresh token only works with the OAuth client that issued it, so pasted Gmail tokens
-  // cannot be refreshed by this instance's client; the consent flow has to run in the dashboard.
+  // Decision (#136): Gmail is connected through the dashboard consent flow, which runs with this
+  // instance's own Google OAuth client. A pasted refresh token issued by another Google client cannot
+  // be refreshed here, so this endpoint does not take Gmail tokens.
   if (parsed.data.platform === "gmail") {
-    return ApiErrors.badRequest("Gmail cannot be connected with a pasted token: connect it from the dashboard (Channels → Gmail tile), which runs Google consent with this instance's own OAuth client");
+    return ApiErrors.badRequest("Connect Gmail in the dashboard (Channels → Gmail tile): it runs Google consent with this instance's own OAuth client. This endpoint does not accept Gmail tokens, and a token issued by another Google client cannot be refreshed here");
   }
 
   let accounts;
