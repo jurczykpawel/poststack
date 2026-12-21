@@ -84,7 +84,7 @@ PostStack sends a small **anonymous** usage report to the maintainer once per da
 
 ## Quick Start
 
-**Prerequisites:** Docker, Docker Compose (for local development without Docker: [Bun](https://bun.sh) + Node.js 22.12+ for tooling)
+**Prerequisites:** Docker, Docker Compose (for local development without Docker: [Bun](https://bun.sh) + Node.js 22.12+ for tooling). Posts with photos or videos also need S3-compatible storage (Backblaze B2, Cloudflare R2, MinIO, ...) configured through `STORAGE_ENDPOINT`; without it media only lives in memory and is lost on restart.
 
 > **Running it for real (self-host)?** Skip straight to **[Production](#production)** below — it
 > pulls the public prebuilt images (no build, no toolchain) and the **[full runbook](docs/DEPLOY.md)**
@@ -222,7 +222,8 @@ a pooled connection forever: `DB_STATEMENT_TIMEOUT_MS` (30s) and `DB_IDLE_TX_TIM
 
 ### Backups
 
-All state lives in Postgres (the `postgres_data` volume) — there is no other store. Back it up regularly:
+Two stores need backing up: Postgres (the `postgres_data` volume) and the S3-compatible media bucket
+(`STORAGE_ENDPOINT`) that holds the photos and videos of your posts. Back up Postgres regularly:
 
 ```bash
 # Logical dump (portable, restore with psql/pg_restore)
@@ -230,8 +231,9 @@ docker compose -f docker-compose.prod.yml exec postgres \
   pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > replystack-$(date +%F).sql.gz
 ```
 
-Or snapshot the `postgres_data` volume at the filesystem level while the stack is stopped. Test a restore
-before you need one.
+Or snapshot the `postgres_data` volume at the filesystem level while the stack is stopped. Back up the media
+bucket with your storage provider's own tools (versioning, replication, or `rclone sync`); a database restore
+alone leaves posts pointing at missing media. Test a restore before you need one.
 
 ### Rotating `ENCRYPTION_KEY`
 
