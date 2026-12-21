@@ -1895,6 +1895,41 @@ describe("webhook_events handling outcome (real Postgres)", () => {
     expect((await db.select().from(s.commentLogs).where(eq(s.commentLogs.platform_comment_id, "evt-cmt-self"))).length).toBe(0);
   });
 
+  it("a comment on an unknown channel records handling_status=ignored", async () => {
+    if (!TEST_DB) return;
+    const key = "cmt-evt-nochannel";
+    await logged(key, "comment", { sender_id: "X" });
+    await w.processIncomingComment({ platform: "instagram", pageId: "UNCONNECTED-IG", commentId: "evt-cmt-nochan", postId: "p", senderId: "X", senderName: "X", text: "hi", eventKey: key, timestamp: ts() }, helpers);
+    expect((await eventRow(key)).handling_status).toBe("ignored");
+  });
+
+  it("a comment without sender id records handling_status=recorded", async () => {
+    if (!TEST_DB) return;
+    const key = "cmt-evt-nosender";
+    await logged(key, "comment");
+    await w.processIncomingComment({ platform: "facebook", pageId: PAGE, commentId: "evt-cmt-nosender", postId: "p", senderId: undefined, senderName: undefined, text: "hi", eventKey: key, timestamp: ts() }, helpers);
+    expect((await eventRow(key)).handling_status).toBe("recorded");
+  });
+
+  it("an image-only comment is logged with a placeholder, runs no rules, and ends recorded", async () => {
+    if (!TEST_DB) return;
+    // A catch-all comment rule would match any TEXT comment; it must not fire for an image.
+    await db.insert(s.autoReplyRules).values({
+      workspace_id: WS, name: "Any comment", trigger_type: "default", is_active: true, cooldown_seconds: 0,
+      trigger_config: {}, response_type: "text", response_config: { text: "thanks" },
+    });
+    const key = "cmt-evt-image";
+    await logged(key, "comment", { sender_id: "IMG-U" });
+    await w.processIncomingComment({ platform: "facebook", pageId: PAGE, commentId: "evt-cmt-image", postId: "p", senderId: "IMG-U", senderName: "Img", text: undefined, eventKey: key, timestamp: ts() }, helpers);
+    const row = await eventRow(key);
+    expect(row.handling_status).toBe("recorded");
+    expect(row.comment_log_id).toBeTruthy();
+    const [log] = await db.select().from(s.commentLogs).where(eq(s.commentLogs.platform_comment_id, "evt-cmt-image"));
+    expect(log.comment_text).toBe("[image]");
+    expect(log.matched_rule_id).toBeNull();
+    expect(log.reply_sent).toBe(false);
+  });
+
   it("a self-guard reaction records handling_status=ignored", async () => {
     if (!TEST_DB) return;
     const key = "reaction-evt-self";

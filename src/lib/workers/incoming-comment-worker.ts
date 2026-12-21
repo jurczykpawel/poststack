@@ -15,6 +15,9 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
 
+/** Shown in the inbox for a comment that carries no text (image, GIF, sticker). */
+export const ATTACHMENT_ONLY_PLACEHOLDER = "[image]";
+
 /**
  * Best-effort public permalink of the post a comment is on, so the inbox can link to it.
  * Facebook builds its URL from post_id at render time (no provider method), so this only does work
@@ -61,10 +64,10 @@ export async function processIncomingComment(
 ): Promise<void> {
   const { platform, pageId, commentId, postId, senderId, senderName, text } = payload;
 
-  if (!text) {
-    helpers.logger.info(`Empty comment commentId=${sanitizeForLog(commentId)}, skipping`);
-    return;
-  }
+  // Meta sends no text for image/GIF/sticker comments. Such a comment is logged for the inbox with
+  // a display placeholder and never matched against keyword rules.
+  const attachmentOnly = !text;
+  const commentText = text || ATTACHMENT_ONLY_PLACEHOLDER;
 
   // 1. Find active channel — scoped by platform so a numeric id shared across
   //    platforms cannot route into the wrong channel/workspace.
@@ -79,6 +82,7 @@ export async function processIncomingComment(
 
   if (!channel) {
     helpers.logger.info(`No active channel for pageId=${sanitizeForLog(pageId)}, skipping`);
+    if (payload.eventKey) await markEventStatus(payload.eventKey, "ignored");
     return;
   }
 
@@ -106,7 +110,7 @@ export async function processIncomingComment(
     platform_comment_id: commentId,
     author_id: senderId ?? null,
     author_name: senderName ?? null,
-    comment_text: text,
+    comment_text: commentText,
   };
   // Log the internal comment-log row id, NOT the commenter's platform author-id: the author-id is
   // contact PII (PSID-class) that the rest of the system treats as erasable (GDPR contact.erased even
@@ -125,6 +129,7 @@ export async function processIncomingComment(
       .onConflictDoNothing({ target: [commentLogs.channel_id, commentLogs.platform_comment_id] })
       .returning({ id: commentLogs.id });
     helpers.logger.info(logLine(logged?.id ?? null));
+    if (payload.eventKey) await markEventStatus(payload.eventKey, "recorded", { comment_log_id: logged?.id });
     return;
   }
 
@@ -135,7 +140,7 @@ export async function processIncomingComment(
     channel,
     senderId,
     senderName ?? null,
-    truncateCodePoints(text, 255),
+    truncateCodePoints(commentText, 255),
     // A comment belongs to a per-post thread (one thread per post the commenter touched), distinct
     // from their DM thread. postId is the thread anchor; '' when the platform omitted it.
     { mutateActivity: false, thread: { type: "comment", ref: postId ?? "" } },
@@ -172,6 +177,12 @@ export async function processIncomingComment(
   // worker invocation that skipped the edge log.
   const eventKey = payload.eventKey ?? `comment:${channel.id}:${commentId}`;
 
+  if (attachmentOnly) {
+    // Logged and visible in the inbox; no text to match, so no rule runs. Terminal status `recorded`.
+    await markEventStatus(eventKey, "recorded", { contact_id: contactId, conversation_id: conversationId, comment_log_id: loggedId });
+    return;
+  }
+
   if (isAutomationPaused || channel.status === "paused") {
     // A paused conversation OR a manually paused channel runs no automation, but the event
     // is still terminally claimed so a redelivery after unpause doesn't reply late.
@@ -195,7 +206,7 @@ export async function processIncomingComment(
       conversationId,
       contactId,
       recipientPlatformId: senderId,
-      text,
+      text: text!,
       eventType: "comment",
       inboundCommentId: loggedId ?? (await db.query.commentLogs.findFirst({
         where: and(eq(commentLogs.channel_id, channel.id), eq(commentLogs.platform_comment_id, commentId)),
