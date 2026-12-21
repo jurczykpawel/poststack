@@ -103,6 +103,28 @@ describe("POST /api/v1/channels/:id/gmail-filter", () => {
     expect(row?.gmail_query).toBe("label:Support from:vip@x");
   });
 
+  it("clears the filter: empty query answers gmail_query null", async () => {
+    if (!TEST_DB) return;
+    const res = await POST(postReq(CH_A, RAW_KEY_A, { query: "" }), ctx(CH_A));
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.gmail_query).toBeNull();
+  });
+
+  it("answers 502 and keeps the filter when Gmail does not answer during the last poll", async () => {
+    if (!TEST_DB) return;
+    const { GmailProvider } = await import("@/lib/platforms/gmail");
+    await db.update(s.channels).set({ gmail_query: "in:inbox", gmail_sync_cursor: String(Date.now() - 600_000), status: "active" }).where(eq(s.channels.id, CH_A));
+    vi.spyOn(GmailProvider.prototype, "listNewMessages").mockRejectedValue(new Error("gmail: list failed (500)"));
+    const res = await POST(postReq(CH_A, RAW_KEY_A, { query: "label:Support" }), ctx(CH_A));
+    expect(res.status).toBe(502);
+    const json = await res.json();
+    expect(json.data).toBeNull();
+    expect(json.error.message).toContain("filter was not changed");
+    const row = await db.query.channels.findFirst({ where: eq(s.channels.id, CH_A), columns: { gmail_query: true } });
+    expect(row?.gmail_query).toBe("in:inbox");
+    vi.restoreAllMocks();
+  });
+
   it("returns 404 when the channel belongs to a different workspace", async () => {
     if (!TEST_DB) return;
     // WS_B's key tries to update WS_A's channel

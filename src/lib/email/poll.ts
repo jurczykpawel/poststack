@@ -10,6 +10,13 @@ import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 
 const EMAIL_PLATFORMS: Platform[] = ["gmail"];
 
+/** The channels the scheduled sweep polls (and the only ones a filter save may poll): active, not deleted. */
+export const pollableEmailChannel = () => and(
+  inArray(channels.platform, EMAIL_PLATFORMS),
+  eq(channels.status, "active"),
+  isNull(channels.deleted_at),
+);
+
 /**
  * Poll one email channel: list mail since the stored cursor (with a lookback window so mail that matches
  * the filter only later is still seen), fetch each id not handled before, and enqueue an
@@ -17,9 +24,10 @@ const EMAIL_PLATFORMS: Platform[] = ["gmail"];
  *
  * Ingestion is forward-only: whenever it starts "from now" (first poll after connect, `gmail_seen_ids`
  * NULL after the migration or a filter change) the lookback window is listed once and stored as seen
- * WITHOUT fetching, so old mail is never backfilled. Seen ids and the cursor are persisted per handled
- * message, so a failing fetch mid-batch does not re-enqueue what was already handled. Dedup downstream is
- * the unique (conversation_id, platform_message_id) on messages.
+ * WITHOUT fetching, so old mail is never backfilled. Seen ids are persisted per handled message, so a
+ * failing fetch mid-batch does not re-enqueue what was already handled; the cursor moves once, after the
+ * whole batch, so a failed old mail stays inside the window. Dedup downstream is the unique
+ * (conversation_id, platform_message_id) on messages.
  */
 export async function pollEmailChannel(channelId: string): Promise<{ ingested: number; cursor: string }> {
   const ch = await db.query.channels.findFirst({
@@ -113,11 +121,7 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
 /** Poll every active email channel (the scheduled sweep). Each channel is isolated. */
 export async function sweepEmailChannels(): Promise<{ channels: number; ingested: number }> {
   const rows = await db.query.channels.findMany({
-    where: and(
-      inArray(channels.platform, EMAIL_PLATFORMS),
-      eq(channels.status, "active"),
-      isNull(channels.deleted_at),
-    ),
+    where: pollableEmailChannel(),
     columns: { id: true },
   });
   let ingested = 0;

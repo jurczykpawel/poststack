@@ -1150,7 +1150,7 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
     const q = String(form.query ?? "").slice(0, 1000);
     await setChannelGmailQuery(ws, id, q);
   }, (ch) => ch.gmail_query ? "Filter saved" : "Filter cleared",
-    (ch) => gmailFilterPanel(ch, true)));
+    (ch) => gmailFilterPanel(ch, true), undefined, true));
   // AIDRAFT1 (Task 8): persist per-channel AI-draft settings. Dedicated handler (not the generic
   // `action()`) because it needs feature-specific status codes: free → 403 (no write), invalid
   // target → 422, foreign channel → 404. PRO gate enforced server-side (defense-in-depth: the UI

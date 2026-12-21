@@ -1210,7 +1210,7 @@ export const openApiSpec = {
         ...requiresScope("channels:write"),
         tags: ["Channels"],
         summary: "Save the Gmail ingest filter query for a Gmail channel",
-        description: "Saving the same query again changes nothing. A changed query first ingests mail that arrived under the old filter, then restarts ingestion from now: mail already in the mailbox that matches the new filter is NOT imported (no backfill); only mail that arrives or starts matching afterwards is.",
+        description: "The query is trimmed. Saving the same query again changes nothing. A changed query on an active channel first ingests mail that arrived under the old filter, then restarts ingestion from now: mail already in the mailbox that matches the new filter is NOT imported (no backfill); only mail that arrives or starts matching afterwards is. A paused channel is reset without that last poll. If Gmail does not answer during the last poll, the filter is NOT changed and the call fails with 502: try again.",
         parameters: [{ name: "channelId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: {
           required: true,
@@ -1225,10 +1225,14 @@ export const openApiSpec = {
           },
         },
         responses: {
-          "200": { description: "Filter saved" },
+          "200": {
+            description: "Filter saved. `gmail_query` is null when the filter is empty.",
+            content: { "application/json": { schema: { type: "object", properties: { data: { type: "object", required: ["id", "gmail_query"], properties: { id: { type: "string", format: "uuid" }, gmail_query: { type: "string", nullable: true } } }, error: { nullable: true } } } } },
+          },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "404": { $ref: "#/components/responses/NotFound" },
           "422": { description: "Validation error — query not a string or exceeds 1000 characters" },
+          "502": { description: "Gmail did not answer while ingesting mail under the old filter; the filter was not changed. Try again." },
         },
       },
     },

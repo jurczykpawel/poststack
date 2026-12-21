@@ -1,6 +1,6 @@
 import { authenticateWithScope } from "@/lib/auth";
 import { applyGmailQuery } from "@/lib/channels/service";
-import { ok, ApiErrors } from "@/lib/api/response";
+import { ok, ApiErrors, ApiError, apiErrorResponse } from "@/lib/api/response";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -22,7 +22,12 @@ export async function POST(
   const parsed = schema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 
-  const updated = await applyGmailQuery(auth.workspaceId, id, parsed.data.query);
-  if (!updated) return ApiErrors.notFound();
-  return ok(updated);
+  try {
+    const updated = await applyGmailQuery(auth.workspaceId, id, parsed.data.query);
+    if (!updated) return ApiErrors.notFound();
+    return ok(updated);
+  } catch (e) {
+    if (e instanceof ApiError) return apiErrorResponse(e);
+    throw e;
+  }
 }

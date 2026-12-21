@@ -23,6 +23,7 @@ import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/chan
 import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig-connection";
 import { recordGrantedScopes } from "./granted-scopes";
 import { ApiError } from "@/lib/api/response";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 
 const META_HEALTH_PLATFORMS = new Set(["facebook", "instagram"]);
 
@@ -387,28 +388,35 @@ export async function setChannelHidden(workspaceId: string, id: string, hidden: 
 }
 
 /**
- * Save the Gmail ingest filter for a Gmail channel; returns null when the channel is not in the workspace.
- * An unchanged query is a no-op. A real change first polls once with the OLD filter (mail of the last
- * minutes is ingested), then restarts ingestion from now: cursor = now, seen ids = NULL, so the next
- * poll only marks what already matches as seen instead of backfilling it.
+ * Save the Gmail ingest filter for a Gmail channel; returns null when the channel is not in the workspace
+ * (or was deleted). The query is trimmed; an unchanged query is a no-op. A real change on a channel the
+ * sweep polls first polls once with the OLD filter (mail of the last minutes is ingested); if that poll
+ * fails nothing changes and the save errors (502), so no mail is dropped. Then ingestion restarts from
+ * now: cursor = now, seen ids = NULL, so the next poll only marks what already matches as seen instead
+ * of backfilling it. A paused channel is reset without polling.
  */
 export async function applyGmailQuery(workspaceId: string, id: string, query: string): Promise<{ id: string; gmail_query: string | null } | null> {
-  const next = query || null;
-  const [row] = await db.select({ id: channels.id, platform: channels.platform, gmail_query: channels.gmail_query, gmail_sync_cursor: channels.gmail_sync_cursor })
-    .from(channels).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
+  const next = query.trim() || null;
+  const own = and(eq(channels.id, id), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at));
+  const [row] = await db.select({ id: channels.id, gmail_query: channels.gmail_query, gmail_sync_cursor: channels.gmail_sync_cursor })
+    .from(channels).where(own);
   if (!row) return null;
-  if ((row.gmail_query || null) === next) return { id: row.id, gmail_query: row.gmail_query };
-  if (row.platform === "gmail" && row.gmail_sync_cursor) {
-    try {
-      const { pollEmailChannel } = await import("@/lib/email/poll");
-      await pollEmailChannel(id);
-    } catch (err) {
-      console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${err instanceof Error ? err.message : String(err)}`);
+  if ((row.gmail_query || null) === next) return { id: row.id, gmail_query: row.gmail_query || null };
+  if (row.gmail_sync_cursor) {
+    const { pollEmailChannel, pollableEmailChannel } = await import("@/lib/email/poll");
+    const [pollable] = await db.select({ id: channels.id }).from(channels).where(and(own, pollableEmailChannel()));
+    if (pollable) {
+      try {
+        await pollEmailChannel(id);
+      } catch (err) {
+        console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+        throw new ApiError("bad_gateway", "Gmail did not answer; the filter was not changed. Try again.", 502);
+      }
     }
   }
   const [updated] = await db.update(channels)
     .set({ gmail_query: next, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
-    .where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)))
+    .where(own)
     .returning({ id: channels.id, gmail_query: channels.gmail_query });
   return updated ?? null;
 }

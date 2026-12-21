@@ -368,6 +368,81 @@ describe("edges of the forward-only ingest (rev1222b F1-F4)", () => {
   });
 });
 
+describe("filter save safety (rev1222c S1, S2, N5, N6)", () => {
+  const rowOf = async () => (await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true, gmail_sync_cursor: true, gmail_query: true, deleted_at: true } }))!;
+
+  it("S2: when the save's poll fails the filter is not changed, the cursor is untouched and the save errors with 502", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 10 * 60_000), gmail_seen_ids: ["old"] }).where(eq(s.channels.id, CH));
+    const { list } = fakeMailbox(new Map([["arrived", now - 30_000]]));
+    list.mockRejectedValue(new Error("gmail: list failed (500)"));
+    await expect(applyGmailQuery(WS, CH, "label:Support")).rejects.toMatchObject({ status: 502, message: expect.stringContaining("filter was not changed") });
+    const row = await rowOf();
+    expect(row.gmail_query).toBe("in:inbox");
+    expect(row.gmail_sync_cursor).toBe(String(now - 10 * 60_000));
+    expect(row.gmail_seen_ids).toEqual(["old"]);
+  });
+
+  it("S2: a failing fetch in the save's poll also aborts the save", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 10 * 60_000) }).where(eq(s.channels.id, CH));
+    const { fetchSpy } = fakeMailbox(new Map([["x", now - 30_000]]));
+    fetchSpy.mockRejectedValue(new Error("gmail: fetch failed (500)"));
+    await expect(applyGmailQuery(WS, CH, "label:Support")).rejects.toMatchObject({ status: 502 });
+    expect((await rowOf()).gmail_query).toBe("in:inbox");
+  });
+
+  it("S1: a non-active (paused) channel is reset without polling: no list, no fetch, forward-only", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    await db.update(s.channels).set({ status: "paused", gmail_sync_cursor: String(now - 6 * DAY) }).where(eq(s.channels.id, CH));
+    const { list, fetchSpy } = fakeMailbox(new Map([["m1", now - 5 * DAY]]));
+    expect(await applyGmailQuery(WS, CH, "label:Support")).toMatchObject({ gmail_query: "label:Support" });
+    expect(list).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const row = await rowOf();
+    expect(row.gmail_seen_ids).toBeNull();
+    expect(Number(row.gmail_sync_cursor)).toBeGreaterThanOrEqual(now);
+  });
+
+  it("N4: clearing the filter returns null, and a stored empty string saved as empty stays null", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery } = await import("@/lib/channels/service");
+    fakeMailbox(new Map());
+    expect(await applyGmailQuery(WS, CH, "")).toMatchObject({ gmail_query: null });
+    await db.update(s.channels).set({ gmail_query: "" }).where(eq(s.channels.id, CH));
+    expect(await applyGmailQuery(WS, CH, "")).toMatchObject({ gmail_query: null });
+  });
+
+  it("N5: the query is trimmed; a trailing space is not a change", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery } = await import("@/lib/channels/service");
+    fakeMailbox(new Map());
+    const before = (await rowOf()).gmail_sync_cursor;
+    expect(await applyGmailQuery(WS, CH, "  in:inbox ")).toMatchObject({ gmail_query: "in:inbox" });
+    expect((await rowOf()).gmail_sync_cursor).toBe(before);
+    await applyGmailQuery(WS, CH, "label:X ");
+    expect((await rowOf()).gmail_query).toBe("label:X");
+  });
+
+  it("N6: a soft-deleted channel is not found and its row is untouched", async () => {
+    if (!TEST_DB) return;
+    const { applyGmailQuery, setChannelGmailQuery } = await import("@/lib/channels/service");
+    await db.update(s.channels).set({ deleted_at: new Date() }).where(eq(s.channels.id, CH));
+    const before = await rowOf();
+    expect(await applyGmailQuery(WS, CH, "label:Support")).toBeNull();
+    await expect(setChannelGmailQuery(WS, CH, "label:Support")).rejects.toMatchObject({ status: 404 });
+    const after = await rowOf();
+    expect(after.gmail_query).toBe(before.gmail_query);
+    expect(after.gmail_sync_cursor).toBe(before.gmail_sync_cursor);
+  });
+});
+
 describe("mail date reaches the stored conversation", () => {
   it("a mail dated 2 days ago is stored with that date, not the ingest time", async () => {
     if (!TEST_DB) return;
