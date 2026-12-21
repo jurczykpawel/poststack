@@ -20,7 +20,8 @@ export abstract class EmailProvider extends SocialProvider {
       token_encrypted: string;
       workspace_id: string;
     },
-    cursor: string | null
+    cursor: string | null,
+    opts?: { lookback?: boolean }
   ): Promise<string[]>;
 
   abstract fetchMessage(

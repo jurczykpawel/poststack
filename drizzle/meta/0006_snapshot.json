@@ -1487,8 +1487,7 @@
           "name": "gmail_seen_ids",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
+          "notNull": false
         },
         "ai_draft_dm_enabled": {
           "name": "ai_draft_dm_enabled",

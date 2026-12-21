@@ -166,5 +166,22 @@ describe("GmailProvider", () => {
       expect(q).toBe(`label:Support after:${1_700_000_000 - 3 * 24 * 3600}`);
       expect(urls[1]).toContain("pageToken=t2");
     });
+
+    it("lookback:false queries strictly after the cursor", async () => {
+      const { encryptTokens } = await import("@/lib/crypto");
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return new Response(JSON.stringify({ messages: [] }), { status: 200 }); }));
+      await p.listNewMessages(channel(encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: 9e9 })), String(1_700_000_000_000), { lookback: false });
+      expect(decodeURIComponent(new URL(urls[0]).searchParams.get("q")!)).toBe("label:Support after:1700000000");
+    });
+
+    it("warns when the page cap truncates the list", async () => {
+      const { encryptTokens } = await import("@/lib/crypto");
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ messages: [{ id: "x" }], nextPageToken: "more" }), { status: 200 })));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await p.listNewMessages(channel(encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: 9e9 })), String(1_700_000_000_000));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("truncated"));
+      warn.mockRestore();
+    });
   });
 });

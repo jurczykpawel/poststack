@@ -391,7 +391,9 @@ export async function setChannelGmailQuery(workspaceId: string, id: string, quer
   await ownChannelOr404(workspaceId, id);
   await db
     .update(channels)
-    .set({ gmail_query: query || null })
+    // A new filter starts from now: reset the cursor and seen ids so the next poll only marks what
+    // already matches as seen, instead of backfilling it.
+    .set({ gmail_query: query || null, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
     .where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
 }
 

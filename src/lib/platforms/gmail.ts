@@ -192,12 +192,13 @@ export class GmailProvider extends EmailProvider {
       token_encrypted: string;
       workspace_id: string;
     },
-    cursor: string | null
+    cursor: string | null,
+    opts: { lookback?: boolean } = {}
   ): Promise<string[]> {
     const access = decryptTokens(channel.token_encrypted).access_token;
     // Look back past the cursor: mail that matches the filter only later (label added afterwards)
     // keeps its old date and would never pass a strict `after:<cursor>`. The caller skips known ids.
-    const since = cursor ? Math.max(0, Math.floor((Number(cursor) - LOOKBACK_MS) / 1000)) : 0;
+    const since = cursor ? Math.max(0, Math.floor((Number(cursor) - (opts.lookback === false ? 0 : LOOKBACK_MS)) / 1000)) : 0;
     const q = `${channel.gmail_query || "in:inbox"}${since ? ` after:${since}` : ""}`;
     const ids: string[] = [];
     let pageToken: string | undefined;
@@ -209,6 +210,9 @@ export class GmailProvider extends EmailProvider {
       ids.push(...(j.messages ?? []).map((m) => m.id));
       pageToken = j.nextPageToken;
       if (!pageToken) break;
+      if (page === MAX_LIST_PAGES - 1) {
+        console.warn(`[gmail] list truncated at ${ids.length} messages for channel ${channel.id}: older matches in the lookback window are not seen this poll`);
+      }
     }
     return ids;
   }

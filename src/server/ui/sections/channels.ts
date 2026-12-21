@@ -903,6 +903,8 @@ function gmailFilterPanel(ch: PublicChannel, oob = false): Html {
       <p class="set-lead">
         Gmail search query that controls which messages ${BRAND.name} pulls in.
         Leave empty to use the default (<code>in:inbox</code>).
+        Mail from the last 3 days that starts matching later (for example a label added afterwards)
+        is also picked up. Changing the filter never imports older mail.
       </p>
       <form class="panel-form" method="post" action="/channels/${ch.id}/gmail-filter"
         hx-post="/channels/${ch.id}/gmail-filter" hx-target="#ch-detail-head" hx-swap="outerHTML">

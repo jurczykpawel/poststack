@@ -300,9 +300,11 @@ export const channels = pgTable("channels", {
 	hidden_at: timestamp("hidden_at", { precision: 3, mode: 'date' }),
 	gmail_query: text("gmail_query"),
 	gmail_sync_cursor: text("gmail_sync_cursor"),
-	// Gmail message ids already handled inside the poll lookback window (newest last, capped), so a
-	// re-listed id is not fetched again and a late-labelled older mail is still picked up.
-	gmail_seen_ids: jsonb("gmail_seen_ids").$type<string[]>().default([]).notNull(),
+	// Gmail message ids already handled that the lookback window still lists, so a re-listed id is not
+	// fetched again and a late-labelled older mail is still picked up. NULL = not initialised yet
+	// (just migrated, or the ingest filter changed): the next poll marks the window as seen without
+	// ingesting it, so ingestion stays forward-only.
+	gmail_seen_ids: jsonb("gmail_seen_ids").$type<string[]>(),
 	// ADPROMPT3: per-channel AI auto-reply drafting, gated independently per reply surface (replaces
 	// the old ai_draft_enabled + ai_draft_target(dm/public/both) pair). A genuine DM only ever
 	// consults the DM toggle; a comment consults both — DM-only replies privately (the "comment

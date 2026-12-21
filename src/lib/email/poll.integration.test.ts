@@ -64,6 +64,7 @@ beforeEach(async () => {
     token_encrypted: encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: Math.floor(Date.now() / 1000) + 30 * 24 * 3600 }),
     webhook_secret: "s", status: "active", gmail_query: "in:inbox",
     gmail_sync_cursor: "1700000000000", // already past first connect → normal poll path
+    gmail_seen_ids: [], // initialised (NULL = "start from now", covered below)
   });
 });
 
@@ -149,12 +150,14 @@ describe("pollEmailChannel (real Postgres)", () => {
     if (!TEST_DB) return;
     await db.update(s.channels).set({ gmail_sync_cursor: null }).where(eq(s.channels.id, CH));
     const list = vi.spyOn(GmailProvider.prototype, "listNewMessages").mockResolvedValue(["a", "b"]);
+    const fetchSpy = vi.spyOn(GmailProvider.prototype, "fetchMessage");
     const before = Date.now();
 
     const r = await poll.pollEmailChannel(CH);
 
     expect(r.ingested).toBe(0); // no inbox backfill
-    expect(list).not.toHaveBeenCalled(); // never even listed historical mail
+    expect(list).toHaveBeenCalledTimes(1); // listed once, only to mark the window as seen
+    expect(fetchSpy).not.toHaveBeenCalled(); // ...never fetched
     expect((await pendingJobs()).filter((j) => j.task_identifier === "incoming-message")).toHaveLength(0);
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_sync_cursor: true } });
     expect(Number(ch!.gmail_sync_cursor)).toBeGreaterThanOrEqual(before); // baseline = now
@@ -193,6 +196,86 @@ describe("pollEmailChannel (real Postgres)", () => {
     expect(refresh).toHaveBeenCalledOnce();
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { token_encrypted: true } });
     expect(decryptTokens(ch!.token_encrypted).access_token).toBe("fresh"); // refreshed token persisted
+  });
+});
+
+// A fake Gmail mailbox: honours the lookback window like `after:` does (strict = no lookback).
+const DAY = 24 * 3600 * 1000;
+function fakeMailbox(mails: Map<string, number>) {
+  const list = vi.spyOn(GmailProvider.prototype, "listNewMessages").mockImplementation(async (_ch, cursor, opts) => {
+    const from = Number(cursor) - (opts?.lookback === false ? 0 : 3 * DAY);
+    return [...mails].filter(([, d]) => d > from).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  });
+  const fetchSpy = vi.spyOn(GmailProvider.prototype, "fetchMessage").mockImplementation(async (_ch, id) => email(id, "c@x.pl", mails.get(id)!));
+  return { list, fetchSpy };
+}
+const incomingMids = async () => (await pendingJobs()).filter((j) => j.task_identifier === "incoming-message").map((j) => (j.payload as Record<string, unknown>).mid).sort();
+
+describe("forward-only ingest (no backfill of old mail)", () => {
+  it("connect → poll 1 → poll 2 with 1-2 day old mail ingests nothing; later mail and late-labelled mail are ingested", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ gmail_sync_cursor: null, gmail_seen_ids: null }).where(eq(s.channels.id, CH));
+    const now = Date.now();
+    const mails = new Map([["old1", now - DAY], ["old2", now - 2 * DAY]]);
+    const { fetchSpy } = fakeMailbox(mails);
+
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    mails.set("fresh", Date.now() + 1000); // arrives after the baseline
+    mails.set("late", now - DAY / 2); // old date, label added only now: matches the filter later
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(2);
+    expect(await incomingMids()).toEqual(["<rfc-fresh@mail>", "<rfc-late@mail>"]);
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+  });
+
+  it("existing channel with never-initialised seen ids (just migrated): window is marked seen without fetching", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ gmail_seen_ids: null }).where(eq(s.channels.id, CH));
+    const cur = 1700000000000;
+    const { fetchSpy } = fakeMailbox(new Map([["in-window", cur - DAY], ["newer", cur + 5000]]));
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(1);
+    expect(fetchSpy.mock.calls.map((c) => c[1])).toEqual(["newer"]);
+  });
+
+  it("changing the ingest filter does not backfill: next poll only marks the window as seen", async () => {
+    if (!TEST_DB) return;
+    const { setChannelGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    const { fetchSpy } = fakeMailbox(new Map([["match-old", now - DAY]]));
+    await setChannelGmailQuery(WS, CH, "label:Support");
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("failed fetch mid-batch", () => {
+  it("keeps already handled ids seen, so the retry does not enqueue them again; the failing id stays unseen", async () => {
+    if (!TEST_DB) return;
+    const mails = new Map([["n1", 1700000003000], ["n2", 1700000002000], ["n3", 1700000001000]]);
+    const { fetchSpy } = fakeMailbox(mails);
+    let fail = true;
+    fetchSpy.mockImplementation(async (_ch, id) => {
+      if (id === "n2" && fail) throw new Error("gmail: fetch failed (500)");
+      return email(id, "c@x.pl", mails.get(id)!);
+    });
+    await expect(poll.pollEmailChannel(CH)).rejects.toThrow("500");
+    const mid = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true } });
+    expect(mid!.gmail_seen_ids).toEqual(["n1"]);
+
+    fail = false;
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(2);
+    expect(await incomingMids()).toEqual(["<rfc-n1@mail>", "<rfc-n2@mail>", "<rfc-n3@mail>"]);
+  });
+
+  it("seen ids shrink to what Gmail still lists (no arbitrary cap)", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ gmail_seen_ids: ["gone", "a"] }).where(eq(s.channels.id, CH));
+    fakeMailbox(new Map([["a", 1700000001000], ["b", 1700000002000]]));
+    await poll.pollEmailChannel(CH);
+    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true } });
+    expect([...ch!.gmail_seen_ids!].sort()).toEqual(["a", "b"]);
   });
 });
 

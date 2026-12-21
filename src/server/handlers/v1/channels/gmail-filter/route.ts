@@ -26,7 +26,8 @@ export async function POST(
 
   const [updated] = await db
     .update(channels)
-    .set({ gmail_query: parsed.data.query })
+    // A new filter starts from now (no backfill): reset cursor + seen ids, the next poll re-initialises.
+    .set({ gmail_query: parsed.data.query, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
     .where(and(eq(channels.id, id), eq(channels.workspace_id, auth.workspaceId)))
     .returning({ id: channels.id, gmail_query: channels.gmail_query });
 

@@ -60,7 +60,7 @@ export const cronTaskList = {
     await sweepYouTubeChannels();
   },
   // Email (Gmail) has no inbound webhook, so poll each active email channel on a schedule and ingest
-  // filtered mail into the incoming-message pipeline. Cheap (Gmail list with `after:` cursor).
+  // filtered mail into the incoming-message pipeline. Cheap (Gmail list from the cursor minus a 3-day lookback, known ids skipped before fetching).
   "email-poll": async () => {
     await sweepEmailChannels();
   },

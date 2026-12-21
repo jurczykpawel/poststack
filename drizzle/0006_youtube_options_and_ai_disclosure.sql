@@ -358,4 +358,4 @@ CREATE UNIQUE INDEX "auto_reply_rules_workspace_idempotency_key" ON "auto_reply_
 --> statement-breakpoint
 ALTER TABLE "sequence_enrollments" ADD COLUMN "last_skip_reason" text;
 --> statement-breakpoint
-ALTER TABLE "channels" ADD COLUMN "gmail_seen_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;
+ALTER TABLE "channels" ADD COLUMN "gmail_seen_ids" jsonb;
