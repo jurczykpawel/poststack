@@ -76,7 +76,7 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
         recipientId: ch.platform_id,
         mid: m.messageId,
         text: m.text,
-        timestamp: m.internalDate,
+        timestamp: Math.floor(m.internalDate / 1000), // seconds, like Meta/Telegram (worker contract)
         threadType: "email",
         threadId: m.threadId,
         subject: m.subject,

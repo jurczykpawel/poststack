@@ -104,7 +104,7 @@ describe("pollEmailChannel (real Postgres)", () => {
     expect(pa.threadId).toBe("thread-a");
     expect(pa.subject).toBe("Zażółć gęślą");
     expect(pa.text).toBe("body a");
-    expect(pa.timestamp).toBe(1700000001000);
+    expect(pa.timestamp).toBe(1700000001); // seconds, the worker contract
     const pb = payloads.find((p) => p.mid === "<rfc-b@mail>")!;
     expect(pb.senderId).toBe("anna@firma.pl");
 
@@ -276,6 +276,20 @@ describe("failed fetch mid-batch", () => {
     await poll.pollEmailChannel(CH);
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true } });
     expect([...ch!.gmail_seen_ids!].sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("mail date reaches the stored conversation", () => {
+  it("a mail dated 2 days ago is stored with that date, not the ingest time", async () => {
+    if (!TEST_DB) return;
+    const dated = Date.now() - 2 * DAY;
+    fakeMailbox(new Map([["old-dated", dated]]));
+    await poll.pollEmailChannel(CH);
+    const job = (await pendingJobs()).find((j) => j.task_identifier === "incoming-message")!;
+    const { processIncomingMessage } = await import("@/lib/workers/incoming-message-worker");
+    await processIncomingMessage(job.payload as never, { logger: { info() {}, warn() {}, error() {}, debug() {} } } as never);
+    const conv = await db.query.conversations.findFirst({ where: eq(s.conversations.channel_id, CH), columns: { last_message_at: true } });
+    expect(Math.abs(conv!.last_message_at!.getTime() - dated)).toBeLessThan(1000);
   });
 });
 
