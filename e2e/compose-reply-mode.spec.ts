@@ -33,3 +33,35 @@ test("compose sets comment auto-reply to Both: saved post has replyMode both + c
     await client.end();
   }
 });
+
+test("Public reply alone: blocker until text is added, then the DM field falls back to the public text", async ({ page }) => {
+  await setPro(page.request);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  let workspaceId = "";
+  try {
+    const { rows: [ch] } = await client.query("select workspace_id from channels where platform='instagram' limit 1");
+    workspaceId = ch.workspace_id;
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.getByLabel("Title (internal)").fill("Public only E2E");
+    await page.getByLabel("Media URL", { exact: true }).fill("https://example.com/pub.jpg");
+    const automation = page.locator("details.auto").filter({ has: page.locator("summary", { hasText: "Instagram" }) });
+    await automation.locator("summary").click();
+    await automation.getByLabel(/Comment → DM/).check();
+    await automation.getByLabel("Keyword", { exact: true }).fill("LINK");
+    await automation.getByLabel("Reply with").selectOption("comment");
+    const submit = page.locator("form.compose-form button[type='submit']");
+    await expect(submit).toBeDisabled(); // public text missing: no silent drop
+    await automation.getByLabel("Public reply text").fill("Check your DMs!");
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page).toHaveURL(/\/content\//);
+    const { rows } = await client.query("select auto_reply from posts where workspace_id=$1 and platform='instagram' and content_id in (select id from content where title='Public only E2E' and workspace_id=$1)", [workspaceId]);
+    expect(rows[0].auto_reply).toMatchObject({ replyMode: "comment", commentReplyText: "Check your DMs!", dmText: "Check your DMs!" });
+  } finally {
+    await client.query("delete from content where workspace_id=$1 and title='Public only E2E'", [workspaceId]);
+    await client.end();
+  }
+});

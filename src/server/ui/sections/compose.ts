@@ -329,6 +329,14 @@ function composeScript(): Html {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
             if (!draft && (!this.tt.valid || !this.tt.consent || this.tt.consentKey !== this.tiktokConsentKey())) b.push("Confirm the TikTok settings");
           }
+          sp.forEach(p => {
+            var s = this.sel[p.platform];
+            if (!(this.canAutoReply(p.platform) && s.arEnabled && (s.arKeyword || "").trim())) return;
+            if (s.arResponse === "sequence" && this.hasSequences()) return;
+            var m = s.arReplyMode, pub = (s.arCommentText || "").trim(), dm = (s.arDmText || "").trim();
+            if ((m === "comment" || m === "both") && !pub) b.push("Add the public reply text for " + p.name);
+            if (m !== "comment" && !dm) b.push("Add the DM text for " + p.name);
+          });
           if (!draft && this.type === "article" && !this.articleUrl.trim()) b.push("Add the article URL");
           if (this.type === "article" && (sp.some(p => p.platform !== "linkedin") || media.length > 1)) b.push("An article takes LinkedIn only and at most one thumbnail");
           if (this.type === "story" && sp.some(p => !["facebook", "instagram"].includes(p.platform))) b.push("Stories go to Facebook or Instagram only");
@@ -356,12 +364,15 @@ function composeScript(): Html {
                 var kw = [{ value: s.arKeyword.trim(), matchType: "contains" }];
                 if (s.arResponse === "sequence" && this.hasSequences() && s.arSequenceId) {
                   post.autoReply = { keywords: kw, responseType: "sequence", sequenceId: s.arSequenceId };
-                } else if ((s.arDmText || "").trim()) {
-                  var ct = (s.arCommentText || "").trim();
+                } else {
+                  var ct = (s.arCommentText || "").trim(), dt = (s.arDmText || "").trim();
                   var mode = s.arReplyMode === "comment" || s.arReplyMode === "both" ? s.arReplyMode : "dm";
-                  if (mode !== "dm" && !ct) mode = "dm";
-                  post.autoReply = { keywords: kw, responseType: "text", dmText: s.arDmText.trim(), replyMode: mode };
-                  if (mode !== "dm") post.autoReply.commentReplyText = ct;
+                  // The API requires dmText even for a public-only reply (it is only a fallback there).
+                  if (mode === "comment" && !dt) dt = ct;
+                  if (dt) {
+                    post.autoReply = { keywords: kw, responseType: "text", dmText: dt, replyMode: mode };
+                    if (mode !== "dm") post.autoReply.commentReplyText = ct;
+                  }
                 }
               }
               return post;
