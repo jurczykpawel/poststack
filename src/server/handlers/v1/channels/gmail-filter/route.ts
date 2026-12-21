@@ -1,7 +1,5 @@
-import { and, eq } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { channels } from "@/db/schema";
+import { applyGmailQuery } from "@/lib/channels/service";
 import { ok, ApiErrors } from "@/lib/api/response";
 import { z } from "zod";
 
@@ -24,13 +22,7 @@ export async function POST(
   const parsed = schema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 
-  const [updated] = await db
-    .update(channels)
-    // A new filter starts from now (no backfill): reset cursor + seen ids, the next poll re-initialises.
-    .set({ gmail_query: parsed.data.query, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
-    .where(and(eq(channels.id, id), eq(channels.workspace_id, auth.workspaceId)))
-    .returning({ id: channels.id, gmail_query: channels.gmail_query });
-
+  const updated = await applyGmailQuery(auth.workspaceId, id, parsed.data.query);
   if (!updated) return ApiErrors.notFound();
   return ok(updated);
 }

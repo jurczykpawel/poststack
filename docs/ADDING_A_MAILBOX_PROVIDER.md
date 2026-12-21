@@ -24,8 +24,9 @@ export abstract class EmailProvider extends SocialProvider {
       token_encrypted: string;
       workspace_id: string;
     },
-    cursor: string | null
-  ): Promise<string[]> // Returns array of message IDs
+    cursor: string | null,
+    opts?: { lookback?: boolean; maxPages?: number }
+  ): Promise<string[]> // Returns array of message IDs, newest first
 
   async fetchMessage(
     channel: { id: string; token_encrypted: string; workspace_id: string },
@@ -99,7 +100,8 @@ export class OutlookProvider extends EmailProvider {
 
   async listNewMessages(
     channel: { id: string; gmail_query: string | null; gmail_sync_cursor: string | null; token_encrypted: string; workspace_id: string },
-    cursor: string | null
+    cursor: string | null,
+    opts: { lookback?: boolean; maxPages?: number } = {}
   ): Promise<string[]> {
     const tokens = decryptTokens(channel.token_encrypted);
     // Query the provider's API for new message IDs since cursor
@@ -184,9 +186,11 @@ import { OutlookProvider } from "@/lib/platforms/outlook";
 
 ### Pagination & Cursors
 
-- `listNewMessages()` is called once per polling cycle (default 5 min interval).
-- The `cursor` parameter is the last-seen internal date or max message id.
-- Return the new message IDs; the polling worker fetches each and updates the cursor after a successful batch.
+- `listNewMessages()` is called every polling cycle (every 2 minutes) and may be called more than once per cycle.
+- The `cursor` parameter is the newest internal date ingested so far (ms). Unless `opts.lookback === false`, list from a window **before** the cursor (Gmail: 3 days), so mail that matches the filter only later (label added afterwards) is still listed. With `lookback: false` list strictly after the cursor.
+- Follow pagination up to `opts.maxPages` (provider default when absent) and log a warning when the cap truncates the list. Return ids newest first.
+- The polling worker (`src/lib/email/poll.ts`) owns the state: it skips ids stored in `channels.gmail_seen_ids`, fetches the rest, enqueues them, persists each handled id as seen, and moves the cursor once after the whole batch succeeded (a failing id must stay inside the next window).
+- Ingestion is forward-only: on first poll after connect, on a never-initialised seen list and after a filter change, the window is listed once and marked seen **without fetching**; nothing older is backfilled.
 
 ### Email Threading
 

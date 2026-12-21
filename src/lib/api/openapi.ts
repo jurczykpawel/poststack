@@ -1210,6 +1210,7 @@ export const openApiSpec = {
         ...requiresScope("channels:write"),
         tags: ["Channels"],
         summary: "Save the Gmail ingest filter query for a Gmail channel",
+        description: "Saving the same query again changes nothing. A changed query first ingests mail that arrived under the old filter, then restarts ingestion from now: mail already in the mailbox that matches the new filter is NOT imported (no backfill); only mail that arrives or starts matching afterwards is.",
         parameters: [{ name: "channelId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: {
           required: true,

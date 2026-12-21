@@ -21,7 +21,7 @@ export abstract class EmailProvider extends SocialProvider {
       workspace_id: string;
     },
     cursor: string | null,
-    opts?: { lookback?: boolean }
+    opts?: { lookback?: boolean; maxPages?: number }
   ): Promise<string[]>;
 
   abstract fetchMessage(

@@ -386,15 +386,36 @@ export async function setChannelHidden(workspaceId: string, id: string, hidden: 
   await db.update(channels).set({ hidden_at: hidden ? new Date() : null }).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
 }
 
-/** Save the Gmail ingest filter query for a Gmail channel. Empty string clears it (reverts to default). */
+/**
+ * Save the Gmail ingest filter for a Gmail channel; returns null when the channel is not in the workspace.
+ * An unchanged query is a no-op. A real change first polls once with the OLD filter (mail of the last
+ * minutes is ingested), then restarts ingestion from now: cursor = now, seen ids = NULL, so the next
+ * poll only marks what already matches as seen instead of backfilling it.
+ */
+export async function applyGmailQuery(workspaceId: string, id: string, query: string): Promise<{ id: string; gmail_query: string | null } | null> {
+  const next = query || null;
+  const [row] = await db.select({ id: channels.id, platform: channels.platform, gmail_query: channels.gmail_query, gmail_sync_cursor: channels.gmail_sync_cursor })
+    .from(channels).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
+  if (!row) return null;
+  if ((row.gmail_query || null) === next) return { id: row.id, gmail_query: row.gmail_query };
+  if (row.platform === "gmail" && row.gmail_sync_cursor) {
+    try {
+      const { pollEmailChannel } = await import("@/lib/email/poll");
+      await pollEmailChannel(id);
+    } catch (err) {
+      console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const [updated] = await db.update(channels)
+    .set({ gmail_query: next, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
+    .where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)))
+    .returning({ id: channels.id, gmail_query: channels.gmail_query });
+  return updated ?? null;
+}
+
+/** Dashboard wrapper: 404 when the channel is not in the workspace. */
 export async function setChannelGmailQuery(workspaceId: string, id: string, query: string): Promise<void> {
-  await ownChannelOr404(workspaceId, id);
-  await db
-    .update(channels)
-    // A new filter starts from now: reset the cursor and seen ids so the next poll only marks what
-    // already matches as seen, instead of backfilling it.
-    .set({ gmail_query: query || null, gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null })
-    .where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
+  if (!(await applyGmailQuery(workspaceId, id, query))) throw new ApiError("not_found", "Channel not found", 404);
 }
 
 /** Disconnect a channel while retaining its history. */

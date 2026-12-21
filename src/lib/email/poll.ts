@@ -34,11 +34,24 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
   const { tokens } = await refreshIfNearExpiry(ch.id, provider, decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]));
   const chApi = { ...ch, token_encrypted: encryptTokens(tokens) };
 
+  // Every write is conditional on the cursor this poll read: a filter change (cursor reset to now,
+  // seen = NULL) that lands while the poll is in flight wins, and the poll stops without writing.
+  const readCursor = ch.gmail_sync_cursor;
+  const write = async (set: Partial<typeof channels.$inferInsert>): Promise<boolean> => {
+    const rows = await db.update(channels).set(set)
+      .where(and(eq(channels.id, ch.id), readCursor ? eq(channels.gmail_sync_cursor, readCursor) : isNull(channels.gmail_sync_cursor)))
+      .returning({ id: channels.id });
+    return rows.length > 0;
+  };
+  // Lists that only mark ids as seen (no fetch) can be long: the safety cap is much higher than the
+  // per-poll fetch list, so mail already in the mailbox when ingestion starts is never ingested later.
+  const MARK_PAGES = 50;
+
   // First poll after connect: baseline = now; mark the mail already in the window as seen, ingest nothing.
-  if (!ch.gmail_sync_cursor) {
+  if (!readCursor) {
     const baseline = String(Date.now());
-    const window = await provider.listNewMessages(chApi, baseline);
-    await db.update(channels).set({ gmail_sync_cursor: baseline, gmail_seen_ids: window }).where(eq(channels.id, ch.id));
+    const window = await provider.listNewMessages(chApi, baseline, { maxPages: MARK_PAGES });
+    await write({ gmail_sync_cursor: baseline, gmail_seen_ids: window });
     return { ingested: 0, cursor: baseline };
   }
 
@@ -48,19 +61,20 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
   if (ch.gmail_seen_ids === null) {
     // Not initialised (migrated channel / filter changed): only mail strictly newer than the cursor is
     // new; everything else the lookback lists was already there and is marked seen, not fetched.
-    window = await provider.listNewMessages(chApi, ch.gmail_sync_cursor);
-    ids = await provider.listNewMessages(chApi, ch.gmail_sync_cursor, { lookback: false });
+    window = await provider.listNewMessages(chApi, readCursor, { maxPages: MARK_PAGES });
+    ids = await provider.listNewMessages(chApi, readCursor, { lookback: false });
+    window = [...new Set([...window, ...ids])]; // a mail that arrived between the two calls stays listed
     const fresh = new Set(ids);
     seen = new Set(window.filter((id) => !fresh.has(id)));
-    await db.update(channels).set({ gmail_seen_ids: [...seen] }).where(eq(channels.id, ch.id));
+    if (!(await write({ gmail_seen_ids: [...seen] }))) return { ingested: 0, cursor: readCursor };
   } else {
     seen = new Set(ch.gmail_seen_ids);
-    window = await provider.listNewMessages(chApi, ch.gmail_sync_cursor);
+    window = await provider.listNewMessages(chApi, readCursor, { maxPages: MARK_PAGES });
     ids = window.filter((id) => !seen.has(id));
   }
 
   const account = provider.canonicalizeAddress(ch.platform_id);
-  let maxDate = Number(ch.gmail_sync_cursor);
+  let maxDate = Number(readCursor);
   let ingested = 0;
   for (const id of ids) {
     const m = await provider.fetchMessage(chApi, id);
@@ -84,15 +98,15 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
       ingested++;
     }
     seen.add(id);
-    // Persist after every handled message: a later failing fetch must not make this one run twice.
-    await db.update(channels).set({ gmail_sync_cursor: String(maxDate), gmail_seen_ids: [...seen] }).where(eq(channels.id, ch.id));
+    // Persist the seen id after every handled message (a later failing fetch must not make this one run
+    // twice). The cursor moves only after the whole batch: a failing id older than the newest one must
+    // stay inside the lookback window of the next poll.
+    if (!(await write({ gmail_seen_ids: [...seen] }))) return { ingested, cursor: readCursor };
   }
 
   // Keep only ids Gmail still lists: anything older has left the window and can never be listed again.
   const listed = new Set(window);
-  await db.update(channels)
-    .set({ gmail_sync_cursor: String(maxDate), gmail_seen_ids: [...seen].filter((id) => listed.has(id)) })
-    .where(eq(channels.id, ch.id));
+  await write({ gmail_sync_cursor: String(maxDate), gmail_seen_ids: [...seen].filter((id) => listed.has(id)) });
   return { ingested, cursor: String(maxDate) };
 }
 

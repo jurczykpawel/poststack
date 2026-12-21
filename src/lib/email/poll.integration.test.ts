@@ -204,7 +204,7 @@ const DAY = 24 * 3600 * 1000;
 function fakeMailbox(mails: Map<string, number>) {
   const list = vi.spyOn(GmailProvider.prototype, "listNewMessages").mockImplementation(async (_ch, cursor, opts) => {
     const from = Number(cursor) - (opts?.lookback === false ? 0 : 3 * DAY);
-    return [...mails].filter(([, d]) => d > from).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    return [...mails].filter(([, d]) => d > from).sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, (opts?.maxPages ?? 5) * 100);
   });
   const fetchSpy = vi.spyOn(GmailProvider.prototype, "fetchMessage").mockImplementation(async (_ch, id) => email(id, "c@x.pl", mails.get(id)!));
   return { list, fetchSpy };
@@ -243,6 +243,7 @@ describe("forward-only ingest (no backfill of old mail)", () => {
     if (!TEST_DB) return;
     const { setChannelGmailQuery } = await import("@/lib/channels/service");
     const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 60_000), gmail_seen_ids: ["match-old"] }).where(eq(s.channels.id, CH));
     const { fetchSpy } = fakeMailbox(new Map([["match-old", now - DAY]]));
     await setChannelGmailQuery(WS, CH, "label:Support");
     expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
@@ -276,6 +277,94 @@ describe("failed fetch mid-batch", () => {
     await poll.pollEmailChannel(CH);
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true } });
     expect([...ch!.gmail_seen_ids!].sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("edges of the forward-only ingest (rev1222b F1-F4)", () => {
+  const seenOf = async () => (await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_seen_ids: true, gmail_sync_cursor: true, gmail_query: true } }))!;
+
+  it("F3: a failing old mail does not move the cursor, so it is still listed and ingested on the next poll (new mail once)", async () => {
+    if (!TEST_DB) return;
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 10 * DAY) }).where(eq(s.channels.id, CH));
+    const mails = new Map([["N", now - 60_000], ["X", now - 12 * DAY]]); // X: old date, label added only now
+    const { fetchSpy } = fakeMailbox(mails);
+    let fail = true;
+    fetchSpy.mockImplementation(async (_ch, id) => {
+      if (id === "X" && fail) throw new Error("gmail: fetch failed (500)");
+      return email(id, "c@x.pl", mails.get(id)!);
+    });
+    await expect(poll.pollEmailChannel(CH)).rejects.toThrow("500");
+    expect((await seenOf()).gmail_sync_cursor).toBe(String(now - 10 * DAY)); // cursor untouched
+    fail = false;
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(1);
+    expect(await incomingMids()).toEqual(["<rfc-N@mail>", "<rfc-X@mail>"]);
+  });
+
+  it("F1: saving the same filter is a no-op; the next poll still ingests mail that arrived since the last poll", async () => {
+    if (!TEST_DB) return;
+    const { setChannelGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 10 * 60_000) }).where(eq(s.channels.id, CH));
+    fakeMailbox(new Map([["arrived", now - 30_000]]));
+    await setChannelGmailQuery(WS, CH, "in:inbox"); // unchanged
+    const row = await seenOf();
+    expect(row.gmail_sync_cursor).toBe(String(now - 10 * 60_000));
+    expect(row.gmail_seen_ids).toEqual([]);
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(1);
+  });
+
+  it("F1: a real filter change ingests the mail of the last minutes under the old filter, then restarts from now", async () => {
+    if (!TEST_DB) return;
+    const { setChannelGmailQuery } = await import("@/lib/channels/service");
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 10 * 60_000), gmail_seen_ids: ["old"] }).where(eq(s.channels.id, CH));
+    const { fetchSpy } = fakeMailbox(new Map([["arrived", now - 30_000], ["old", now - DAY]]));
+    await setChannelGmailQuery(WS, CH, "label:Support");
+    expect(await incomingMids()).toEqual(["<rfc-arrived@mail>"]);
+    const row = await seenOf();
+    expect(row.gmail_query).toBe("label:Support");
+    expect(row.gmail_seen_ids).toBeNull();
+    expect(Number(row.gmail_sync_cursor)).toBeGreaterThanOrEqual(now);
+    fetchSpy.mockClear();
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("F2: a filter change that lands while a poll is running is not overwritten; the next poll backfills nothing", async () => {
+    if (!TEST_DB) return;
+    const now = Date.now();
+    await db.update(s.channels).set({ gmail_sync_cursor: String(now - 5 * 60_000), gmail_seen_ids: ["i1", "s2"] }).where(eq(s.channels.id, CH));
+    const mails = new Map([["i1", now - 3600_000], ["s2", now - 2 * DAY]]);
+    const { list, fetchSpy } = fakeMailbox(mails);
+    const base = list.getMockImplementation()!;
+    let changed = false;
+    list.mockImplementation(async (...a) => {
+      const r = await base(...a);
+      if (!changed) {
+        changed = true; // the operator saves a new filter between the poll's read and its writes
+        await db.update(s.channels).set({ gmail_query: "label:Support", gmail_sync_cursor: String(Date.now()), gmail_seen_ids: null }).where(eq(s.channels.id, CH));
+      }
+      return r;
+    });
+    await poll.pollEmailChannel(CH);
+    expect((await seenOf()).gmail_seen_ids).toBeNull(); // the poll did not write over the reset
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await incomingMids()).toEqual([]);
+  });
+
+  it("F4: more than 500 mails in the window at connect are all marked seen; mail leaving the filter does not surface pre-connect mail", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ gmail_sync_cursor: null, gmail_seen_ids: null }).where(eq(s.channels.id, CH));
+    const now = Date.now();
+    const mails = new Map(Array.from({ length: 520 }, (_, i) => [`m${String(i).padStart(3, "0")}`, now - (i + 1) * 60_000] as [string, number]));
+    const { fetchSpy } = fakeMailbox(mails);
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect((await seenOf()).gmail_seen_ids).toHaveLength(520);
+    for (let i = 0; i < 30; i++) mails.delete(`m${String(i).padStart(3, "0")}`); // 30 newest archived
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

@@ -175,6 +175,14 @@ describe("GmailProvider", () => {
       expect(decodeURIComponent(new URL(urls[0]).searchParams.get("q")!)).toBe("label:Support after:1700000000");
     });
 
+    it("opts.maxPages raises the page cap (ids-only listings)", async () => {
+      const { encryptTokens } = await import("@/lib/crypto");
+      let n = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(++n < 9 ? { messages: [{ id: `x${n}` }], nextPageToken: "more" } : { messages: [{ id: "last" }] }), { status: 200 })));
+      const ids = await p.listNewMessages(channel(encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: 9e9 })), String(1_700_000_000_000), { maxPages: 50 });
+      expect(ids).toHaveLength(9);
+    });
+
     it("warns when the page cap truncates the list", async () => {
       const { encryptTokens } = await import("@/lib/crypto");
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ messages: [{ id: "x" }], nextPageToken: "more" }), { status: 200 })));

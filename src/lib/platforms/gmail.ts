@@ -193,7 +193,7 @@ export class GmailProvider extends EmailProvider {
       workspace_id: string;
     },
     cursor: string | null,
-    opts: { lookback?: boolean } = {}
+    opts: { lookback?: boolean; maxPages?: number } = {}
   ): Promise<string[]> {
     const access = decryptTokens(channel.token_encrypted).access_token;
     // Look back past the cursor: mail that matches the filter only later (label added afterwards)
@@ -202,7 +202,8 @@ export class GmailProvider extends EmailProvider {
     const q = `${channel.gmail_query || "in:inbox"}${since ? ` after:${since}` : ""}`;
     const ids: string[] = [];
     let pageToken: string | undefined;
-    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const maxPages = opts.maxPages ?? MAX_LIST_PAGES;
+    for (let page = 0; page < maxPages; page++) {
       const url = `${API}/messages?q=${encodeURIComponent(q)}&maxResults=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
       const res = await fetch(url, { headers: { authorization: `Bearer ${access}` } });
       const j = (await res.json()) as { messages?: { id: string }[]; nextPageToken?: string };
@@ -210,7 +211,7 @@ export class GmailProvider extends EmailProvider {
       ids.push(...(j.messages ?? []).map((m) => m.id));
       pageToken = j.nextPageToken;
       if (!pageToken) break;
-      if (page === MAX_LIST_PAGES - 1) {
+      if (page === maxPages - 1) {
         console.warn(`[gmail] list truncated at ${ids.length} messages for channel ${channel.id}: older matches in the lookback window are not seen this poll`);
       }
     }
