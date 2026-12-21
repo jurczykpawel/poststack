@@ -436,7 +436,7 @@ describe("Meta Graph API Contract Tests", () => {
 
       const pagesCall = fetchCalls.find((c) => c.url.includes("/me/accounts"));
       expect(pagesCall).toBeDefined();
-      expect(pagesCall!.url).toContain("fields=id%2Cname%2Caccess_token%2Cpicture");
+      expect(pagesCall!.url).toContain("fields=id%2Cname%2Cusername%2Caccess_token%2Cpicture");
     });
 
     it("parses pages response into ConnectedAccount[]", async () => {
