@@ -22,6 +22,9 @@ export const GMAIL_OAUTH_SCOPES = [
   "https://www.googleapis.com/auth/gmail.send",
 ];
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
+/** How far before the sync cursor a poll re-lists, to catch mail that matches the filter only later. */
+const LOOKBACK_MS = 3 * 24 * 3600 * 1000;
+const MAX_LIST_PAGES = 5;
 
 interface GmailHeader {
   name: string;
@@ -192,14 +195,22 @@ export class GmailProvider extends EmailProvider {
     cursor: string | null
   ): Promise<string[]> {
     const access = decryptTokens(channel.token_encrypted).access_token;
-    const after = cursor ? ` after:${Math.floor(Number(cursor) / 1000)}` : "";
-    const q = `${channel.gmail_query || "in:inbox"}${after}`;
-    const res = await fetch(`${API}/messages?q=${encodeURIComponent(q)}&maxResults=50`, {
-      headers: { authorization: `Bearer ${access}` },
-    });
-    const j = (await res.json()) as { messages?: { id: string }[] };
-    if (!res.ok) throw new Error(`gmail: list failed (${res.status})`);
-    return (j.messages ?? []).map((m) => m.id);
+    // Look back past the cursor: mail that matches the filter only later (label added afterwards)
+    // keeps its old date and would never pass a strict `after:<cursor>`. The caller skips known ids.
+    const since = cursor ? Math.max(0, Math.floor((Number(cursor) - LOOKBACK_MS) / 1000)) : 0;
+    const q = `${channel.gmail_query || "in:inbox"}${since ? ` after:${since}` : ""}`;
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const url = `${API}/messages?q=${encodeURIComponent(q)}&maxResults=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+      const res = await fetch(url, { headers: { authorization: `Bearer ${access}` } });
+      const j = (await res.json()) as { messages?: { id: string }[]; nextPageToken?: string };
+      if (!res.ok) throw new Error(`gmail: list failed (${res.status})`);
+      ids.push(...(j.messages ?? []).map((m) => m.id));
+      pageToken = j.nextPageToken;
+      if (!pageToken) break;
+    }
+    return ids;
   }
 
   async fetchMessage(

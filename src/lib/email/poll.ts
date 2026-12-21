@@ -9,6 +9,7 @@ import { decryptTokens, encryptTokens } from "@/lib/crypto";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 
 const EMAIL_PLATFORMS: Platform[] = ["gmail"];
+const SEEN_IDS_CAP = 1000;
 
 /**
  * Poll one email channel: list new messages since the stored cursor, fetch each, and enqueue an
@@ -19,7 +20,7 @@ const EMAIL_PLATFORMS: Platform[] = ["gmail"];
 export async function pollEmailChannel(channelId: string): Promise<{ ingested: number; cursor: string }> {
   const ch = await db.query.channels.findFirst({
     where: eq(channels.id, channelId),
-    columns: { id: true, platform: true, platform_id: true, gmail_query: true, gmail_sync_cursor: true, token_encrypted: true, workspace_id: true },
+    columns: { id: true, platform: true, platform_id: true, gmail_query: true, gmail_sync_cursor: true, gmail_seen_ids: true, token_encrypted: true, workspace_id: true },
   });
   if (!ch) return { ingested: 0, cursor: "" };
 
@@ -36,7 +37,10 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
   // (Gmail's access token lives ~1h; the hourly scan + send-path refresh otherwise leave a window).
   const { tokens } = await refreshIfNearExpiry(ch.id, provider, decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]));
   const chApi = { ...ch, token_encrypted: encryptTokens(tokens) };
-  const ids = await provider.listNewMessages(chApi, ch.gmail_sync_cursor);
+  // The list re-covers a lookback window, so drop ids handled before (no refetch, no second ingest).
+  const seen = new Set(ch.gmail_seen_ids);
+  const listed = await provider.listNewMessages(chApi, ch.gmail_sync_cursor);
+  const ids = listed.filter((id) => !seen.has(id));
 
   const account = provider.canonicalizeAddress(ch.platform_id);
   let maxDate = Number(ch.gmail_sync_cursor ?? 0);
@@ -46,7 +50,7 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
     if (m.internalDate > maxDate) maxDate = m.internalDate;
     // Skip the mailbox's own sent messages: a broad filter (or a thread query) also matches the Sent
     // copy of our replies; ingesting those as inbound would echo into the inbox and could loop auto-replies.
-    if (provider.canonicalizeAddress(m.fromEmail) === account) continue;
+    if (provider.canonicalizeAddress(m.fromEmail) === account) { seen.add(id); continue; }
     await addJob("incoming-message", {
       platform: "gmail",
       channelId: ch.id,
@@ -61,12 +65,16 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
       subject: m.subject,
     });
     ingested++;
+    seen.add(id);
   }
 
   // Advance the cursor whenever we fetched anything (even if all were self-sent / skipped), so the next
   // poll resumes after them instead of re-scanning the same messages forever.
   if (ids.length) {
-    await db.update(channels).set({ gmail_sync_cursor: String(maxDate) }).where(eq(channels.id, ch.id));
+    // Keep only the newest ids; the cap exceeds what one lookback window can list (MAX_LIST_PAGES × 100).
+    await db.update(channels)
+      .set({ gmail_sync_cursor: String(maxDate), gmail_seen_ids: [...seen].slice(-SEEN_IDS_CAP) })
+      .where(eq(channels.id, ch.id));
   }
   return { ingested, cursor: String(maxDate) };
 }

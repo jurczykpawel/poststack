@@ -1483,6 +1483,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "gmail_seen_ids": {
+          "name": "gmail_seen_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "ai_draft_dm_enabled": {
           "name": "ai_draft_dm_enabled",
           "type": "boolean",

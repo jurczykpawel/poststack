@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 
 // env validated at module import time — set before the dynamic import of ./gmail.
 process.env.JWT_SECRET = "test-secret-at-least-32-characters-long";
@@ -145,5 +145,26 @@ describe("GmailProvider", () => {
     expect(email.messageId).toBe("msg-2"); // no Message-ID header → falls back to Gmail id
     expect(email.text).toContain("Hello");
     expect(email.text).toContain("world");
+  });
+
+  describe("listNewMessages (stubbed Gmail API)", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const channel = (token_encrypted: string) => ({ id: "c", gmail_query: "label:Support", gmail_sync_cursor: null, token_encrypted, workspace_id: "w" });
+
+    it("queries from a lookback before the cursor and follows nextPageToken", async () => {
+      const { encryptTokens } = await import("@/lib/crypto");
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        urls.push(url);
+        const first = !url.includes("pageToken");
+        return new Response(JSON.stringify(first ? { messages: [{ id: "a" }], nextPageToken: "t2" } : { messages: [{ id: "b" }] }), { status: 200 });
+      }));
+      const cursor = String(1_700_000_000_000);
+      const ids = await p.listNewMessages(channel(encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: 9e9 })), cursor);
+      expect(ids).toEqual(["a", "b"]);
+      const q = decodeURIComponent(new URL(urls[0]).searchParams.get("q")!);
+      expect(q).toBe(`label:Support after:${1_700_000_000 - 3 * 24 * 3600}`);
+      expect(urls[1]).toContain("pageToken=t2");
+    });
   });
 });

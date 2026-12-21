@@ -124,6 +124,27 @@ describe("pollEmailChannel (real Postgres)", () => {
     expect(list.mock.calls[1][1]).toBe("1700000001000");
   });
 
+  it("ingests a mail that matches the filter later (older date than the cursor) exactly once, never refetching known ids", async () => {
+    if (!TEST_DB) return;
+    const a = email("a", "a@x.pl", 1700000009000); // newer, ingested first
+    const b = email("b", "b@x.pl", 1700000002000); // older, label added afterwards
+    const fetch = vi.spyOn(GmailProvider.prototype, "fetchMessage").mockImplementation(async (_ch, id) => (id === "a" ? a : b));
+    vi.spyOn(GmailProvider.prototype, "listNewMessages")
+      .mockResolvedValueOnce(["a"])
+      .mockResolvedValueOnce(["a", "b"]) // lookback window re-lists a, and now also b
+      .mockResolvedValueOnce(["a", "b"]);
+
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(1);
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(1); // only b
+    expect((await poll.pollEmailChannel(CH)).ingested).toBe(0); // nothing twice
+
+    expect(fetch.mock.calls.map((c) => c[1])).toEqual(["a", "b"]); // no extra fetch for known ids
+    const jobs = (await pendingJobs()).filter((j) => j.task_identifier === "incoming-message");
+    expect(jobs.map((j) => (j.payload as Record<string, unknown>).mid).sort()).toEqual(["<rfc-a@mail>", "<rfc-b@mail>"]);
+    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { gmail_sync_cursor: true } });
+    expect(ch!.gmail_sync_cursor).toBe("1700000009000"); // cursor never moves backwards
+  });
+
   it("first poll after connect (null cursor) establishes a forward-only baseline, ingests nothing historical", async () => {
     if (!TEST_DB) return;
     await db.update(s.channels).set({ gmail_sync_cursor: null }).where(eq(s.channels.id, CH));
