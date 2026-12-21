@@ -67,6 +67,35 @@ describe("tiktok provider", () => {
     await expect(tiktokProvider.healthCheck(tokens)).rejects.toBeInstanceOf(TokenInvalidError);
   });
 
+  describe("healthCheck handle", () => {
+    const route = (creator: () => Response) => vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/post/publish/creator_info/query/")) return creator();
+      if (url.includes("/user/info/")) {
+        return Response.json({ data: { user: { open_id: "tt1", display_name: "Flowgrammer" } }, error: { code: "ok" } });
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    it("returns the creator username as handle", async () => {
+      vi.stubGlobal("fetch", route(() => Response.json({ data: { ...creatorInfo, creator_username: "flowgrammer" }, error: { code: "ok" } })));
+      const info = await tiktokProvider.healthCheck(tokens);
+      expect(info).toMatchObject({ accountId: "tt1", displayName: "Flowgrammer", handle: "flowgrammer" });
+    });
+
+    it.each([
+      ["HTTP 500", (): Response => new Response("boom", { status: 500 })],
+      ["cannot post now", (): Response => Response.json({ data: creatorInfo, error: { code: "spam_risk_too_many_posts" } }, { status: 403 })],
+      ["network error", (): Response => { throw new Error("ECONNRESET"); }],
+    ])("still succeeds without handle when creator info fails (%s)", async (_name, creator) => {
+      vi.stubGlobal("fetch", route(creator));
+      const info = await tiktokProvider.healthCheck(tokens);
+      expect(info.accountId).toBe("tt1");
+      expect(info.displayName).toBe("Flowgrammer");
+      expect(info.handle).toBeUndefined();
+    });
+  });
+
   it("publish (default) uploads to INBOX via FILE_UPLOAD — downloads bytes, PUTs the chunk, no post_info", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     vi.stubGlobal(

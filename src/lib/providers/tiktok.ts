@@ -24,7 +24,7 @@ export async function connectTikTokToken(input: { access_token: string; refresh_
   if (!refreshed.expiresAt) throw new PermanentError("TikTok returned no token expiry");
   const account = await tiktokProvider.healthCheck(refreshed);
   if (original && original.accountId !== account.accountId) throw new PermanentError("TikTok tokens identify different accounts");
-  return [{ platformId: account.accountId, displayName: account.displayName || account.accountId, tokens: fromTokenSet(refreshed) }];
+  return [{ platformId: account.accountId, displayName: account.displayName || account.accountId, username: account.handle, tokens: fromTokenSet(refreshed) }];
 }
 
 const directOptions = z.object({
@@ -173,7 +173,19 @@ export const tiktokProvider: Provider = {
     if (json.error?.code !== "ok") throw new PermanentError("TikTok user info rejected");
     const id = json.data?.user?.open_id;
     if (typeof id !== "string" || !id) throw new PermanentError("TikTok user info returned no account");
-    return { accountId: id, displayName: typeof json.data?.user?.display_name === "string" ? json.data.user.display_name : undefined };
+    let handle: string | undefined;
+    try {
+      const creator = await queryCreatorInfo(tokens.accessToken);
+      const username = creator.status === "available" ? creator.creator_info.creator_username : undefined;
+      if (typeof username === "string" && username) handle = username;
+    } catch {
+      // Best-effort: a creator_info failure must never fail the health check / connect.
+    }
+    return {
+      accountId: id,
+      displayName: typeof json.data?.user?.display_name === "string" ? json.data.user.display_name : undefined,
+      ...(handle ? { handle } : {}),
+    };
   },
 
   async publishStatus(tokens, handle) {
