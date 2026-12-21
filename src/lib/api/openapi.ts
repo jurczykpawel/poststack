@@ -1624,6 +1624,31 @@ export const openApiSpec = {
         },
       },
     },
+    "/sequences/{sequenceId}/enrollments": {
+      get: {
+        ...requiresScope("sequences:read"),
+        tags: ["Sequences"],
+        summary: "List a sequence's enrollments (newest first), including why a step was skipped",
+        description: "Each item has `status`, `currentStep`, `lastSkipReason` (null unless the most recent step was skipped, e.g. outside Meta's 24 h messaging window), timestamps and the contact. `skipped=true` returns only enrollments with a skip reason.",
+        parameters: [
+          pathParam("sequenceId", "uuid"),
+          ...cursorParameters(50),
+          { name: "skipped", in: "query", schema: { type: "string", enum: ["true", "false"] } },
+        ],
+        responses: {
+          "200": { description: "Enrollments", content: cursorResponse({ type: "object", properties: {
+            id: { type: "string", format: "uuid" }, status: { type: "string", enum: ["active", "paused", "completed", "cancelled"] },
+            currentStep: { type: "integer" }, lastSkipReason: { type: "string", nullable: true },
+            enrolledAt: { type: "string", format: "date-time" }, completedAt: { type: "string", format: "date-time", nullable: true },
+            nextStepAt: { type: "string", format: "date-time", nullable: true }, channelId: { type: "string", format: "uuid" },
+            contact: { type: "object", properties: { id: { type: "string", format: "uuid" }, display_name: { type: "string", nullable: true } } },
+          } }, "meta") },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "422": { description: "Validation error" },
+        },
+      },
+    },
     "/sequences/{sequenceId}/enrollments/{enrollmentId}": {
       delete: {
         ...requiresScope("sequences:write"),

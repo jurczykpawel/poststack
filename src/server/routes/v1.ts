@@ -30,6 +30,7 @@ import * as rule from "@/server/handlers/v1/rules/[ruleId]/route";
 import * as sequences from "@/server/handlers/v1/sequences/route";
 import * as sequence from "@/server/handlers/v1/sequences/[sequenceId]/route";
 import * as sequenceEnroll from "@/server/handlers/v1/sequences/[sequenceId]/enroll/route";
+import * as sequenceEnrollments from "@/server/handlers/v1/sequences/[sequenceId]/enrollments/route";
 import * as sequenceEnrollment from "@/server/handlers/v1/sequences/[sequenceId]/enrollments/[enrollmentId]/route";
 import * as apiKeys from "@/server/handlers/v1/api-keys/route";
 import * as apiKey from "@/server/handlers/v1/api-keys/[keyId]/route";
@@ -188,6 +189,9 @@ v1.delete("/sequences/:sequenceId", validateIds, (c) =>
 );
 v1.post("/sequences/:sequenceId/enroll", validateIds, (c) =>
   sequenceEnroll.POST(c.req.raw, { params: Promise.resolve({ sequenceId: c.req.param("sequenceId") }) }),
+);
+v1.get("/sequences/:sequenceId/enrollments", validateIds, (c) =>
+  sequenceEnrollments.GET(c.req.raw, { params: Promise.resolve({ sequenceId: c.req.param("sequenceId") }) }),
 );
 v1.delete("/sequences/:sequenceId/enrollments/:enrollmentId", validateIds, (c) =>
   sequenceEnrollment.DELETE(c.req.raw, {

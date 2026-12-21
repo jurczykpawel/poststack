@@ -7,7 +7,7 @@ import { isUuid } from "@/lib/api/identifiers";
 import { every } from "hono/combine";
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
-import { and, or, eq, ne, gt, gte, asc, desc, ilike, inArray, isNull, sql, count, type SQL } from "drizzle-orm";
+import { and, or, eq, ne, gt, gte, asc, desc, ilike, inArray, isNull, isNotNull, sql, count, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { containsPattern } from "@/lib/list-page";
 import { db } from "@/lib/db";
@@ -3090,7 +3090,19 @@ async function loadSequences(workspaceId: string) {
         .groupBy(sequenceEnrollments.sequence_id)
     : [];
   const bySeq = new Map(counts.map((c) => [c.sequence_id, Number(c.n)]));
-  return rows.map((seq) => ({ ...seq, _count: { enrollments: bySeq.get(seq.id) ?? 0 } }));
+  // Skipped steps by reason (e.g. outside Meta's 24 h window), so the operator sees why a message never went out.
+  const skips = ids.length
+    ? await db
+        .select({ sequence_id: sequenceEnrollments.sequence_id, reason: sequenceEnrollments.last_skip_reason, n: count() })
+        .from(sequenceEnrollments)
+        .where(and(inArray(sequenceEnrollments.sequence_id, ids), isNotNull(sequenceEnrollments.last_skip_reason)))
+        .groupBy(sequenceEnrollments.sequence_id, sequenceEnrollments.last_skip_reason)
+    : [];
+  return rows.map((seq) => ({
+    ...seq,
+    _count: { enrollments: bySeq.get(seq.id) ?? 0 },
+    skipped: skips.filter((k) => k.sequence_id === seq.id).map((k) => ({ reason: k.reason ?? "", n: Number(k.n) })),
+  }));
 }
 
 function renderSequences(seqs: Awaited<ReturnType<typeof loadSequences>>, error?: string): Html {
@@ -3105,7 +3117,7 @@ function renderSequences(seqs: Awaited<ReturnType<typeof loadSequences>>, error?
         <td><span style="font-weight:600;color:var(--text-1)">${seq.name}</span></td>
         <td><span class="badge tone-${seqTone(seq.status)}">${seq.status}</span></td>
         <td><span class="muted-mono">${stepCount}</span></td>
-        <td><span class="muted-mono">${seq._count.enrollments}</span></td>
+        <td><span class="muted-mono">${seq._count.enrollments}</span>${seq.skipped.map((k) => html`<div class="muted" data-skip-reason style="font-size:.8rem">${k.n} skipped: ${k.reason}</div>`)}</td>
         <td class="th-act"><div class="wh-actions" style="justify-content:flex-end">
           ${seq.status === "draft" ? html`<button class="btn btn-sm" hx-post="/sequences/${seq.id}/status" hx-ext="json-enc" hx-vals='{"status":"active"}' hx-target="#sequences-list" hx-swap="innerHTML">Activate</button>` : html``}
           ${seq.status === "active" ? html`<button class="btn btn-sm" hx-post="/sequences/${seq.id}/status" hx-ext="json-enc" hx-vals='{"status":"archived"}' hx-target="#sequences-list" hx-swap="innerHTML">Archive</button>` : html``}
