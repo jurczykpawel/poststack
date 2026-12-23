@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { runOnce, run } from "graphile-worker";
+import { settledJobs } from "../../../tests/helpers/drain-queue";
 import type { Hono } from "hono";
 import type { Provider } from "@/lib/providers/types";
 
@@ -91,6 +92,7 @@ async function publish(when = "now", url = "https://example.com/editorial.mp4", 
 async function tasks() { return (await import("@/lib/queue/tasks")).createTaskList(); }
 async function drain(task: "publish" | "media-ingest") {
   await runOnce({ connectionString: TEST_DB, taskList: { [task]: (await tasks())[task] } });
+  await settledJobs(db.$client);
 }
 const delivery = (id: string) => db.query.deliveries.findFirst({ where: and(eq(s.deliveries.id, id), eq(s.deliveries.workspace_id, ws)) });
 async function due(id: string) { await db.execute(sql`update graphile_worker._private_jobs set run_at=now() where key=${`publish:${id}`}`); }

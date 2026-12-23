@@ -19,6 +19,7 @@ import { createHash } from "crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { runOnce } from "graphile-worker";
+import { settledJobs } from "../../../../../tests/helpers/drain-queue";
 import { and, eq, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 
@@ -216,6 +217,7 @@ describe("POST /api/v1/media — sha256 reference fast-path", () => {
 async function drain() {
   const { createTaskList } = await import("@/lib/queue/tasks");
   await runOnce({ connectionString: TEST_DB!, taskList: { "media-ingest": createTaskList()["media-ingest"] } });
+  await settledJobs(db.$client);
 }
 const get = (id: string, key = WRITE_KEY) => app.request(`/api/v1/media/${id}`, { headers: { authorization: `Bearer ${key}` } });
 
