@@ -88,7 +88,7 @@ describe("CI release gates", () => {
     expect(workflows["security.yml"]).not.toContain("trufflehog:latest");
   });
 
-  it.each(["ci.yml", "release.yml"])("makes dependency and browser checks blocking in %s", (name) => {
+  it.each(["tests.yml", "release.yml"])("makes dependency and browser checks blocking in %s", (name) => {
     const source = workflows[name];
     expect(source).toContain("npm audit --omit=dev --audit-level=moderate");
     expect(source).toContain("node --test scripts/ci/audit-dependencies.node-test.mjs");
@@ -97,8 +97,25 @@ describe("CI release gates", () => {
     expect(source).toContain("npm --prefix landing ci");
     expect(source).toContain("node scripts/ci/audit-dependencies.mjs moderate landing");
     expect(source).toMatch(/npx -y npm@\d+\.\d+\.\d+ --prefix landing audit signatures/);
-    expect(source).toContain("npm run test:e2e");
+    expect(source).toMatch(/npm run test:e2e|npx playwright test/);
     expect(source).not.toMatch(/(?:npm (?:--prefix landing )?audit|node scripts\/ci\/audit-dependencies\.mjs)[^\n]*\|\| true/);
+  });
+
+  it("runs the whole parallel test gate without secrets or write access", () => {
+    const tests = workflows["tests.yml"];
+    expect(tests).not.toMatch(/\bsecrets(?:\.|\[|:)|pull_request_target|id-token/);
+    expect(tests.match(/permissions:\n(?: +[^\n]+\n)+/g)).toEqual(["permissions:\n  contents: read\n"]);
+    expect(tests.match(/persist-credentials: false/g)?.length).toBe(tests.match(/actions\/checkout@/g)?.length);
+    const { "test:e2e": e2e } = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).scripts;
+    expect(e2e).toBe("playwright test && playwright test -c playwright.tiktok.config.ts");
+    for (const [, total] of tests.matchAll(/--shard=\d\/(\d)/g)) expect(total).toBe("4");
+    for (const args of ["--shard=1/4", "--shard=2/4", "--shard=3/4", "--shard=4/4", "-c playwright.tiktok.config.ts"]) {
+      expect(tests).toContain(`args: "${args}"`);
+    }
+    expect(tests).toContain("shard: [1, 2, 3]");
+    expect(tests).toContain("--shard=${{ matrix.shard }}/3");
+    expect(workflows["ci.yml"]).toContain("uses: ./.github/workflows/tests.yml");
+    expect(workflows["ci.yml"]).toMatch(/needs: tests\n {4}if: always\(\)[\s\S]+test "\$RESULT" = success/);
   });
 
   it("lets CI isolate browser tests on its own database", async () => {
