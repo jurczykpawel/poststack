@@ -47,16 +47,16 @@ describe("requireSession", () => {
   });
   it("redirects a session using a different signing algorithm", async () => {
     const res = await respond({ cookie: `session=${await signWith("HS512")}` });
-    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.get("location")).toBe("/login?next=%2Fcontent");
   });
   it("redirects an unsigned session", async () => {
     const { UnsecuredJWT } = await import("jose");
     const token = new UnsecuredJWT({ wid: "ws-1", sub: "user-1", jti: "login-1" }).setIssuer("stack").setAudience("stack").setExpirationTime("1h").encode();
-    expect((await respond({ cookie: `session=${token}` })).headers.get("location")).toBe("/login");
+    expect((await respond({ cookie: `session=${token}` })).headers.get("location")).toBe("/login?next=%2Fcontent");
   });
   it("redirects when there is no cookie", async () => {
     const res = await respond();
-    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.get("location")).toBe("/login?next=%2Fcontent");
     expect(res.headers.get("Cache-Control")).toContain("no-store");
   });
   it("serves a session behind a Basic-auth proxy", async () => {
@@ -67,7 +67,7 @@ describe("requireSession", () => {
     if (state === "retired") queries.revoked.mockResolvedValue({ expires_at: new Date(Date.now() + 60_000) });
     if (state === "missing membership") queries.member.mockResolvedValue(undefined);
     const res = await respond({ cookie: `session=${state === "invalid" ? "invalid" : await signWith("HS256")}`, authorization: "Basic cHJveHk6cGFzcw==" });
-    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.get("location")).toBe("/login?next=%2Fcontent");
     expect(res.headers.get("set-cookie")).toContain("session=;");
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
   });
@@ -79,10 +79,10 @@ describe("requireSession", () => {
   });
   it("redirects a retired session", async () => {
     queries.revoked.mockResolvedValue({ expires_at: new Date(Date.now() + 60_000) });
-    expect((await respond({ cookie: `session=${await signWith("HS256")}` })).headers.get("location")).toBe("/login");
+    expect((await respond({ cookie: `session=${await signWith("HS256")}` })).headers.get("location")).toBe("/login?next=%2Fcontent");
   });
   it("redirects when membership is unavailable", async () => {
     queries.member.mockResolvedValue(undefined);
-    expect((await respond({ cookie: `session=${await signWith("HS256")}` })).headers.get("location")).toBe("/login");
+    expect((await respond({ cookie: `session=${await signWith("HS256")}` })).headers.get("location")).toBe("/login?next=%2Fcontent");
   });
 });

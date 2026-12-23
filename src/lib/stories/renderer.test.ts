@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import sharp from "sharp";
 import { SharpStoryRenderer, STORY_WIDTH, STORY_HEIGHT, STORY_TEMPLATES, DEFAULT_STORY_TEMPLATE, resolveStoryTemplate, registerStoryTemplate } from "./renderer";
 
-describe("SharpStoryRenderer", () => {
+// Real 1080x1920 sharp renders: a loaded CI runner needs more than the default 5 s.
+describe("SharpStoryRenderer", { timeout: 30_000 }, () => {
   const renderer = new SharpStoryRenderer();
 
   it("renders a 1080x1920 JPEG card from caption only (no thumbnail)", async () => {

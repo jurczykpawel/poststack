@@ -66,12 +66,12 @@ describe("session gating", () => {
   it.each(DASHBOARD)("redirects %s to /login without a session", async (path) => {
     const res = await app.request(path);
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.get("location")).toBe(`/login?next=${encodeURIComponent(path)}`);
   });
 
   it("redirects to /login when the session cookie is invalid", async () => {
     const res = await app.request("/inbox", { headers: { cookie: "session=garbage" } });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.get("location")).toBe("/login?next=%2Finbox");
   });
 });

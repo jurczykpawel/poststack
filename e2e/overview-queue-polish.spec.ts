@@ -36,12 +36,11 @@ test("overview attention count is the real total; short-list row menu is fully c
       await row.getByRole("button", { name: "More actions" }).or(row.locator("summary[aria-label='More actions']")).first().click();
       const cancel = row.getByRole("button", { name: "Cancel post", exact: true });
       await expect(cancel).toBeVisible();
-      const hit = await cancel.evaluate((el) => {
+      await expect.poll(() => cancel.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return !!top && el.contains(top);
-      });
-      expect(hit, `Cancel post clickable at ${size.width}px`).toBe(true);
+      }), { message: `Cancel post clickable at ${size.width}px` }).toBe(true);
     }
   } finally {
     for (const id of ids) await client.query("delete from deliveries where id=$1", [id]);

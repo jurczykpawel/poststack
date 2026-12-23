@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { runOnce, run, type JobHelpers } from "graphile-worker";
+import { settledJobs } from "../../../tests/helpers/drain-queue";
 
 const publish = vi.fn(async () => ({ providerHandle: "published" }));
 vi.mock("@/lib/providers", async (original) => ({
@@ -141,6 +142,7 @@ describe("reschedule", () => {
     await svc.rescheduleDelivery(d.id, ws, future());
     const task = vi.fn();
     await runOnce({ connectionString: process.env.TEST_DATABASE_URL!, taskList: { publish: task } });
+    await settledJobs(db.$client);
     expect(task).not.toHaveBeenCalled();
     expect(await job(d.id)).toHaveLength(1);
   });

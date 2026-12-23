@@ -118,7 +118,7 @@ describe("content cockpit", () => {
     const { contentId, postId } = await seedMapped();
     const normal = await app.request("/content", { headers: staleCookie ? { cookie: staleCookie } : {} });
     expect(normal.status).toBe(302);
-    expect(normal.headers.get("location")).toBe("/login");
+    expect(normal.headers.get("location")).toBe("/login?next=%2Fcontent");
     const paths = ["/content", `/content/${contentId}/posts/${postId}/edit`, "/channels"];
     for (const path of paths) {
       const res = await app.request(path, { headers: { "HX-Request": "true", ...(staleCookie ? { cookie: staleCookie } : {}) } });

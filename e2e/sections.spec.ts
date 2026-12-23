@@ -210,6 +210,7 @@ for (const width of [1440, 390]) {
       await expect(page.locator(".topbar h1")).toContainText("Inbox");
     };
     // Use a fresh session so sign-out never revokes the shared setup fixture.
+    await page.context().clearCookies();
     await gotoOk(page, "/login");
     await signIn();
     for (const route of navRoutes()) {

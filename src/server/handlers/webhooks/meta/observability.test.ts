@@ -142,9 +142,14 @@ describe("OBS1 follow-up: throttling the unauthenticated rejection log", () => {
 
   it("caps log writes for a BURST of bad requests (not one write per request)", async () => {
     const N = 60;
-    for (let i = 0; i < N; i++) {
-      const res = await POST(badSig());
-      expect(res.status).toBe(403); // status code is unaffected by the throttle
+    vi.useFakeTimers({ toFake: ["Date"] }); // a slow run must not refill the bucket mid-burst
+    try {
+      for (let i = 0; i < N; i++) {
+        const res = await POST(badSig());
+        expect(res.status).toBe(403); // status code is unaffected by the throttle
+      }
+    } finally {
+      vi.useRealTimers();
     }
     // The flood is bounded by the per-IP token bucket (30/min), so the number of DB-write attempts
     // is far below the number of requests — no row-per-request amplification.
