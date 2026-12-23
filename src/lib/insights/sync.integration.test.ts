@@ -235,6 +235,14 @@ it("enqueues the selected login when both credentials are present",async()=>{
   const jobs=await db.execute(sql`select payload from graphile_worker._private_jobs where payload->>'workspaceId'=${ws}`);
   expect(jobs.rows[0].payload).toMatchObject({credentialRevision:selected});
 });
+it("starts a queued sync when the app clock runs ahead of the database clock",async()=>{
+  vi.useFakeTimers({toFake:["Date"],now:Date.now()+30_000});
+  try {
+    expect(await schedule.enqueueInsights(ref,"refresh")).toMatchObject({queued:true});
+    await sync.processInsightsSync(ref);
+    expect(fetcher).toHaveBeenCalled();
+  } finally {vi.useRealTimers();}
+});
 it.each(["new","same"])("defers re-consent with exhausted unknown attempts for a %s credential",async(kind)=>{
   for(const channelId of ids.slice(1)) await service.setCollectionMode({workspaceId:ws,channelId},"off");
   fetcher.mockRejectedValue({kind:"unknown",retryAfterSeconds:null});

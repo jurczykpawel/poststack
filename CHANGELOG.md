@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Insights: a requested refresh starts right away also when the clock of the app server runs slightly ahead of the database clock; before, it could wait for the next scheduled check.
+
 ## [0.27.16] - 2026-12-23
 
 ### Security

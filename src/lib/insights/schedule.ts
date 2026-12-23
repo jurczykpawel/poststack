@@ -90,7 +90,8 @@ export async function enqueueInsights(ref: ChannelRef, reason: "enable"|"consent
       await tx.update(insightConnections).set({next_due_at:dailyDue(now)}).where(and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId)));
       return {queued:false,nextRetryAt:null};
     }
-    await tx.update(insightConnections).set({budget_key:key, ...(reason==="refresh" && connection.access_state==="unknown" && connection.failure_count>=3 ? {failure_count:2}:{}), ...(reason==="refresh"?{last_refresh_at:now}:{}),next_due_at:now})
+    // Database clock: the worker claims with `next_due_at <= now()`, so an app clock running ahead would skip this sync.
+    await tx.update(insightConnections).set({budget_key:key, ...(reason==="refresh" && connection.access_state==="unknown" && connection.failure_count>=3 ? {failure_count:2}:{}), ...(reason==="refresh"?{last_refresh_at:now}:{}),next_due_at:sql`now()`})
       .where(and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId)));
     await addJobTx(tx,"insights-sync",{...ref,credentialRevision:credential.revision},{jobKey:`insights:${ref.workspaceId}:${ref.channelId}`,queueName:insightLane(ref.workspaceId,key),priority:100});
     return {queued:true,nextRetryAt:null};
