@@ -118,6 +118,23 @@ test("a deep link survives sign-in and a signed-in visitor skips the sign-in pag
   expect(errors).toEqual([]);
 });
 
+test("a deep link survives a visit to the registration form", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.context().clearCookies();
+  await page.goto("/content?status=failed");
+  await page.getByRole("link", { name: "Create one", exact: true }).click();
+  await expect(page).toHaveURL(/\/register\?next=/);
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await page.locator('input[name="email"]').fill("admin@e2e.test");
+  await page.locator('input[name="password"]').fill("e2e-password-123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/content\?status=failed$/);
+  expect(errors).toEqual([]);
+});
+
 for (const width of [1440, 390]) {
   test(`logout and login have no page errors at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });

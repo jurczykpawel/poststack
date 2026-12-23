@@ -101,6 +101,9 @@ async function authPage(opts: { title: string; subtitle: string; action: string;
   );
 }
 
+/** `path` carrying the return path, when there is one. */
+const withNext = (path: string, next: string | null) => (next ? `${path}?next=${encodeURIComponent(next)}` : path);
+
 // ─── auth + home ──────────────────────────────────────────────────────────────
 
 // `/` is served by landingRoutes (the marketing homepage); a logged-in visitor is redirected to
@@ -121,26 +124,27 @@ pages.get("/login", skipWhenSignedIn, async (c) => {
     await authPage({
       title: t("title.signIn"),
       subtitle: next?.startsWith("/oauth/authorize?") ? "Sign in to connect an app" : "Sign in to your account",
-      action: next ? `/login?next=${encodeURIComponent(next)}` : "/login",
+      action: withNext("/login", next),
       submit: "Sign in",
       nameField: false,
-      alt: html`No account? <a href="/register">Create one</a>`,
+      alt: html`No account? <a href="${withNext("/register", next)}">Create one</a>`,
     }),
   );
 });
 
-pages.get("/register", skipWhenSignedIn, async (c) =>
-  c.html(
+pages.get("/register", skipWhenSignedIn, async (c) => {
+  const next = safeReturnPath(c.req.query("next"));
+  return c.html(
     await authPage({
       title: t("title.register"),
       subtitle: "Create your account",
-      action: "/register",
+      action: withNext("/register", next),
       submit: "Create account",
       nameField: true,
-      alt: html`Already have an account? <a href="/login">Sign in</a>`,
+      alt: html`Already have an account? <a href="${withNext("/login", next)}">Sign in</a>`,
     }),
-  ),
-);
+  );
+});
 
 pages.post("/login", requireSameOrigin, async (c) => {
   const res = await login.POST(c.req.raw);
@@ -151,7 +155,7 @@ pages.post("/login", requireSameOrigin, async (c) => {
 
 pages.post("/register", requireSameOrigin, async (c) => {
   const res = await register.POST(c.req.raw);
-  if (res.status === 201) return htmxRedirect(res, "/inbox");
+  if (res.status === 201) return htmxRedirect(res, safeReturnPath(c.req.query("next")) ?? "/inbox");
   const body = await res.json().catch(() => ({}));
   return c.html(html`<p class="auth-error">${raw(escapeText(formErrorText(body, "Registration failed")))}</p>`);
 });
