@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Sign-in: opening a bookmark or an e-mail link while signed out now takes you to that page after you sign in, instead of the inbox.
+- Registration: creating an account from a link or while connecting an app now takes you on to that page instead of the inbox.
 - Sign-in: if you are already signed in, the sign-in and registration pages take you straight to the panel instead of showing the form again.
 - Insights: a requested refresh starts right away also when the clock of the app server runs slightly ahead of the database clock; before, it could wait for the next scheduled check.
 
