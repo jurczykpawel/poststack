@@ -1,5 +1,6 @@
 import { panelErrorPage } from "../ui/error-page";
 import type { MiddlewareHandler } from "hono";
+import { safeReturnPath } from "./return-path";
 import { authenticateDashboard, hasBearerCredential, sessionCookie } from "@/lib/auth";
 
 export const requireSession: MiddlewareHandler = async (c, next) => {
@@ -7,9 +8,10 @@ export const requireSession: MiddlewareHandler = async (c, next) => {
   const auth = await authenticateDashboard(c.req.raw).catch(() => null);
   if (!auth) {
     if (!hasBearerCredential(c.req.raw)) c.header("set-cookie", sessionCookie("", 0));
-    return c.req.header("HX-Request") === "true"
-      ? c.body("", 200, { "HX-Redirect": "/login" })
-      : c.redirect("/login");
+    if (c.req.header("HX-Request") === "true") return c.body("", 200, { "HX-Redirect": "/login" });
+    const { pathname, search } = new URL(c.req.url);
+    const back = c.req.method === "GET" ? safeReturnPath(pathname + search) : null;
+    return c.redirect(back ? `/login?next=${encodeURIComponent(back)}` : "/login");
   }
   await next();
   const status = c.res.status;

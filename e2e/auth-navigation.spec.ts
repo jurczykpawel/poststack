@@ -83,7 +83,8 @@ test.describe("full document auth redirects", () => {
         await page.screenshot({ path: testInfo.outputPath("stale-login.png"), animations: "disabled" });
         // Also navigate to the branded login directly from a live dashboard document.
         await login();
-        authenticated = true;
+        await context.clearCookies();
+        authenticated = false;
         await page.evaluate(() => { location.href = "/login"; });
         await expect(page).toHaveURL(/\/login$/);
         await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
@@ -97,6 +98,24 @@ test.describe("full document auth redirects", () => {
       }
     });
   }
+});
+
+test("a deep link survives sign-in and a signed-in visitor skips the sign-in page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.context().clearCookies();
+  await page.goto("/content?status=failed");
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await page.locator('input[name="email"]').fill("admin@e2e.test");
+  await page.locator('input[name="password"]').fill("e2e-password-123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/content\?status=failed$/);
+  for (const path of ["/login", "/register"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/inbox$/);
+  }
+  expect(errors).toEqual([]);
 });
 
 for (const width of [1440, 390]) {
@@ -121,6 +140,7 @@ for (const width of [1440, 390]) {
       if (response.request().resourceType() === "document") documents.push({ url: response.url(), status: response.status() });
     });
     // A fresh login prevents logout from revoking the shared setup session.
+    await page.context().clearCookies();
     await page.goto("/login");
     await page.locator('input[name="email"]').fill("admin@e2e.test");
     await page.locator('input[name="password"]').fill("e2e-password-123");
@@ -177,6 +197,7 @@ test("sidebar navigation, Inbox updates and resizing before repeated sign out", 
     document.addEventListener("htmx:sseError", () => console.log("session-lifecycle:sseError:" + location.pathname));
   });
   async function login() {
+    await context.clearCookies();
     await page.goto("/login");
     await page.locator('input[name="email"]').fill("admin@e2e.test");
     await page.locator('input[name="password"]').fill("e2e-password-123");

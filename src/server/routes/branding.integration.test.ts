@@ -152,7 +152,7 @@ describe("instance branding settings", () => {
     expect(row?.value_encrypted).toBeTruthy();
     expect(row?.value_encrypted).not.toContain("Orchard");
     for (const path of ["/", "/privacy", "/terms", "/login", "/register", "/overview", "/settings/account", "/channels", "/api/docs", "/api/v1", "/not-a-page"]) {
-      const response = await app.request(path, { headers: ["/", "/privacy", "/terms"].includes(path) ? {} : { cookie } });
+      const response = await app.request(path, { headers: ["/", "/privacy", "/terms", "/login", "/register"].includes(path) ? {} : { cookie } });
       expect(response.status, path).toBe(path === "/not-a-page" ? 404 : 200);
       const body = await response.text();
       expect(body, path).toContain("Orchard");

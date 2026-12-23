@@ -95,6 +95,7 @@ for (const hx of [false, true]) {
         accounts.push({ email, contentId: content.id });
       }
       await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+      await context.clearCookies();
       await login(page, accounts[0].email);
       const privatePath = `/content/${accounts[0].contentId}`;
       const response = await page.goto(privatePath);

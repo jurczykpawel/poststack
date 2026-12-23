@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
 import * as login from "@/server/handlers/auth/login/route";
 import * as register from "@/server/handlers/auth/register/route";
@@ -6,6 +6,8 @@ import * as logout from "@/server/handlers/auth/logout/route";
 import { doc } from "../ui/layout";
 import { requireSession } from "../middleware/page-auth";
 import { requireSameOrigin } from "../middleware/same-origin";
+import { safeReturnPath } from "../middleware/return-path";
+import { authenticateDashboard } from "@/lib/auth";
 import { registerDashboard } from "./dashboard";
 import { brandLogo } from "../ui/branding";
 import { BRAND } from "@/lib/brand";
@@ -104,17 +106,21 @@ async function authPage(opts: { title: string; subtitle: string; action: string;
 // `/` is served by landingRoutes (the marketing homepage); a logged-in visitor is redirected to
 // /overview there. See src/server/routes/landing.ts (LANDING1).
 
-/** Where to land after signing in: only the OAuth consent screen may be a return target. */
-function loginReturnTo(next: string | undefined): string | null {
-  return next?.startsWith("/oauth/authorize?") ? next : null;
-}
+/** A signed-in visitor has no use for the sign-in forms. Same check as `requireSession`, so the two never disagree. */
+const skipWhenSignedIn: MiddlewareHandler = async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  if (await authenticateDashboard(c.req.raw).catch(() => null)) {
+    return c.redirect(safeReturnPath(c.req.query("next")) ?? "/inbox");
+  }
+  await next();
+};
 
-pages.get("/login", async (c) => {
-  const next = loginReturnTo(c.req.query("next"));
+pages.get("/login", skipWhenSignedIn, async (c) => {
+  const next = safeReturnPath(c.req.query("next"));
   return c.html(
     await authPage({
       title: t("title.signIn"),
-      subtitle: next ? "Sign in to connect an app" : "Sign in to your account",
+      subtitle: next?.startsWith("/oauth/authorize?") ? "Sign in to connect an app" : "Sign in to your account",
       action: next ? `/login?next=${encodeURIComponent(next)}` : "/login",
       submit: "Sign in",
       nameField: false,
@@ -123,7 +129,7 @@ pages.get("/login", async (c) => {
   );
 });
 
-pages.get("/register", async (c) =>
+pages.get("/register", skipWhenSignedIn, async (c) =>
   c.html(
     await authPage({
       title: t("title.register"),
@@ -138,7 +144,7 @@ pages.get("/register", async (c) =>
 
 pages.post("/login", requireSameOrigin, async (c) => {
   const res = await login.POST(c.req.raw);
-  if (res.status === 200) return htmxRedirect(res, loginReturnTo(c.req.query("next")) ?? "/inbox");
+  if (res.status === 200) return htmxRedirect(res, safeReturnPath(c.req.query("next")) ?? "/inbox");
   const body = await res.json().catch(() => ({}));
   return c.html(html`<p class="auth-error">${raw(escapeText(formErrorText(body, "Login failed")))}</p>`);
 });

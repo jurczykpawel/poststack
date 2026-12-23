@@ -63,7 +63,7 @@ afterAll(async () => {
 describe("dashboard session requests", () => {
   it.each(paths.flatMap(path => [false, true].map(hx => ({ path, hx }))))("requires session-only headers on $path (hx=$hx)", async ({ path, hx }) => {
     const res = await app.request(path, { headers: { cookie, Authorization: `Bearer ${key}`, ...(hx ? { "HX-Request": "true" } : {}) } });
-    expect(hx ? res.headers.get("HX-Redirect") : res.headers.get("location")).toBe("/login");
+    expect(hx ? res.headers.get("HX-Redirect") : res.headers.get("location")).toBe(hx ? "/login" : `/login?next=${encodeURIComponent(path)}`);
     expect(await res.text()).not.toContain("session-second");
   });
 
@@ -82,7 +82,7 @@ describe("dashboard session requests", () => {
     expect((await app.request(`/api/v1/content/${otherContent}`, { headers })).status).toBe(403);
     expect((await app.request("/api/v1/webhooks", { headers })).status).toBe(403);
     expect((await app.request("/api/v1/brands", { headers })).status).toBe(200);
-    expect((await app.request("/content", { headers })).headers.get("location")).toBe("/login");
+    expect((await app.request("/content", { headers })).headers.get("location")).toBe("/login?next=%2Fcontent");
     const stream = await app.request("/events/stream", { headers });
     await stream.body?.cancel();
     expect(stream.status).toBe(401);
@@ -118,7 +118,7 @@ describe("dashboard session requests", () => {
       const freshCookie = `session=${await auth.signSession(userIds[0], own)}`;
       const res = await app.request(path, { method: "POST", headers: { cookie: freshCookie } });
       expect(res.headers.get("Clear-Site-Data")).toBe('"cache", "storage"');
-      expect((await app.request("/content", { headers: { cookie: freshCookie } })).headers.get("location")).toBe("/login");
+      expect((await app.request("/content", { headers: { cookie: freshCookie } })).headers.get("location")).toBe("/login?next=%2Fcontent");
     }
   });
 
