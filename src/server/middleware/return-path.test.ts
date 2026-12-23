@@ -8,6 +8,7 @@ describe("safeReturnPath", () => {
     "/inbox/7b0c2f0e-6f0a-4a53-9f6e-0c3f5a6b7c8d",
     "/oauth/authorize?client_id=x",
     "/loginhistory",
+    "/oauth/authorize?client_id=x&state=a\\b",
     `/oauth/authorize?client_id=x&state=${"a".repeat(4000)}`,
   ])("keeps %s", (path) => {
     expect(safeReturnPath(path)).toBe(path);
