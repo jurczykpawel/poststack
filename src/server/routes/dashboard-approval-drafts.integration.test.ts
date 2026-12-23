@@ -2,6 +2,7 @@ import recorded from "../../../tests/fixtures/mqa-delivery-approval.json";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import type { Hono } from "hono";
 import { runOnce, type JobHelpers } from "graphile-worker";
+import { settledJobs } from "../../../tests/helpers/drain-queue";
 import { and, eq, sql } from "drizzle-orm";
 import type { OutgoingCommentJob, OutgoingMessageJob, OutgoingPrivateReplyJob } from "@/lib/queue/types";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
@@ -363,10 +364,13 @@ it("shows a final approval failure and retries the same reply once", async () =>
   const payload = await approvalJob(`approval-${id}`);
   expect(await approved.text()).not.toMatch(/>Sent<\/span>/);
   send.mockRejectedValue(new Error("Provider unavailable"));
-  const runOutgoing = () => runOnce({
-    connectionString: TEST_DB!,
-    taskList: { "outgoing-message": (job, helpers) => processOutgoingMessage(job as OutgoingMessageJob, helpers) },
-  });
+  const runOutgoing = async () => {
+    await runOnce({
+      connectionString: TEST_DB!,
+      taskList: { "outgoing-message": (job, helpers) => processOutgoingMessage(job as OutgoingMessageJob, helpers) },
+    });
+    await settledJobs(db.$client);
+  };
   for (const n of [1, 2]) {
     await runOutgoing();
     const { rows: [job] } = await db.execute<{ attempts: number }>(sql`select attempts from graphile_worker.jobs where key = ${`approval-${id}`}`);

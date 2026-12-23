@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vites
 import { createHmac } from "crypto";
 import { Pool } from "pg";
 import { runMigrations, runOnce } from "graphile-worker";
+import { settledJobs } from "../../../../../tests/helpers/drain-queue";
 import { eq, sql } from "drizzle-orm";
 import { workspaces, channels, autoReplyRules, messages, commentLogs, contactChannels, contacts, webhookEvents, outboundDeliveries } from "@/db/schema";
 
@@ -492,6 +493,7 @@ describe("webhook_events logging completeness (real Postgres)", () => {
       connectionString: TEST_DB,
       taskList: { "incoming-echo": async (p, h) => processIncomingEcho(p as Parameters<typeof processIncomingEcho>[0], h) },
     });
+    await settledJobs(pool);
     const del = await db.select().from(outboundDeliveries).where(eq(outboundDeliveries.delivery_key, "dk-echo-1"));
     expect(del[0].confirmed_by_echo_at).toBeTruthy();
     const ev = await db.select().from(webhookEvents).where(eq(webhookEvents.event_key, "echo-ECHO_MATCH"));
@@ -523,6 +525,7 @@ describe("smoke E2E: webhook → worker → auto-reply (real Postgres)", () => {
           processIncomingMessage(p as Parameters<typeof processIncomingMessage>[0], h),
       },
     });
+    await settledJobs(pool);
 
     // 3. The inbound message is stored.
     const inbound = await db.query.messages.findFirst({ where: eq(messages.platform_message_id, "mid-e2e") });
@@ -566,6 +569,7 @@ describe("smoke E2E: webhook → worker → auto-reply (real Postgres)", () => {
           processIncomingComment(p as Parameters<typeof processIncomingComment>[0], h),
       },
     });
+    await settledJobs(pool);
 
     // 3. Comment logged, contact + conversation materialised first-touch.
     const log = await db.query.commentLogs.findFirst({ where: eq(commentLogs.platform_comment_id, "CMT_E2E") });
@@ -612,6 +616,7 @@ describe("smoke E2E: webhook → worker → auto-reply (real Postgres)", () => {
       connectionString: TEST_DB,
       taskList: { "incoming-comment": async (p, h) => processIncomingComment(p as Parameters<typeof processIncomingComment>[0], h) },
     });
+    await settledJobs(pool);
 
     // 3. Outgoing-private-reply worker → real provider.sendPrivateReply; mock the Graph API boundary.
     const calls: Array<{ url: string; body: unknown }> = [];
@@ -626,6 +631,7 @@ describe("smoke E2E: webhook → worker → auto-reply (real Postgres)", () => {
         connectionString: TEST_DB,
         taskList: { "outgoing-private-reply": async (p, h) => processOutgoingPrivateReply(p as Parameters<typeof processOutgoingPrivateReply>[0], h) },
       });
+      await settledJobs(pool);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -662,6 +668,7 @@ describe("smoke E2E: webhook → worker → auto-reply (real Postgres)", () => {
       connectionString: TEST_DB,
       taskList: { "incoming-comment": async (p, h) => processIncomingComment(p as Parameters<typeof processIncomingComment>[0], h) },
     });
+    await settledJobs(pool);
     const pub = await pool.query("select count(*)::int as n from graphile_worker.jobs where task_identifier = 'outgoing-comment'");
     expect(pub.rows[0].n).toBe(0);
   });
@@ -717,6 +724,7 @@ describe("follow-gate E2E: postback → follow check → gated reply (real Postg
       connectionString: TEST_DB,
       taskList: { "incoming-message": async (p, h) => processIncomingMessage(p as Parameters<typeof processIncomingMessage>[0], h) },
     });
+    await settledJobs(pool);
     const fg = await pool.query("select count(*)::int as n from graphile_worker.jobs where task_identifier = 'follow-gate'");
     expect(fg.rows[0].n).toBe(1);
   }
@@ -737,10 +745,12 @@ describe("follow-gate E2E: postback → follow check → gated reply (real Postg
         connectionString: TEST_DB,
         taskList: { "follow-gate": async (p, h) => processFollowGate(p as Parameters<typeof processFollowGate>[0], h) },
       });
+      await settledJobs(pool);
       await runOnce({
         connectionString: TEST_DB,
         taskList: { "outgoing-message": async (p, h) => processOutgoingMessage(p as Parameters<typeof processOutgoingMessage>[0], h) },
       });
+      await settledJobs(pool);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -873,6 +883,7 @@ describe("Telegram E2E: webhook → worker → reply (real Postgres)", () => {
       connectionString: TEST_DB,
       taskList: { "incoming-message": async (p, h) => processIncomingMessage(p as Parameters<typeof processIncomingMessage>[0], h) },
     });
+    await settledJobs(pool);
     expect((await pool.query("select count(*)::int as n from graphile_worker.jobs where task_identifier = 'outgoing-message'")).rows[0].n).toBe(1);
 
     // contact's last interaction reflects the event time, not processing time.
@@ -891,6 +902,7 @@ describe("Telegram E2E: webhook → worker → reply (real Postgres)", () => {
         connectionString: TEST_DB,
         taskList: { "outgoing-message": async (p, h) => processOutgoingMessage(p as Parameters<typeof processOutgoingMessage>[0], h) },
       });
+      await settledJobs(pool);
     } finally {
       globalThis.fetch = realFetch;
     }
