@@ -42,8 +42,10 @@ export async function assertTier(request: APIRequestContext, tier: string | null
 //    navigation (e.g. a plain-POST form 303-redirect) tears down the page mid-stream. That's a
 //    browser navigation artifact, not a broken SSE — verified by the 40+ htmx-only route loads that
 //    open the SAME stream and record ZERO errors (so SSE genuinely connects on a normal load).
+//  - A /static/ file (font, script) being net::ERR_ABORTED for the same reason. Any other failure of it
+//    is still reported, and a 404/500 arrives as a console error.
 const IGNORED_TEXT = [/favicon/i];
-const IGNORED_URL = [/favicon/i, /\/events\/stream/];
+const IGNORED_URL = [/favicon/i, /\/events\/stream/, /^https?:\/\/[^/?#]+\/static\//];
 
 export function watchConsole(page: Page): { errors: string[] } {
   const errors: string[] = [];
@@ -56,7 +58,7 @@ export function watchConsole(page: Page): { errors: string[] } {
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("requestfailed", (req) => {
     const url = req.url();
-    // An SSE stream aborted by a page navigation is benign (see note above).
+    // A request aborted by a page navigation is benign for these URLs (see note above).
     if (IGNORED_URL.some((re) => re.test(url)) && req.failure()?.errorText?.includes("ERR_ABORTED")) return;
     if (/favicon/i.test(url)) return;
     errors.push(`requestfailed: ${req.method()} ${url} — ${req.failure()?.errorText ?? ""}`);
