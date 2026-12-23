@@ -378,7 +378,7 @@ new Graph API version, it opens an issue but never creates a version-bump PR by 
 only be created by manually dispatching that workflow with `confirm_live_probe=true`; the run must
 pass contract/unit tests and a strict live probe against dedicated test assets.
 
-Configure these **repository Actions secrets** for a non-production Meta App, Page, Instagram
+Configure these as secrets of the **`live` environment** (Settings → Environments) for a non-production Meta App, Page, Instagram
 account, and test recipient — never reuse customer or production credentials:
 
 | Secret | Value |

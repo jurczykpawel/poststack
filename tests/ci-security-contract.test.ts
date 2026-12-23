@@ -37,13 +37,13 @@ describe("CI release gates", () => {
   });
 
   it.each([
-    ["live-telegram.yml", telegramSecrets, true],
-    ["deploy-release.yml", [...testDeploySecrets, ...prodDeploySecrets], false],
-  ] as const)("%s declares its workflow call secrets", (workflow, names, required) => {
+    ["live-telegram.yml", telegramSecrets],
+    ["deploy-release.yml", [...testDeploySecrets, ...prodDeploySecrets]],
+  ] as const)("%s declares its workflow call secrets", (workflow, names) => {
     const call = workflows[workflow].split("\n  workflow_call:\n")[1]?.split(/\n\S/)[0];
     const block = call?.match(/^ {4}secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1]?.trim();
     expect(block?.split("\n").map((line) => line.trim())).toEqual(
-      names.flatMap((name) => [`${name}:`, `required: ${required}`]),
+      names.flatMap((name) => [`${name}:`, "required: false"]),
     );
   });
 
@@ -88,8 +88,8 @@ describe("CI release gates", () => {
     expect(workflows["security.yml"]).not.toContain("trufflehog:latest");
   });
 
-  it.each(["tests.yml", "release.yml"])("makes dependency and browser checks blocking in %s", (name) => {
-    const source = workflows[name];
+  it("makes dependency and browser checks blocking", () => {
+    const source = workflows["tests.yml"];
     expect(source).toContain("npm audit --omit=dev --audit-level=moderate");
     expect(source).toContain("node --test scripts/ci/audit-dependencies.node-test.mjs");
     expect(source).toContain("node scripts/ci/audit-dependencies.mjs high");
@@ -97,7 +97,7 @@ describe("CI release gates", () => {
     expect(source).toContain("npm --prefix landing ci");
     expect(source).toContain("node scripts/ci/audit-dependencies.mjs moderate landing");
     expect(source).toMatch(/npx -y npm@\d+\.\d+\.\d+ --prefix landing audit signatures/);
-    expect(source).toMatch(/npm run test:e2e|npx playwright test/);
+    expect(source).toContain("npx playwright test");
     expect(source).not.toMatch(/(?:npm (?:--prefix landing )?audit|node scripts\/ci\/audit-dependencies\.mjs)[^\n]*\|\| true/);
   });
 
@@ -115,7 +115,16 @@ describe("CI release gates", () => {
     expect(tests).toContain("shard: [1, 2, 3]");
     expect(tests).toContain("--shard=${{ matrix.shard }}/3");
     expect(workflows["ci.yml"]).toContain("uses: ./.github/workflows/tests.yml");
+    expect(workflows["release.yml"]).toMatch(/\n {2}verify:\n(?: {4}[^\n]+\n)+? {4}uses: \.\/\.github\/workflows\/tests\.yml\n/);
     expect(workflows["ci.yml"]).toMatch(/needs: tests\n {4}if: always\(\)[\s\S]+test "\$RESULT" = success/);
+  });
+
+  it("keeps the job token out of every checkout and the Bun cache out of every job", () => {
+    for (const [name, source] of Object.entries(workflows)) {
+      const count = (pattern: RegExp) => source.match(pattern)?.length ?? 0;
+      expect(count(/persist-credentials: false/g), name).toBe(count(/actions\/checkout@/g));
+      expect(count(/no-cache: true/g), name).toBe(count(/oven-sh\/setup-bun@/g));
+    }
   });
 
   it("lets CI isolate browser tests on its own database", async () => {

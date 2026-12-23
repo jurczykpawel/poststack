@@ -1,6 +1,6 @@
 name: Tests
 
-# The full test gate, split into parallel jobs. Called by ci.yml; for any other branch run
+# The full test gate, split into parallel jobs. Called by ci.yml and release.yml; for any other branch run
 # `gh workflow run tests.yml --ref <branch>`. There is no commit input on purpose: a run started from main
 # that checked out another commit would write that commit's npm cache into main's cache scope.
 # Test jobs get no secrets, and their logs are public.
@@ -89,6 +89,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
+          no-cache: true
       - name: Install dependencies
         run: npm ci
       - name: Install ffmpeg + ffprobe (media and Story tests)
@@ -130,6 +131,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
+          no-cache: true
       - name: Install dependencies
         run: npm ci
       - name: Install ffmpeg + ffprobe (media and Story tests)
@@ -183,6 +185,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
+          no-cache: true
       - name: Install dependencies
         run: npm ci
       - name: Install ffmpeg + ffprobe (media and Story tests)
