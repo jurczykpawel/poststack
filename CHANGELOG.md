@@ -9,6 +9,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.16] - 2026-12-23
+
+### Security
+- Updated the `hono` web framework to 4.13.28 and `domutils` to 4.1.2, which include upstream security fixes.
+
 ## [0.27.15] - 2026-12-21
 
 ### Fixed
