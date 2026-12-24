@@ -3,7 +3,10 @@ import recorded from "../tests/fixtures/mqa-delivery-approval.json";
 import { test, expect } from "@playwright/test";
 import { Client } from "pg";
 import { setPro, watchConsole, gotoOk } from "./helpers";
-import { E2E_DATABASE_URL } from "./env";
+import { E2E_AI_PORT, E2E_DATABASE_URL } from "./env";
+import { createServer } from "node:http";
+import openaiModels from "../src/lib/ai/__fixtures__/openai-models.json";
+import openaiChat from "../src/lib/ai/__fixtures__/openai-chat.json";
 
 // AUTOREPLY-QUALITY epic (ADUX1/ADUX2/ADDEL1/ADLOG1) driven in a real browser. The AI-draft worker
 // doesn't run in this harness (sections.spec.ts's own note: "NO worker needed — UI tests don't
@@ -357,4 +360,116 @@ test.describe("first visit from another time zone", () => {
     release();
     await expect(page.locator("#thread .thread-head")).toBeVisible();
   });
+});
+
+// The reply box belongs to the operator: only Send empties it.
+for (const width of [1440, 390]) test(`the typed reply survives every refresh of its conversation at ${width}`, async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  await setPro(page.request);
+  const provider = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(req.url === "/v1/models" ? openaiModels : openaiChat));
+  });
+  await new Promise<void>((resolve) => provider.listen(E2E_AI_PORT, "127.0.0.1", resolve));
+  const client = await db();
+  const clearAi = async () => {
+    await client.query("DELETE FROM ai_providers WHERE workspace_id IS NULL");
+    await client.query("DELETE FROM instance_settings WHERE key LIKE 'AI\\_%'");
+  };
+  try {
+    await clearAi();
+    const saved = await page.request.put("/api/v1/settings/ai", {
+      data: { provider: "custom", base_url: `http://127.0.0.1:${E2E_AI_PORT}/v1`, api_key: "sk-e2e-0123456789abcdef", model: "gpt-4o-mini" },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+    const workspaceId = await seedWorkspace(client);
+    const seed = async (tag: string, inbound: boolean) => {
+      const { channelId, contactId } = await seedChannelAndContact(client, workspaceId, tag);
+      const seeded = await seedDraft(client, workspaceId, channelId, contactId, `Draft ${tag}`);
+      // Without the contact's identity on the channel there is nobody to send a reply to.
+      await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [contactId, channelId, `PSID-${randomUUID()}`]);
+      if (inbound) await client.query("INSERT INTO messages (conversation_id, direction, text) VALUES ($1, 'inbound', 'Hello')", [seeded.conversationId]);
+      await client.query("UPDATE conversations SET last_message_at = now(), last_inbound_at = now() WHERE id = $1", [seeded.conversationId]);
+      return seeded;
+    };
+    const second = await seed(`keep-b-${width}`, false);
+    const first = await seed(`keep-a-${width}`, true);
+
+    const { errors } = watchConsole(page);
+    await page.setViewportSize({ width, height: 900 });
+    await gotoOk(page, `/inbox?open=${first.conversationId}`);
+    const reply = page.locator(".reply-bar textarea");
+    const after = async (path: RegExp, action: () => Promise<void>) => {
+      await Promise.all([page.waitForResponse((r) => path.test(new URL(r.url()).pathname) && r.request().method() !== "GET"), action()]);
+      await expect(page.locator("#thread.htmx-swapping, #thread.htmx-settling")).toHaveCount(0);
+    };
+    const generate = () => after(/\/ai-draft$/, () => page.getByRole("button", { name: "Generate reply", exact: true }).click());
+
+    await reply.fill("Half-written reply");
+    await generate();
+    await expect(reply).toHaveValue("Half-written reply");
+    await page.screenshot({ path: testInfo.outputPath(`reply-and-draft-${width}.png`), animations: "disabled" });
+    await after(/\/reject$/, () => page.locator(".msg-draft").getByRole("button", { name: "Reject", exact: true }).click());
+    await expect(page.locator(".msg-draft")).toHaveCount(0);
+    await expect(reply).toHaveValue("Half-written reply");
+    await after(/\/conversation$/, () => page.locator(".pause-row input").click());
+    await expect(reply).toHaveValue("Half-written reply");
+
+    // A failed send keeps the text and marks the box; the next action clears the mark with the message.
+    const tooLong = "x".repeat(2001);
+    await reply.fill(tooLong);
+    await after(/\/reply$/, () => page.getByRole("button", { name: "Send", exact: true }).click());
+    await expect(page.locator("#reply-error")).toBeVisible();
+    await expect(reply).toHaveAttribute("aria-invalid", "true");
+    await expect(reply).toHaveValue(tooLong);
+    await reply.fill("Reworded after the error");
+    await after(/\/conversation$/, () => page.locator(".pause-row input").click());
+    await expect(page.locator("#reply-error")).toHaveCount(0);
+    await expect(reply).toHaveAttribute("aria-invalid", "false");
+    await expect(reply).toHaveValue("Reworded after the error");
+
+    await clearAi();
+    await generate();
+    await expect(page.getByText("AI provider not configured").first()).toBeVisible();
+    await expect(reply).toHaveValue("Reworded after the error");
+
+    // Send empties the box, also for text typed while the request was on its way.
+    let sends = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/reply$/, async (route) => { sends++; await held; await route.continue(); });
+    const sent = after(/\/reply$/, async () => {
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await reply.fill("Typed while sending");
+      release();
+    });
+    await sent;
+    await expect(reply).toHaveValue("");
+    await after(/\/conversation$/, () => page.locator(".pause-row input").click());
+    await expect(reply).toHaveValue("");
+    expect(sends).toBe(1);
+
+    // Another conversation has its own, empty box.
+    await reply.fill("Only for the first conversation");
+    if (width === 390) await page.getByRole("button", { name: "← Back", exact: true }).click();
+    await page.locator(`.conv-item[data-row="${second.conversationId}"]`).click();
+    await expect(page.locator(".msg-draft .draft-text")).toHaveText(`Draft keep-b-${width}`);
+    await expect(reply).toHaveValue("");
+
+    // "Nothing to reply to yet" re-renders the thread as well.
+    const again = await page.request.put("/api/v1/settings/ai", {
+      data: { provider: "custom", base_url: `http://127.0.0.1:${E2E_AI_PORT}/v1`, api_key: "sk-e2e-0123456789abcdef", model: "gpt-4o-mini" },
+    });
+    expect(again.status()).toBe(200);
+    await gotoOk(page, `/inbox?open=${second.conversationId}`);
+    await reply.fill("Nothing inbound yet");
+    await generate();
+    await expect(page.getByText("Nothing to reply to yet.")).toBeVisible();
+    await expect(reply).toHaveValue("Nothing inbound yet");
+    expect(errors, errors.join("\n")).toEqual([]);
+  } finally {
+    await clearAi();
+    await client.end();
+    provider.close();
+  }
 });

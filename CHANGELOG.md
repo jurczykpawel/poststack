@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - The page header now shows only the section name, such as Inbox or Settings; the product name stays in the browser tab title.
 - Inbox: a held reply that waited too long for its channel to be reconnected now shows as not delivered instead of sent.
+- Inbox: text typed in the reply field stays there when the conversation refreshes, for example after Generate reply or Reject, and only sending it empties the field.
 - Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
 - Buttons with an icon, such as "New post" and "Retry", no longer draw a dark box around the icon.
 - Channels: Resume and Enable in the dashboard now make the channel active and send what was waiting for it, the same as the API.
