@@ -103,6 +103,8 @@ export async function renderProviderList(scope: string | null, editId?: string, 
   </section>`;
 }
 
+const listChanged = (c: Context) => c.header("HX-Trigger", "ai-providers-changed");
+
 export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
   const path = "/settings/ai/providers";
   const body = async (c: Context): Promise<Record<string, unknown>> => {
@@ -127,6 +129,7 @@ export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
       const response = await providerOperation(new Request(c.req.url, { method: "PUT", headers: c.req.raw.headers, body: JSON.stringify({ providers: JSON.parse(typeof fields.providers === "string" ? fields.providers : "") }) }), "replace");
       const result = await response.json();
       if (result.error) { c.header("HX-Retarget", "#ai-list-result"); c.header("HX-Reswap", "innerHTML"); return c.html(notice("err", result.error.message)); }
+      listChanged(c);
       return c.html(await renderProviderList(scope, undefined, "Provider list saved"));
     } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof ApiError)) throw e; c.header("HX-Retarget", "#ai-list-result"); c.header("HX-Reswap", "innerHTML"); return c.html(notice("err", e instanceof ApiError ? e.message : "Invalid JSON. Nothing was saved.")); }
   });
@@ -143,6 +146,7 @@ export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
       if (result.error) throw new ApiError(result.error.code, result.error.message, response.status, result.error.details);
       if (action === "models") return c.html(modelList(result.data.models, result.data, f.all === "1"));
       if (action === "test") return c.html(result.data.ok ? notice("ok", "Test passed") : notice("err", `Test failed: ${result.data.error.code}`));
+      if (action === "save") listChanged(c);
       return c.html(await renderProviderList(scope));
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
@@ -159,6 +163,7 @@ export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
     const scope = await authScope(c), action = operation === "remove" ? "remove" : "test";
     const response = await providerOperation(new Request(c.req.url, { method: "POST", headers: c.req.raw.headers, body: "{}" }), action, c.req.param("id"));
     const result = await response.json();
+    if (action === "remove" && !result.error) listChanged(c);
     return c.html(await renderProviderList(scope, undefined, result.error?.message ?? (action === "test" ? result.data.ok ? "Test passed" : `Test failed: ${result.data.error.code}` : "Provider removed")));
   });
 }

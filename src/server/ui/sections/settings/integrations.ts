@@ -81,6 +81,13 @@ function stateOf(s: Service, status: ConfigStatus[], whiteLabel: boolean): State
   return { tone: "neutral", label: "Not set" };
 }
 
+/** The AI state sits outside the provider list, so it reloads itself when that list changes. */
+function stateMark(s: Service, place: "head" | "row", tone: Tone, label: string): Html {
+  const id = `ai-state-${place}`;
+  const live = s.ai ? raw(` id="${id}" hx-get="/settings/integrations/ai" hx-trigger="ai-providers-changed from:body" hx-select="#${id}" hx-target="this" hx-swap="outerHTML"`) : "";
+  return html`<span class="int-state"${live}>${dot(tone)} ${label}</span>`;
+}
+
 const sourceBadge = (src: ConfigStatus["source"]) =>
   src === "db" ? html`<span class="badge tone-ok">set here</span>`
   : src === "env" ? html`<span class="badge tone-info">from env</span>`
@@ -108,7 +115,7 @@ async function detail(s: Service, status: ConfigStatus[], whiteLabel: boolean, m
   const fields = (s.keys ?? []).map((k) => status.find((f) => f.key === k)).filter((f): f is ConfigStatus => !!f);
   return html`<div class="card int-detail" id="int-detail">
     <a class="int-back" href="/settings/integrations">← All integrations</a>
-    <div class="int-detail-head"><h2>${s.name}</h2><span class="muted">${s.sub}</span><span class="int-state">${dot(st.tone)} ${st.label}${st.via ? ` via ${st.via}` : ""}</span></div>
+    <div class="int-detail-head"><h2>${s.name}</h2><span class="muted">${s.sub}</span>${stateMark(s, "head", st.tone, `${st.label}${st.via ? ` via ${st.via}` : ""}`)}</div>
     ${msg ? html`<div class="notice notice-ok" role="status">${msg}</div>` : ""}
     ${s.branding ? (whiteLabel ? brandingForm() : html`<p class="muted">A Business license enables custom branding.</p><p class="muted">Custom name, logo and footer across the whole installation.</p>`) : ""}
     ${s.urls ? html`${step(html`Paste these into ${s.where}`)}${s.urls.map(([label, path]) => html`<div class="int-url-label">${label}</div>
@@ -129,7 +136,7 @@ function list(current: string | undefined, status: ConfigStatus[], whiteLabel: b
     return html`<a class="int-item" href="/settings/integrations/${s.id}"${s.id === current ? raw(' aria-current="page"') : ""}>
       ${s.platform ? platformGlyph(s.platform) : html`<span class="int-glyph" aria-hidden="true">${s.name.charAt(0)}</span>`}
       <span class="int-text"><span class="int-name">${s.name}</span><span class="muted int-sub">${s.sub}</span></span>
-      <span class="int-state">${dot(st.tone)} ${st.label}</span></a>`;
+      ${stateMark(s, "row", st.tone, st.label)}</a>`;
   };
   return html`<nav class="int-list" aria-label="Integrations">
     ${(["Channels", "Other"] as const).map((g) => html`<div class="int-group">${g}</div>${SERVICES.filter((s) => s.group === g).map(row)}`)}

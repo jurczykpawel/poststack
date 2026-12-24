@@ -126,6 +126,36 @@ for (const width of [1440, 390]) test(`AI provider list: connect, order, edit, r
   } finally { await clearSavedAiConfig(); }
 });
 
+for (const width of [1440, 390]) test(`AI provider status follows the list without a reload at ${width}`, async ({ page }, testInfo) => {
+  await clearSavedAiConfig();
+  try {
+    await page.setViewportSize({ width, height: 1000 });
+    await gotoOk(page, "/settings/integrations/ai");
+    const { errors } = watchConsole(page);
+    const statuses = [page.locator(".int-detail-head .int-state"), page.locator('.int-item[href="/settings/integrations/ai"] .int-state')];
+    for (const status of statuses) await expect(status).toContainText("Not set");
+    await page.evaluate(() => { document.body.dataset.sameDocument = "yes"; });
+    await page.getByRole("button", { name: "+ Connect provider", exact: true }).click();
+    await page.locator(".prov label", { hasText: "Custom" }).click();
+    await page.locator("#ai-base-url").fill(BASE); await page.locator("#ai-key").fill(GOOD);
+    await page.locator("#ai-model").fill("first");
+    await page.getByRole("button", { name: "Connect provider", exact: true }).click();
+    const rows = page.locator(".ai-provider-row");
+    await expect(rows).toHaveCount(1);
+    for (const status of statuses) await expect(status).toContainText("Set up");
+    await expect(statuses[width === 1440 ? 1 : 0]).toBeVisible();
+    await expect(page.locator(".int-list")).toBeVisible({ visible: width === 1440 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`connected-${width}.png`), fullPage: true, animations: "disabled" });
+    await rows.first().locator("summary").click(); await rows.first().getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(rows).toHaveCount(0);
+    for (const status of statuses) await expect(status).toContainText("Not set");
+    await expect(page.locator("body")).toHaveAttribute("data-same-document", "yes");
+    expect(errors, errors.join("\n")).toEqual([]);
+  } finally { await clearSavedAiConfig(); }
+});
+
 test("API keys: the operator sees the Instance group in the Custom table", async ({ page }, testInfo) => {
   await setPro(page.request);
   await gotoOk(page, "/settings/api-keys");
