@@ -45,11 +45,11 @@ export function aiProviderForm(v: AiSettingsView, id?: string): Html {
       <div class="int-help"><template x-if="presets[provider].key"><span>Get one at <a :href="presets[provider].key" target="_blank" rel="noopener" x-text="presets[provider].key"></a>. </span></template>Never shown again after saving.</div>
     </div>
     <div class="int-step"><i>3</i><h3><label for="ai-model">Model</label></h3></div>
-    <div class="ai-combo">
+    <div class="ai-combo" @click.outside="open = false" @keyup.tab.window="if (!$el.contains(document.activeElement)) open = false">
       <input class="input" id="ai-model" name="model" role="combobox" aria-controls="ai-model-list" :aria-expanded="open" autocomplete="off" x-model="model"
-        placeholder="Search models or type a model name" @focus="open = true; $dispatch('reload-models')" @input="open = true" @blur="setTimeout(() => open = false, 150)" @keydown.escape="open = false" required />
+        placeholder="Search models or type a model name" @focus="open = true; $dispatch('reload-models')" @input="open = true" @keydown.escape="open = false" required />
+      <div id="ai-models" hx-post="/settings/ai/providers/models" hx-target="this" hx-trigger="reload-models from:#ai-form" hx-swap="innerHTML"></div>
     </div>
-    <div id="ai-models" hx-post="/settings/ai/providers/models" hx-target="this" hx-trigger="reload-models from:#ai-form" hx-swap="innerHTML"></div>
     <div class="row" style="margin-top:14px">
       <button class="btn" type="button" hx-post="/settings/ai/providers/test" hx-target="#ai-result" hx-swap="innerHTML">Test connection</button>
       <button class="btn btn-primary" type="submit">${id ? "Save" : "Connect provider"}</button>
@@ -62,13 +62,13 @@ export function aiProviderForm(v: AiSettingsView, id?: string): Html {
 function modelList(models: AiModel[], list: { fetched_at: string; filtered_out: number }, all: boolean): Html {
   const time = localTime(new Date(list.fetched_at));
   const ids = JSON.stringify({ ids: models.map((m) => m.id) });
-  return html`<div x-data="${ids}"><div class="ai-list" id="ai-model-list" role="listbox" aria-label="Models" x-show="open" x-cloak>
+  return html`<div x-data="${ids}"><div x-show="open" x-cloak><div class="ai-list" id="ai-model-list" role="listbox" aria-label="Models">
     ${models.map((m) => html`<button type="button" class="ai-opt" role="option" data-id="${m.id}" data-s="${`${m.id} ${m.name ?? ""}`.toLowerCase()}"
-      x-show="!model || $el.dataset.s.includes(model.toLowerCase())" @mousedown.prevent="model = $el.dataset.id; open = false">
+      x-show="!model || $el.dataset.s.includes(model.toLowerCase())" @mousedown.prevent="model = $el.dataset.id; open = false" @click="model = $el.dataset.id; open = false">
       <span><span class="ai-id">${m.id}</span>${m.name ? html`<br /><span class="muted">${m.name}</span>` : ""}</span>
       <span class="ai-meta">${[ctx(m.context), m.price_in !== undefined ? `$${m.price_in}/1M in` : ""].filter(Boolean).join(" · ")}</span></button>`)}
     <div class="ai-opt ai-custom" x-show="model && !ids.includes(model)">Use custom name: <span class="ai-id" x-text="model"></span> <span class="muted">(not on the provider's list; checked when you test)</span></div>
-  </div>
+  </div></div>
   <div class="ai-foot"><span>List from ${time} · ${models.length} models${list.filtered_out ? ` · ${list.filtered_out} non-chat hidden` : ""}</span>
     <button class="btn btn-ghost btn-sm" type="button" hx-post="/settings/ai/providers/models" hx-vals='{"refresh":"1"}' hx-target="#ai-models" hx-swap="innerHTML">Refresh</button>
     <label><input type="checkbox" name="all" value="1"${all ? raw(" checked") : ""} @change="$dispatch('reload-models')" /> Show all</label></div></div>`;
