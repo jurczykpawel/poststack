@@ -11,8 +11,9 @@ function clip(text: string): string {
 }
 
 /**
- * Recent back-and-forth in a DM conversation, oldest first, EXCLUDING the newest row — that's the
- * triggering inbound message, which the caller already sends separately as the newest labeled turn.
+ * Recent back-and-forth in a DM conversation, oldest first, EXCLUDING the newest inbound row — that's
+ * the triggering message, which the caller already sends separately as the newest labeled turn. It is
+ * not always the newest row: a message processed late can sit above a reply sent in the meantime.
  */
 async function resolveDmHistory(conversationId: string, turns: number): Promise<string[]> {
   const rows = await db.query.messages.findMany({
@@ -21,8 +22,10 @@ async function resolveDmHistory(conversationId: string, turns: number): Promise<
     limit: turns + 1,
     columns: { direction: true, text: true },
   });
+  const trigger = rows.findIndex((r) => r.direction === "inbound");
   return rows
-    .slice(1) // drop the newest (the triggering message)
+    .filter((_, i) => i !== trigger)
+    .slice(0, turns)
     .reverse()
     .filter((r) => r.text?.trim())
     .map((r) => `${r.direction === "inbound" ? "Customer" : "You"}: ${clip(r.text!)}`);
