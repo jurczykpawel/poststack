@@ -502,6 +502,9 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
 
 type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { display_name: string | null; platform: string } };
 
+/** Set when the plan lacks `contacts_crm`: the status and auto-reply controls render locked. */
+type ThreadLock = { upgradeUrl: string } | null;
+
 const STATUS_LABEL: Record<string, string> = { open: "Open", closed: "Closed", snoozed: "Snoozed" };
 const STATUS_TIP: Record<string, string> = {
   open: "Active — sitting in your inbox.",
@@ -513,9 +516,10 @@ const STATUS_TIP: Record<string, string> = {
  *  the status mutation on PATCH /conversations/:id. Marking Done leaves it out of the active inbox
  *  until the person writes again (the incoming workers auto-reopen). The `snoozed` status still
  *  exists in the schema for a future timed-snooze, but isn't exposed as a button today. */
-function renderThreadActions(conv: ConvControls): Html {
-  const statusBtn = (label: Html, status: string, title: string) =>
-    html`<button class="btn btn-sm" title="${title}" hx-post="/inbox/${conv.id}/conversation" hx-ext="json-enc" hx-vals='${`{"status":"${status}"}`}' hx-target="#thread" hx-swap="innerHTML">${label}</button>`;
+function renderThreadActions(conv: ConvControls, lock: ThreadLock): Html {
+  const statusBtn = (label: Html, status: string, title: string) => lock
+    ? html`<button class="btn btn-sm" type="button" disabled>${label}</button>${proLink(lock.upgradeUrl, "PRO", "PRO: upgrade to close or reopen conversations")}`
+    : html`<button class="btn btn-sm" title="${title}" hx-post="/inbox/${conv.id}/conversation" hx-ext="json-enc" hx-vals='${`{"status":"${status}"}`}' hx-target="#thread" hx-swap="innerHTML">${label}</button>`;
   return html`<span class="th-actions">${conv.status === "open"
     ? statusBtn(html`${icon("check", "ico", 14)} Done`, "closed", "Mark done — leaves the inbox until this person messages again.")
     : statusBtn(html`${icon("reopen", "ico", 14)} Reopen`, "open", "Put it back in the active inbox.")}</span>`;
@@ -525,24 +529,26 @@ function renderThreadActions(conv: ConvControls): Html {
  *  tone dot, a "Needs reply" badge, and the auto-replies toggle SWITCH (checked = bot on). The switch
  *  fires the SAME pause/resume mutation the old button did — flipping the current state on change —
  *  plus a collapsible legend so the controls stay self-explanatory. Wired to PATCH /conversations/:id. */
-function renderConvControls(conv: ConvControls): Html {
+function renderConvControls(conv: ConvControls, lock: ThreadLock): Html {
   const statusTone: Tone = conv.status === "open" ? "info" : conv.status === "closed" ? "ok" : "neutral";
   const paused = conv.is_automation_paused;
   return html`<div class="th-controls">
     <span class="badge tone-${statusTone}" title="${STATUS_TIP[conv.status] ?? ""}">${dot(statusTone)}${STATUS_LABEL[conv.status] ?? conv.status}</span>
     ${conv.needs_manual_reply ? html`<span class="badge tone-bad" title="Automation didn't handle this — a human should reply.">${icon("alert", "ico", 11)} Needs reply</span>` : html``}
     ${conv.assigned_to ? html`<span class="muted" title="Assigned to a teammate.">assigned</span>` : html``}
-    <label class="pause-row ${paused ? "is-paused" : ""}" title="${paused ? "Auto-replies are paused for this person — flip the switch on to let the bot reply again." : "The bot auto-replies to this person — flip the switch off to answer manually."}">
+    <span class="pause-ctl"><label class="pause-row ${paused ? "is-paused" : ""}" title="${lock ? "" : paused ? "Auto-replies are paused for this person — flip the switch on to let the bot reply again." : "The bot auto-replies to this person — flip the switch off to answer manually."}">
       <input type="checkbox" class="switch" ${paused ? "" : "checked"}
-        hx-post="/inbox/${conv.id}/conversation" hx-ext="json-enc"
+        ${lock ? "disabled" : html`hx-post="/inbox/${conv.id}/conversation" hx-ext="json-enc"
         hx-vals='${`{"is_automation_paused":${paused ? "false" : "true"}}`}'
-        hx-target="#thread" hx-swap="innerHTML" />
+        hx-target="#thread" hx-swap="innerHTML"`} />
       <span>${paused ? "Auto-replies paused" : "Auto-replies on"}</span>
-    </label>
+    </label>${lock ? proLink(lock.upgradeUrl, "PRO", "PRO: upgrade to pause auto-replies") : ""}</span>
     <details class="thread-legend"><summary class="muted">${icon("info", "ico", 13)} what do these mean?</summary>
       <div class="muted" style="margin-top:.3rem;line-height:1.5">
-        <strong>Done</strong> — handled; leaves the inbox until they write again (find it under the <em>Done</em> filter).<br/>
-        <strong>Auto-replies</strong> — toggle the bot on/off for this person; off means you reply by hand.<br/>
+        ${lock
+          ? html`<strong>Done / Reopen</strong> and the <strong>Auto-replies</strong> switch need PRO; the labels show this conversation's current state.<br/>`
+          : html`<strong>Done</strong> — handled; leaves the inbox until they write again (find it under the <em>Done</em> filter).<br/>
+        <strong>Auto-replies</strong> — toggle the bot on/off for this person; off means you reply by hand.<br/>`}
         <strong>Needs reply</strong> — automation found no rule for this; waiting on a human.
       </div>
     </details>
@@ -661,9 +667,10 @@ export function renderThread(
   // but the human-reply box is locked (rules still auto-reply for free). `upgradeUrl` for the lock.
   // `pollDrafts`: how many drafts already existed right BEFORE this click's job was enqueued — the
   // poll waits for the count to grow past this, not just "is there any draft" (see renderDraftsRegion).
-  opts: { error?: string; draft?: string; canReply?: boolean; canAiDraft?: boolean; aiConfigured?: boolean; upgradeUrl?: string; drafts?: DraftBubble[]; pollDrafts?: number; draftStartedAt?: number } = {},
+  opts: { error?: string; draft?: string; canReply?: boolean; canManage?: boolean; canAiDraft?: boolean; aiConfigured?: boolean; upgradeUrl?: string; drafts?: DraftBubble[]; pollDrafts?: number; draftStartedAt?: number } = {},
 ): Html {
   const canReply = opts.canReply ?? true;
+  const lock: ThreadLock = opts.canManage === false ? { upgradeUrl: opts.upgradeUrl ?? "#" } : null;
   const drafts = opts.drafts ?? [];
   const canAiDraft = opts.canAiDraft ?? false;
   // Whether an AI provider key is set. Defaults to true so callers that don't pass it keep the old
@@ -709,9 +716,9 @@ export function renderThread(
       <div class="th-top">
         <span class="th-av">${initialsOf(name)}</span>
         <span class="th-id"><div class="th-nm">${title}</div><div class="th-via">${platformVia(conv)}</div></span>
-        ${renderThreadActions(conv)}
+        ${renderThreadActions(conv, lock)}
       </div>
-      ${renderConvControls(conv)}
+      ${renderConvControls(conv, lock)}
     </div>
     ${opts.error ? html`<div class="notice notice-err">${opts.error}</div>` : html``}
     <div id="thread-msgs" class="thread-msgs${isEmail ? " email-list" : ""}" x-data="{ stick: true }" x-init="$nextTick(() => $el.scrollTop = $el.scrollHeight)" @scroll.passive="stick = $el.scrollHeight - $el.scrollTop - $el.clientHeight < 48" @htmx:after-swap="if (stick) $el.scrollTop = $el.scrollHeight" hx-get="/inbox/${conv.id}/messages" hx-trigger="every 5s" hx-swap="innerHTML">${renderMessages(messages, conv.thread_type, ctx)}</div>
@@ -1261,7 +1268,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // workspace_id alongside the PK keeps the unread reset tenant-scoped.
     await db.update(conversations).set({ unread_count: 0 }).where(and(eq(conversations.id, id), eq(conversations.workspace_id, a.workspaceId))).catch(() => {});
     const [msgs, drafts] = await Promise.all([loadMessages(id), loadDrafts(id, a.workspaceId)]);
-    const thread = renderThread(conv, msgs, { canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts });
+    const thread = renderThread(conv, msgs, { canManage: features.has("contacts_crm"), canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts });
 
     // htmx swaps the bare thread into #thread; a DIRECT navigation (e.g. the deep-link from a webhook
     // event's "Conversation →") must render the FULL inbox page with this thread open — otherwise the
@@ -1371,9 +1378,9 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     if (!res || res.status >= 400) {
       const errBody = res ? await res.json().catch(() => null) : null;
       const error = formErrorText(errBody, "Could not send the reply. Please try again.");
-      return c.html(renderThread(conv, await loadMessages(id), { error, draft, canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
+      return c.html(renderThread(conv, await loadMessages(id), { error, draft, canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
     }
-    return c.html(renderThread(conv, await loadMessages(id), { canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
+    return c.html(renderThread(conv, await loadMessages(id), { canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
   });
 
   // Conversation controls: status (close/snooze/reopen) + automation pause toggle, delegated to the
@@ -1395,7 +1402,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     if (!conv) return c.notFound();
     const error = !res || res.status >= 400 ? await noticeFrom(res, "Could not update the conversation.") : undefined;
     if (!error) c.header("HX-Trigger-After-Swap", "conversation-updated");
-    return c.html(renderThread(conv, await loadMessages(id), { error, canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
+    return c.html(renderThread(conv, await loadMessages(id), { error, canManage: features.has("contacts_crm"), canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
   });
 
   // On-demand AI draft (PRO): the inbox "Generate reply" button. Enqueues an `ai-draft` job with
@@ -1429,7 +1436,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // operator and re-render with the buttons disabled. Mirrors the API's `ai_configured=false`.
     if (!aiConfigured) {
       toastHeader(c, "warn", "AI provider not configured - set an API key in Settings.");
-      return c.html(renderThread(conv, await loadMessages(id), { canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
+      return c.html(renderThread(conv, await loadMessages(id), { canManage: features.has("contacts_crm"), canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
     }
 
     const form = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1471,7 +1478,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     }
     if (!incomingText) {
       toastHeader(c, "warn", "Nothing to reply to yet.");
-      return c.html(renderThread(conv, await loadMessages(id), { canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
+      return c.html(renderThread(conv, await loadMessages(id), { canManage: features.has("contacts_crm"), canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts: await loadDrafts(id, a.workspaceId) }));
     }
     if (target === "public" && !commentId) {
       toastHeader(c, "bad", "No comment to reply to here.");
@@ -1515,7 +1522,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // poll (renderDraftsRegion), waiting for the count to grow past however many already existed
     // (an earlier, still-unapproved draft on this same conversation must keep showing, not vanish).
     const drafts = await loadDrafts(id, a.workspaceId);
-    return c.html(renderThread(conv, await loadMessages(id), { canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts, pollDrafts: expectMoreThan, draftStartedAt }));
+    return c.html(renderThread(conv, await loadMessages(id), { canManage: features.has("contacts_crm"), canReply, canAiDraft: true, aiConfigured, upgradeUrl, drafts, pollDrafts: expectMoreThan, draftStartedAt }));
   });
 
   // In-thread approval drafts (rule-holds + AI drafts shown as bubbles in the inbox). Accept/Reject
@@ -1528,7 +1535,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const conv = await loadConversation(convId, a.workspaceId);
     if (!conv) return c.notFound();
     const [msgs, drafts] = await Promise.all([loadMessages(convId), loadDrafts(convId, a.workspaceId)]);
-    return c.html(renderThread(conv, msgs, { canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts, error }));
+    return c.html(renderThread(conv, msgs, { canManage: features.has("contacts_crm"), canReply: features.has("manual_reply"), canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts, error }));
   };
 
   // Resolve a pending approval to its conversation, workspace-scoped — a foreign/missing row → 404
@@ -2351,10 +2358,10 @@ export function renderSubscriptionPanel(statuses: ChannelSubscriptionStatus[]): 
   }
   const fieldBadges = (fields: string[], tone: string) =>
     fields.length ? html`<span class="pill-row">${fields.map((f) => html`<span class="badge tone-${tone}">${f}</span>`)}</span>` : html`<span style="color:var(--text-3)">—</span>`;
-  return html`<div id="wh-subs"><div class="table-wrap"><table><thead><tr><th>Account</th><th>Active</th><th>Missing</th><th class="th-act"></th></tr></thead>
+  return html`<div id="wh-subs"><div class="table-wrap cards"><table><thead><tr><th>Account</th><th>Active</th><th>Missing</th><th class="th-act"></th></tr></thead>
     <tbody>${statuses.map(
       (s) => html`<tr>
-        <td>
+        <td data-label="Account"><div>
           <div style="font-weight:600;color:var(--text-1)">${PLATFORM_LABELS[s.platform] ?? s.platform} · ${s.displayName ?? s.channelId}</div>
           ${s.kind === "instagram_login"
             ? html`<div style="font-size:.68rem;color:var(--text-3);margin-top:2px"><small>Per-account Instagram Login subscription</small></div>`
@@ -2381,9 +2388,9 @@ export function renderSubscriptionPanel(statuses: ChannelSubscriptionStatus[]): 
                     </div>`}
               </div>`
             : ""}
-        </td>
-        <td style="max-width:22rem">${fieldBadges(s.active, "ok")}</td>
-        <td style="max-width:18rem">${fieldBadges(s.missing, "warn")}</td>
+        </div></td>
+        <td data-label="Active" style="max-width:22rem">${fieldBadges(s.active, "ok")}</td>
+        <td data-label="Missing" style="max-width:18rem">${fieldBadges(s.missing, "warn")}</td>
         <td class="th-act">${s.missing.length || (s.igLogin && (s.igLogin.missing.length || s.igLogin.error))
           ? html`<button class="btn btn-sm btn-primary" hx-post="/webhooks/subscriptions/${s.channelId}/fix" hx-target="#wh-subs" hx-swap="outerHTML">Fix</button>`
           : html`<button class="btn btn-sm" hx-post="/webhooks/subscriptions/${s.channelId}/fix" hx-target="#wh-subs" hx-swap="outerHTML" title="Re-apply the full subscription">Re-apply</button>`}</td>

@@ -53,4 +53,10 @@ describe("renderSubscriptionPanel — clear labelling of dual vs IG-Login subscr
     expect(html).toContain("pages_messaging");
     expect(html).not.toContain("Instagram Login (per-account)");
   });
+
+  it("labels each cell so rows can stack as cards on a phone", () => {
+    const html = renderSubscriptionPanel([fbOnly]).toString();
+    expect(html).toContain('class="table-wrap cards"');
+    for (const label of ["Account", "Active", "Missing"]) expect(html).toContain(`data-label="${label}"`);
+  });
 });

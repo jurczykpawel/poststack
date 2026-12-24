@@ -14,6 +14,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - YouTube: when many channels are connected, channels without a comment in the last 7 days are checked for new comments less often (as rarely as every 4 hours), to stay within the daily API quota. Channels with recent comments are still checked every 15 minutes.
 - Webhooks: custom headers now belong to one server. Changing the protocol, host or port of an endpoint or the alert webhook asks for the headers again (API: 422 on `headers`; `{}` clears them). Changing only the path keeps them. Both forms can also remove saved headers.
 
+### Fixed
+- Inbox on the free plan: Done, Reopen and the auto-replies switch now show that they need PRO before you click, and the hint in the reply box is fully visible on phones.
+- Webhooks: on phones each connected account shows as a card, so Fix and Re-apply stay on screen.
+
 ## [0.27.17] - 2026-12-24
 
 ### Fixed

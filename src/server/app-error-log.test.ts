@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { DrizzleQueryError } from "drizzle-orm";
+import { buildApp } from "./app"; // loading the whole app stays outside the test's time limit
 
 const MARK = "marker-value-123";
 const SQL = `select "id" from "api_keys" where "key_hash" = $1`;
@@ -22,7 +23,6 @@ vi.mock("@/lib/auth", async (original) => ({
 describe("API error log for a failed query", () => {
   it("names the query and the cause, not the values", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { buildApp } = await import("./app");
 
     const res = await buildApp().request("/api/v1/brands");
 
