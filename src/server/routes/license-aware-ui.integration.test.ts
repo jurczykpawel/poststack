@@ -298,4 +298,38 @@ describe("license-aware dashboard UI", () => {
     expect(body).toContain("Instagram"); // limitation note
     expect(body).toContain("post likes");
   });
+
+  it("locks Done/Reopen and the auto-replies switch without the contacts CRM, on open and after an action", async () => {
+    if (!TEST_DB) return;
+    const CH = "1ace0000-0000-0000-0000-0000000000e3";
+    await db.insert(s.channels).values({ id: CH, workspace_id: WS, platform: "facebook", platform_id: "FB-THR", token_encrypted: "x", webhook_secret: "s", status: "active" });
+    const [ct] = await db.insert(s.contacts).values({ workspace_id: WS, display_name: "Thread Person" }).returning({ id: s.contacts.id });
+    const [cv] = await db.insert(s.conversations).values({ workspace_id: WS, channel_id: CH, contact_id: ct!.id, platform: "facebook" }).returning({ id: s.conversations.id });
+    const headers = { cookie, "hx-request": "true", "content-type": "application/json" };
+    const open = async () => (await app.request(`/inbox/${cv!.id}`, { headers })).text();
+    const act = async (patch: object) => (await app.request(`/inbox/${cv!.id}/conversation`, { method: "POST", headers, body: JSON.stringify(patch) })).text();
+    const head = (body: string) => body.slice(body.indexOf('class="thread-head"'), body.indexOf('id="thread-msgs"'));
+
+    for (const body of [await open(), await act({ status: "closed" })]) {
+      const free = head(body);
+      expect(free).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Done/);
+      expect(free).toMatch(/<input type="checkbox" class="switch"[^>]*checked[^>]*disabled/);
+      expect(free).not.toContain("hx-post");
+      expect(free.match(/class="pro-link"/g)).toHaveLength(2);
+      expect(free).toContain('aria-label="PRO: upgrade to close or reopen conversations"');
+      expect(free).toContain('aria-label="PRO: upgrade to pause auto-replies"');
+      expect(free).toContain(">Open</span>");
+      expect(free).toContain("need PRO");
+      const upgrade = body.match(/href="([^"]*)">Upgrade to reply/)![1];
+      expect(free.split(`href="${upgrade}"`)).toHaveLength(3);
+    }
+
+    await licenseInstance();
+    for (const body of [await open(), await act({ is_automation_paused: true })]) {
+      const pro = head(body);
+      expect(pro).not.toContain("disabled");
+      expect(pro).not.toContain("pro-link");
+      expect(pro.match(/hx-post=/g)).toHaveLength(2);
+    }
+  });
 });
