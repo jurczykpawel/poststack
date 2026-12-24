@@ -441,6 +441,25 @@ describe("queue post panel", () => {
   });
 });
 
+describe("retry needs a channel", () => {
+  it("is offered for a failed post on a live channel and nowhere once the channel is removed", async () => {
+    if (!TEST_DB) return;
+    const gone = await addChannel(workspaceId, "Removed page");
+    await db.update(channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(channels.id, gone));
+    const live = await seed({ status: "failed", lastError: "Token expired" });
+    const orphan = await seed({ status: "failed", channel: gone, lastError: "Channel was removed" });
+    for (const path of ["/queue?status=attention", `/queue?status=attention&open=${live}`, `/queue/${live}`]) {
+      expect(await page(path), path).toContain(`/queue/${live}/retry`);
+    }
+    for (const path of ["/queue?status=attention", `/queue?status=attention&open=${orphan}`, `/queue/${orphan}`]) {
+      const out = await page(path);
+      expect(out, path).not.toContain(`/queue/${orphan}/retry`);
+      expect(out, path).toContain(`/queue/${orphan}/cancel`);
+      expect(out, path).toContain("Channel was removed");
+    }
+  });
+});
+
 describe("queue actions keep the list in place", () => {
   it("publish now, cancel, retry and reschedule return the list for the address the viewer is on", async () => {
     if (!TEST_DB) return;

@@ -1817,6 +1817,8 @@ form.htmx-request { opacity: 0.85; transition: opacity 0.1s; }
 /* An open row menu must sit above the next rows' actions, or a click on it lands on the neighbour's button. */
 .q-end:has(.q-menu[open]), .dl-table .q-act:has(.q-menu[open]) { z-index: 30; }
 .dl-table td:has(.q-act) { overflow: visible; }
+.dl-table .q-act { flex-wrap: wrap; }
+.dl-table .q-act .btn { white-space: normal; }
 .q-form, .q-pn { display: contents; }
 .q-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; font-size: 12.5px; }
 .q-full { margin-left: auto; }

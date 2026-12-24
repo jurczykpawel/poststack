@@ -29,6 +29,7 @@ export interface QueueRow {
   platform: string;
   metadata: unknown;
   channelName: string;
+  channelRemoved: boolean;
 }
 
 export interface QueueFilters {
@@ -51,6 +52,7 @@ const ROW_COLUMNS = {
   metadata: channels.metadata,
   name: channels.display_name,
   account: channels.platform_id,
+  channelRemoved: sql<boolean>`${channels.deleted_at} is not null`,
 };
 
 function toRow(r: Omit<QueueRow, "channelName"> & { name: string | null; account: string }): QueueRow {

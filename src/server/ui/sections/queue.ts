@@ -106,9 +106,9 @@ const HX_HEAD = `hx-target="#post-detail-head" hx-swap="outerHTML"`;
 
 const isPendingStatus = (s: string) => s === "scheduled" || s === "held";
 
-function detailActions(post: DeliveryRow): Html {
+function detailActions(post: DeliveryRow, channelRemoved: boolean): Html {
   const back = `/queue/${post.id}`;
-  const retry = post.status === "failed"
+  const retry = post.status === "failed" && !channelRemoved
     ? html`<form method="post" action="${back}/retry" hx-post="${back}/retry" ${raw(HX_HEAD)} hx-confirm="Retry publishing this post now?" data-confirm-label="Retry">${btn({ label: "Retry", variant: "primary", icon: "reconnect" })}</form>`
     : "";
   const confirm = post.status === "held" && post.tiktok_confirmation === "required"
@@ -135,7 +135,7 @@ function postDetailHead(item: QueueItem): Html {
         </div>
       </div>
     </div>
-    ${detailActions(post)}
+    ${detailActions(post, !!channel.deleted_at)}
   </section>`;
 }
 
