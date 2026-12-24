@@ -22,6 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The page header now shows only the section name, such as Inbox or Settings; the product name stays in the browser tab title.
 - Inbox: a held reply that waited too long for its channel to be reconnected now shows as not delivered instead of sent.
 - Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
+- Buttons with an icon, such as "New post" and "Retry", no longer draw a dark box around the icon.
 - Command palette: every Settings page, such as API keys or License, can be found by its name.
 - Inbox: a manual public reply to a comment that could not be sent now stays in the conversation as failed, with the reason.
 - Inbox: a manual public reply to a comment waiting for a channel to be reconnected now shows in the conversation as held.
