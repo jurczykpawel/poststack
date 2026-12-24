@@ -23,6 +23,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Inbox: a held reply that waited too long for its channel to be reconnected now shows as not delivered instead of sent.
 - Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
 - Buttons with an icon, such as "New post" and "Retry", no longer draw a dark box around the icon.
+- Channels: Resume and Enable in the dashboard now make the channel active and send what was waiting for it, the same as the API.
 - Command palette: every Settings page, such as API keys or License, can be found by its name.
 - Inbox: a manual public reply to a comment that could not be sent now stays in the conversation as failed, with the reason.
 - Inbox: sending a failed direct message again with the same `Idempotency-Key` now updates its entry in the conversation instead of adding a second one.

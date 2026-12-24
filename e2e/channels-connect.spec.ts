@@ -122,3 +122,16 @@ test("unconfigured YouTube returns to Channels with a setup message", async ({ p
   await expect(page).toHaveURL(/\/channels\?error=youtube_not_configured/);
   await expect(page.getByText("Ask the instance administrator to set it up.", { exact: false })).toBeVisible();
 });
+
+test("a channel paused and resumed in the panel is still active after a reload", async ({ page }) => {
+  const { errors } = watchConsole(page);
+  await gotoOk(page, "/channels");
+  await page.getByRole("link", { name: /E2E FB Page/ }).first().click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

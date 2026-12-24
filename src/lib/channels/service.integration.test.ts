@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -204,5 +204,46 @@ describe("channels service — getChannel + mutations are workspace-scoped", () 
     const id = await makeChannel(WS_A, { platform: "telegram", platformId: "TG", status: "needs_reauth" });
     const status = await svc.runHealthCheck(WS_A, id);
     expect(status).toBe("active");
+  });
+});
+
+describe("channels service — setChannelStatus to active", () => {
+  const queued = async (id: string) =>
+    (await db.execute(sql`select key from graphile_worker.jobs where key in (${`drain-channel:${id}`}, ${`resume-channel:${id}`}) order by key`))
+      .rows.map((r) => r.key);
+
+  it("resumes a paused channel: active, held messages drained, deferred steps resumed", async () => {
+    if (!TEST_DB) return;
+    const id = await makeChannel(WS_A, { platform: "facebook", platformId: "RESUME", status: "paused" });
+    await svc.setChannelStatus(WS_A, id, "active");
+    expect((await svc.getChannel(WS_A, id))?.status).toBe("active");
+    expect(await queued(id)).toEqual([`drain-channel:${id}`, `resume-channel:${id}`]);
+  });
+
+  it("enables a disabled channel: active and held messages drained", async () => {
+    if (!TEST_DB) return;
+    const id = await makeChannel(WS_A, { platform: "facebook", platformId: "ENABLE", status: "disabled" });
+    await svc.setChannelStatus(WS_A, id, "active");
+    expect((await svc.getChannel(WS_A, id))?.status).toBe("active");
+    expect(await queued(id)).toEqual([`drain-channel:${id}`]);
+  });
+
+  it("refuses an account already active in another workspace and leaves the channel as it was", async () => {
+    if (!TEST_DB) return;
+    await makeChannel(WS_B, { platform: "facebook", platformId: "SHARED" });
+    const id = await makeChannel(WS_A, { platform: "facebook", platformId: "SHARED", status: "disabled" });
+    await expect(svc.setChannelStatus(WS_A, id, "active")).rejects.toMatchObject({
+      status: 409,
+      message: "This account is already connected and active in another workspace",
+    });
+    expect((await svc.getChannel(WS_A, id))?.status).toBe("disabled");
+    expect(await queued(id)).toEqual([]);
+  });
+
+  it("a passing health check keeps a paused channel paused", async () => {
+    if (!TEST_DB) return;
+    const id = await makeChannel(WS_A, { platform: "telegram", platformId: "TG-PAUSED", status: "paused" });
+    await svc.runHealthCheck(WS_A, id);
+    expect((await svc.getChannel(WS_A, id))?.status).toBe("paused");
   });
 });

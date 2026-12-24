@@ -7,7 +7,8 @@
 // (= the row's `platform_id`) so the ported PostStack section markup reads naturally; capabilities
 // are computed (never stored) via channels/capabilities.
 import { and, asc, desc, eq, isNull, isNotNull, ilike, ne, or } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { db, isUniqueViolation } from "@/lib/db";
+import { addJobTx } from "@/lib/queue/client";
 import { channels, channelRateState, insightConnections, type Platform } from "@/db/schema";
 import { getProvider } from "@/lib/platforms/registry";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
@@ -274,15 +275,69 @@ export async function reconnectManualToken(workspaceId: string, id: string, toke
   await connectManualToken(workspaceId, { platform: ch.platform, token });
 }
 
-/** Set a channel's operational status (paused / active / disabled). Healthy→active drains held. */
-export async function setChannelStatus(workspaceId: string, id: string, status: ChannelStatus): Promise<void> {
-  await ownChannelOr404(workspaceId, id);
-  if (status === "active") {
-    // Route through the health helper so a needs_reauth→active recovery enqueues the drain.
-    await markChannelHealthy(id);
-    return;
+/** Apply settings or a status change to a channel; shared by the API and the dashboard. */
+export async function updateChannel(
+  workspaceId: string,
+  id: string,
+  data: Partial<Pick<typeof channels.$inferInsert, "publish_target" | "display_name" | "status" | "default_auto_story" | "default_auto_story_mode">>,
+) {
+  const existing = await ownChannelOr404(workspaceId, id);
+  try {
+    // Apply the change AND, when this resumes the channel (→ active from paused/needs_reauth),
+    // enqueue the drain that flushes anything parked while it was off — in ONE transaction (a
+    // transactional outbox). A failed enqueue rolls the status flip back, so the next retry
+    // still sees a non-active channel and re-drains, rather than stranding held messages behind
+    // an already-active channel (same fix as markChannelHealthy).
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(channels)
+        .set(data)
+        // workspace_id alongside the PK keeps the update tenant-scoped.
+        .where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)))
+        .returning({
+          default_auto_story: channels.default_auto_story,
+          default_auto_story_mode: channels.default_auto_story_mode,
+          publish_target: channels.publish_target,
+          id: channels.id,
+          platform: channels.platform,
+          platform_id: channels.platform_id,
+          display_name: channels.display_name,
+          username: channels.username,
+          profile_picture: channels.profile_picture,
+          status: channels.status,
+          last_error: channels.last_error,
+          last_health_at: channels.last_health_at,
+          created_at: channels.created_at,
+        });
+      if (!row) throw new ApiError("not_found", "Channel not found", 404);
+      if (row.status === "active" && existing.status !== "active") {
+        await addJobTx(tx, "drain-channel", { channelId: id }, { jobKey: `drain-channel:${id}` });
+        // Resuming a PAUSED channel also resumes any drip steps deferred by the pause, at once,
+        // instead of waiting for the 30-min poll. Enqueue a single background job (like the
+        // drain above) rather than fanning out an enqueue per enrollment inside THIS transaction —
+        // a channel can have tens of thousands of active enrollments, which would OOM/lock-timeout
+        // the unpause at scale. The worker keyset-pages them. (needs_reauth deferral goes via
+        // held/drain, not the pause path, so only `paused` is relevant here.)
+        if (existing.status === "paused") {
+          await addJobTx(tx, "resume-channel-enrollments", { channelId: id }, { jobKey: `resume-channel:${id}` });
+        }
+      }
+      return row;
+    });
+  } catch (err) {
+    // Reactivating an account that is already active in another workspace hits the
+    // active-channel uniqueness index. The DB correctly rejects it (one live channel
+    // per account) — surface that as a clean conflict, not a 500.
+    if (isUniqueViolation(err)) {
+      throw new ApiError("conflict", "This account is already connected and active in another workspace", 409);
+    }
+    throw err;
   }
-  await db.update(channels).set({ status }).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId)));
+}
+
+/** Set a channel's operational status (paused / active / disabled). */
+export async function setChannelStatus(workspaceId: string, id: string, status: ChannelStatus): Promise<void> {
+  await updateChannel(workspaceId, id, { status });
 }
 
 /** Rename a channel (display name only). */

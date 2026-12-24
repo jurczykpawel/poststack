@@ -1109,9 +1109,9 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
   r.post("/channels/:id/health-check", guard, action((ws, id) => runHealthCheck(ws, id), (ch) =>
     ch.status === "active" ? "Health check passed" : "Health check: channel needs reauth"));
   r.post("/channels/:id/pause", guard, action((ws, id) => setChannelStatus(ws, id, "paused"), () => "Channel paused"));
-  r.post("/channels/:id/resume", guard, action((ws, id) => setChannelStatus(ws, id, "active"), () => "Channel resumed"));
+  r.post("/channels/:id/resume", guard, action((ws, id) => setChannelStatus(ws, id, "active"), () => "Channel resumed", undefined, undefined, true));
   r.post("/channels/:id/disable", guard, action((ws, id) => setChannelStatus(ws, id, "disabled"), () => "Channel disabled"));
-  r.post("/channels/:id/enable", guard, action((ws, id) => setChannelStatus(ws, id, "active"), () => "Channel enabled"));
+  r.post("/channels/:id/enable", guard, action((ws, id) => setChannelStatus(ws, id, "active"), () => "Channel enabled", undefined, undefined, true));
   r.post("/channels/:id/rename", guard, action(async (ws, id, c) => {
     const form = await c.req.parseBody();
     await setChannelDisplayName(ws, id, String(form.displayName ?? ""));
