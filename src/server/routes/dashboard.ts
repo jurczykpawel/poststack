@@ -171,7 +171,7 @@ const CONV_QUERY = {
     subject: true,
   },
   with: {
-    channel: { columns: { id: true, display_name: true, platform: true } },
+    channel: { columns: { id: true, display_name: true, username: true, platform: true } },
     contact: {
       columns: { id: true, display_name: true, avatar_url: true },
       with: { contact_channels: { columns: { platform_sender_id: true, platform_username: true }, limit: 1 } },
@@ -338,7 +338,12 @@ export type DraftBubble = {
 };
 
 /** Sender identity for an email thread's cards (the message items carry no per-row sender). */
-type ThreadContext = { name: string; handle: string };
+type ThreadContext = { name: string; handle: string; youtubeChannel: string | null };
+
+function threadContext(conv: ConvName & ConvControls): ThreadContext {
+  const youtubeChannel = conv.platform === "youtube" ? conv.channel.display_name || conv.channel.username || "" : null;
+  return { name: contactName(conv), handle: contactHandle(conv), youtubeChannel };
+}
 
 /** The mono meta line under a DM bubble: the message's own clock time, plus the outbound delivery
  *  receipt inline ("· ✓✓ Seen 14:06" / "· ✓✓ Delivered" / "· ✓ Sent"). Read beats delivered. */
@@ -475,9 +480,11 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
           ? html`<a class="cmt-link" href="${it.postUrl}" target="_blank" rel="noopener">${postLabel} ↗</a>`
           : html`<span class="cmt-link">${postLabel}</span>`
         : html``;
+      // YouTube requires the publishing channel's name and the video title next to its comments.
+      const youtube = ctx?.youtubeChannel ?? null;
       return [separator, html`<div class="msg msg-in msg-comment">
         <div class="bubble">
-          <div class="cmt-top">${icon("comment", "ico", 12)} commented on post${link}</div>
+          <div class="cmt-top${youtube === null ? "" : " cmt-yt"}">${icon("comment", "ico", 12)} commented on post${youtube ? html` <span class="cmt-channel">${youtube}</span>` : html``}${link}</div>
           <div>${it.text}</div>
           ${it.replySent
             ? html`<div class="cmt-dm">${icon("check", "ico", 12)} public reply sent${it.replyText ? html` — “${it.replyText}”` : html``}</div>`
@@ -499,7 +506,7 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
   })}`;
 }
 
-type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { display_name: string | null; platform: string } };
+type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { display_name: string | null; username?: string | null; platform: string } };
 
 /** Set when the plan lacks `contacts_crm`: the status and auto-reply controls render locked. */
 type ThreadLock = { upgradeUrl: string } | null;
@@ -685,7 +692,7 @@ export function renderThread(
   const isEmail = conv.platform === "gmail";
   const name = contactName(conv);
   const title = isEmail ? conv.subject || "(no subject)" : name;
-  const ctx: ThreadContext = { name, handle: contactHandle(conv) };
+  const ctx = threadContext(conv);
   // On-demand "Generate reply" (PRO): drafts an AI reply that's parked for approval. The public
   // option only makes sense on a comment thread (the worker addresses the comment). The button
   // POSTs to /inbox/:id/ai-draft (json-enc) and re-renders the thread with a toast.
@@ -1311,8 +1318,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // sender identity on each card — the message rows themselves carry no per-row from-name/address.
     const conv = await loadConversation(id, a.workspaceId);
     if (!conv) return c.notFound();
-    const ctx: ThreadContext = { name: contactName(conv), handle: contactHandle(conv) };
-    return c.html(renderMessages(await loadMessages(id), conv.thread_type, ctx));
+    return c.html(renderMessages(await loadMessages(id), conv.thread_type, threadContext(conv)));
   });
 
   // Self-terminating poll target for a just-requested AI draft (see renderDraftsRegion). Each hit

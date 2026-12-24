@@ -1548,6 +1548,8 @@ a.msg-chip.msg-media:hover { border-color: var(--accent); }
 .cmt-top { display: flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--info); margin-bottom: 5px; }
 .cmt-top .ico { width: 12px; height: 12px; }
 .cmt-link { margin-left: auto; color: var(--accent); max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmt-yt { flex-wrap: wrap; }
+.cmt-yt .cmt-channel, .cmt-yt .cmt-link { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .cmt-dm { margin-top: 6px; font-size: 11px; color: var(--ok); display: flex; align-items: center; gap: 5px; }
 .cmt-dm .ico { width: 12px; height: 12px; flex: 0 0 auto; }
 .cmt-dm a { color: var(--accent); }

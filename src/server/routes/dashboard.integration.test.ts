@@ -661,6 +661,25 @@ describe("dashboard inbox conversation controls", () => {
     expect(await thread()).toContain(">Our own title ↗");
   });
 
+  it("names the publishing channel next to a YouTube comment, as text, and not on Facebook", async () => {
+    if (!TEST_DB) return;
+    const YT_CH = "dddddddd-0000-0000-0000-0000000000c1";
+    const YT_CONV = "dddddddd-0000-0000-0000-0000000000c2";
+    await db.insert(s.channels).values({ id: YT_CH, workspace_id: WS, platform: "youtube", platform_id: "UC-name", display_name: `<b>Client's</b> channel`, username: "@handle", token_encrypted: "x", webhook_secret: "se3", status: "active" });
+    await db.insert(s.conversations).values({ id: YT_CONV, workspace_id: WS, channel_id: YT_CH, contact_id: CONTACT, platform: "youtube", thread_type: "comment", thread_ref: "VID-N" });
+    await db.insert(s.commentLogs).values({ channel_id: YT_CH, workspace_id: WS, conversation_id: YT_CONV, post_id: "VID-N", post_title: "Film", platform_comment_id: "yt-name-1", comment_text: "nice" });
+    const get = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+    for (const path of [`/inbox/${YT_CONV}`, `/inbox/${YT_CONV}/messages`]) {
+      expect(await get(path)).toContain(`<span class="cmt-channel">&lt;b&gt;Client&#39;s&lt;/b&gt; channel</span>`);
+    }
+    await db.update(s.channels).set({ display_name: "" }).where(eq(s.channels.id, YT_CH));
+    expect(await get(`/inbox/${YT_CONV}`)).toContain(`<span class="cmt-channel">@handle</span>`);
+    await db.insert(s.commentLogs).values({ channel_id: CH, workspace_id: WS, conversation_id: CONV, post_id: "POST-N", platform_comment_id: "fb-name-1", comment_text: "nice" });
+    const facebook = await get(`/inbox/${CONV}`);
+    expect(facebook).toContain(`<div class="cmt-top">`);
+    expect(facebook).not.toContain("cmt-channel");
+  });
+
   it("links a contact to its conversations and the inbox filters by contact", async () => {
     if (!TEST_DB) return;
     // CONTACT (seeded) owns CONV on CH. A second contact with no conversation.

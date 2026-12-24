@@ -10,7 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Added
-- Inbox: a comment on a YouTube video published outside PostStack now shows the video's title.
+- Inbox: a comment on a YouTube video published outside PostStack shows the video's full title and the name of your channel that published it.
 
 ### Changed
 - API: creating, updating and enrolling in sequences now refuse unknown fields with 422 naming each one, instead of ignoring them.
