@@ -118,3 +118,58 @@ test("outgoing endpoints show delivery outcomes at desktop and phone widths", as
     await client.end();
   }
 });
+
+test("headers belong to one server: both forms ask for them again after a move", async ({ page }) => {
+  await setPro(page.request);
+  const created = await page.request.post("/api/v1/webhooks", { data: { url: "https://hooks.example.test/move", headers: { "X-Key": "one" } } });
+  const { data: endpoint } = await created.json();
+  await gotoOk(page, "/webhooks#outgoing");
+  await page.getByRole("button", { name: "Outgoing", exact: true }).click();
+  const shot = async (name: string) => {
+    if (!process.env.E2E_EVIDENCE) return;
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.locator(":focus").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.E2E_EVIDENCE}/${name}-${width}.png` });
+    }
+  };
+
+  const card = page.locator("#wh-outbound .card", { hasText: "hooks.example.test/move" });
+  await card.getByText("Edit URL, events & headers", { exact: true }).click();
+  const url = card.getByLabel("Endpoint URL");
+  const headers = card.getByLabel("Custom headers");
+  await url.fill("https://other.example.test/move");
+  await card.getByRole("button", { name: "Save changes" }).click();
+  await expect(headers).toHaveAccessibleDescription(/belong to one server/);
+  await expect(headers).toBeFocused();
+  await expect(url).toHaveValue("https://other.example.test/move");
+  await expect(card.getByLabel("Remove saved headers")).toBeVisible();
+  await shot("endpoint-refused");
+  await headers.fill("X-Key: two");
+  await card.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator("#wh-outbound")).toContainText("Endpoint updated.");
+  await expect(page.locator("#wh-outbound code", { hasText: "other.example.test/move" })).toBeVisible();
+  expect((await page.request.delete(`/api/v1/webhooks/${endpoint.id}`)).status()).toBe(204);
+
+  const area = page.locator("#alert-webhook-area");
+  const alertUrl = area.getByLabel("Webhook URL");
+  const alertHeaders = area.getByLabel("Custom headers");
+  const save = area.getByRole("button", { name: "Save", exact: true });
+  await area.getByText("Advanced: headers and message template").click();
+  await alertUrl.fill("https://hooks.example.test/alert");
+  await alertHeaders.fill("X-Key: one");
+  await save.click();
+  await expect(area).toContainText("Alert webhook saved.");
+  if (!(await alertUrl.isVisible())) await area.getByRole("button", { name: "Edit" }).click();
+  await alertUrl.fill("https://other.example.test/alert");
+  await save.click();
+  await expect(alertHeaders).toHaveAccessibleDescription(/belong to one server/);
+  await expect(alertUrl).toHaveValue("https://other.example.test/alert");
+  await alertHeaders.focus();
+  await shot("alert-refused");
+  await area.getByLabel("Remove saved headers").check();
+  await save.click();
+  await expect(area).toContainText("Alert webhook saved.");
+  await expect(area).toContainText("0 custom header(s)");
+  expect((await page.request.delete("/settings/alert-webhook")).ok()).toBe(true);
+});

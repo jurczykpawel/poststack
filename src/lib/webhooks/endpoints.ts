@@ -3,7 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { webhookEndpoints } from "@/db/schema";
 import { encryptString, decryptString, openStoredText } from "@/lib/crypto";
-import { assertValidHeaderMap, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
+import { assertHeadersFitServer, assertValidHeaderMap, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 import { ApiError } from "@/lib/api/response";
 import { isKnownEventType } from "@/lib/events";
 import { INVALID_WEBHOOK_HOST, WEBHOOK_URL_CREDENTIALS, webhookUrlError } from "@/lib/webhooks/safe-target";
@@ -125,32 +125,34 @@ export async function updateEndpoint(
     extraFields?: Record<string, unknown>;
   },
 ): Promise<WebhookEndpoint> {
-  const existing = await getEndpoint(workspaceId, id);
-  if (!existing) throw new ApiError("not_found", "Webhook endpoint not found", 404);
+  const where = and(eq(webhookEndpoints.id, id), eq(webhookEndpoints.workspace_id, workspaceId));
+  // The row stays locked so the address check and the write see the same saved values.
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(webhookEndpoints).where(where).for("update");
+    if (!locked) throw new ApiError("not_found", "Webhook endpoint not found", 404);
+    const existing = decryptEndpoint(locked);
 
-  assertValidHeaderMap(patch.headers);
-  const set: Partial<typeof webhookEndpoints.$inferInsert> = {};
-  if (patch.url !== undefined && !keepsStoredUrl(patch.url, existing.url)) {
-    await assertValidUrl(patch.url);
-    set.url = patch.url;
-  }
-  if (patch.eventTypes !== undefined) {
-    assertValidEventTypes(patch.eventTypes);
-    set.event_types = [...new Set(patch.eventTypes)];
-  }
-  if (patch.active !== undefined) set.active = patch.active;
-  if (patch.headers !== undefined) set.custom_headers_encrypted = encryptHeaderMap(patch.headers);
-  if (patch.extraFields !== undefined) set.extra_payload_fields = patch.extraFields;
+    assertValidHeaderMap(patch.headers);
+    const set: Partial<typeof webhookEndpoints.$inferInsert> = {};
+    if (patch.url !== undefined && !keepsStoredUrl(patch.url, existing.url)) {
+      await assertValidUrl(patch.url);
+      if (patch.headers === undefined) assertHeadersFitServer(existing.url, patch.url, existing.headers);
+      set.url = patch.url;
+    }
+    if (patch.eventTypes !== undefined) {
+      assertValidEventTypes(patch.eventTypes);
+      set.event_types = [...new Set(patch.eventTypes)];
+    }
+    if (patch.active !== undefined) set.active = patch.active;
+    if (patch.headers !== undefined) set.custom_headers_encrypted = encryptHeaderMap(patch.headers);
+    if (patch.extraFields !== undefined) set.extra_payload_fields = patch.extraFields;
 
-  if (Object.keys(set).length === 0) return existing;
+    if (Object.keys(set).length === 0) return existing;
 
-  const [row] = await db
-    .update(webhookEndpoints)
-    .set(set)
-    .where(and(eq(webhookEndpoints.id, id), eq(webhookEndpoints.workspace_id, workspaceId)))
-    .returning();
-  if (!row) throw new ApiError("not_found", "Webhook endpoint not found", 404);
-  return decryptEndpoint(row);
+    const [row] = await tx.update(webhookEndpoints).set(set).where(where).returning();
+    if (!row) throw new ApiError("not_found", "Webhook endpoint not found", 404);
+    return decryptEndpoint(row);
+  });
 }
 
 /**

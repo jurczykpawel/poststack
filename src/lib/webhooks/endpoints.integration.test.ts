@@ -152,6 +152,64 @@ describe.skipIf(!TEST_DB)("webhook endpoint service", () => {
     expect(latest.secret_secondary).toBe(preceding.secret);
   });
 
+  const oldHeaders = { Authorization: "old" };
+  const seeded = () => svc.createEndpoint(WS, { url: "https://a.example.com/x", headers: oldHeaders });
+  const stored = async (id: string) => {
+    const { url, headers } = (await svc.getEndpoint(WS, id))!;
+    return { url, headers };
+  };
+
+  it.each([
+    "https://a.example.com/y?q=1",
+    "https://a.example.com:443/x",
+    "https://A.example.com/x",
+  ])("headers belong to one server: %s keeps them", async (url) => {
+    const ep = await seeded();
+    await svc.updateEndpoint(WS, ep.id, { url });
+    expect(await stored(ep.id)).toEqual({ url, headers: oldHeaders });
+  });
+
+  it.each(["https://b.example.com/x", "http://a.example.com/x", "https://a.example.com:8443/x"])(
+    "headers belong to one server: %s asks for them again",
+    async (url) => {
+      const ep = await seeded();
+      await expect(svc.updateEndpoint(WS, ep.id, { url, active: false })).rejects.toMatchObject({
+        status: 422,
+        details: [{ path: "headers", message: expect.stringContaining("belong to one server") }],
+      });
+      expect(await svc.getEndpoint(WS, ep.id)).toMatchObject({ url: ep.url, headers: oldHeaders, active: true });
+    },
+  );
+
+  it.each([{ Authorization: "new" }, {}] as Record<string, string>[])("headers belong to one server: a move with %o stores exactly those", async (headers) => {
+    const ep = await seeded();
+    await svc.updateEndpoint(WS, ep.id, { url: "https://b.example.com/x", headers });
+    expect(await stored(ep.id)).toEqual({ url: "https://b.example.com/x", headers });
+  });
+
+  it("headers belong to one server: a move without saved headers needs none", async () => {
+    const ep = await svc.createEndpoint(WS, { url: "https://a.example.com/x" });
+    await svc.updateEndpoint(WS, ep.id, { url: "https://b.example.com/x" });
+    expect(await stored(ep.id)).toEqual({ url: "https://b.example.com/x", headers: {} });
+  });
+
+  it("headers belong to one server: an edit waiting on a parallel move sees the moved row", async () => {
+    const ep = await seeded();
+    const moved = await svc.createEndpoint(WS, { url: "https://b.example.com/x", headers: { Authorization: "for-b" } });
+    const source = (await db.query.webhookEndpoints.findFirst({ where: eq(s.webhookEndpoints.id, moved.id) }))!;
+    const { encryptHeaderMap } = await import("./header-map");
+    let edit!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.update(s.webhookEndpoints)
+        .set({ url: source.url, custom_headers_encrypted: encryptHeaderMap({ Authorization: "for-b" }) })
+        .where(eq(s.webhookEndpoints.id, ep.id));
+      edit = svc.updateEndpoint(WS, ep.id, { url: "https://a.example.com/y" }).catch((err: unknown) => err);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await edit).toMatchObject({ status: 422 });
+    expect(await stored(ep.id)).toEqual({ url: "https://b.example.com/x", headers: { Authorization: "for-b" } });
+  });
+
   it("deleteEndpoint removes the endpoint and its deliveries", async () => {
     const ep = await svc.createEndpoint(WS, { url: "https://hook.example.com/d" });
     const [e] = await db

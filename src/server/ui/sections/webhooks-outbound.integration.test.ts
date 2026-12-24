@@ -191,6 +191,23 @@ describe.skipIf(!TEST_DB)("/webhooks/outbound dashboard", () => {
     expect((await endpoints.getEndpoint(workspaceId, ep.id))!.headers).toEqual({ "X-New": "2" });
   });
 
+  it("headers belong to one server: the edit form asks again, takes new ones, or removes the saved ones", async () => {
+    const ep = await endpoints.createEndpoint(workspaceId, { url: "https://hooks.example.com/move", headers: { "X-Old": "1" } });
+    const path = `/webhooks/outbound/${ep.id}`;
+    const url = "https://other.example.com/move";
+    const refused = await form(path, { url, headers: "" });
+    expect(refused.status).toBe(422);
+    expect(refused.headers.get("HX-Retarget")).toBe(`#wh-edit-${ep.id}-error-headers`);
+    expect((await endpoints.getEndpoint(workspaceId, ep.id))!.url).toBe(ep.url);
+
+    const saved = await form(path, { url, headers: "X-New: 2", clear_headers: "true" });
+    expect(await saved.text()).toContain('name="clear_headers"');
+    expect((await endpoints.getEndpoint(workspaceId, ep.id))!.headers).toEqual({ "X-New": "2" });
+
+    expect((await form(path, { url: ep.url, clear_headers: "true" })).status).toBe(200);
+    expect(await endpoints.getEndpoint(workspaceId, ep.id)).toMatchObject({ url: ep.url, headers: {} });
+  });
+
   it("leaving extra payload fields blank on edit clears them (they're visible, so blank is an intentional clear)", async () => {
     const ep = await endpoints.createEndpoint(workspaceId, { url: "https://hooks.example.com/eclear", extraFields: { a: 1 } });
     const res = await form(`/webhooks/outbound/${ep.id}`, { url: ep.url, extra: "" });

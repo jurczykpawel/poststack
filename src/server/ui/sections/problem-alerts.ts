@@ -5,6 +5,7 @@ import type { ConfigStatus } from "@/lib/settings/config";
 import { icon } from "../components/icons";
 import { maskUrlCredentials } from "@/lib/notifications/webhook-url";
 import { proLink } from "../components/pro-link";
+import { removeHeadersToggle } from "./webhooks-outbound";
 
 type Html = ReturnType<typeof html>;
 
@@ -40,7 +41,9 @@ export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure:
       <label class="compose-toggle"><input type="checkbox" name="enabled" value="true" ${cfg ? (cfg.enabled ? "checked" : "") : "checked"} /><span>Enabled</span></label>
       <details ${cfg && (headerNames.length || extraCount || selection) ? "open" : ""}><summary class="muted" style="cursor:pointer;font-size:.85rem;margin:.5rem 0">Advanced: headers and message template</summary>
         <label class="fld"><span>Custom headers <small>— one <code>Key: Value</code> per line, encrypted at rest${headerNames.length ? html` · currently set: <strong>${headerNames.join(", ")}</strong> (re-enter to change)` : html``}</small></span>
-          <textarea name="headers" rows="2" placeholder="Authorization: Bearer xxx&#10;X-Api-Key: yyy" style="${mono}"></textarea></label>
+          <textarea name="headers" rows="2" placeholder="Authorization: Bearer xxx&#10;X-Api-Key: yyy" style="${mono}" aria-describedby="alert-headers-error"></textarea></label>
+        <div id="alert-headers-error" role="alert"></div>
+        ${headerNames.length ? removeHeadersToggle() : ""}
         <label class="fld"><span>Extra payload fields <small>— JSON; supports {{type}} {{display_name}} {{days_left}} {{detail}} {{expires_at}}</small></span>
           <textarea name="extra" rows="3" placeholder='{ "to": "ops@example.com", "subject": "${BRAND.name}: {{type}} ({{days_left}}d)" }' style="${mono}">${extraJson}</textarea></label>
         <label class="fld"><span>Only send these standard fields <small>— comma list, blank = all</small></span>
