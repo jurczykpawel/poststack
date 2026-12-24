@@ -346,8 +346,8 @@ function messageMeta(it: Extract<ThreadItem, { kind: "message" }>): Html {
   const queuedLabel = it.status === "unknown" ? "Delivery unknown" : it.status === "held" ? "Held" : it.status === "pending" ? "Queued" : null;
   if (it.direction === "outbound" && queuedLabel) return html`<span class="msg-meta">${clockTime(it.createdAt)} · ${queuedLabel}</span>`;
   const receipt =
-    it.direction === "outbound" && it.status === "failed"
-      ? html` · <span class="msg-failed">Not delivered — ${it.failureReason ?? "the platform refused it (messaging window closed or Human Agent tag not approved)"}</span>`
+    it.direction === "outbound" && (it.status === "failed" || it.status === "expired")
+      ? html` · <span class="msg-failed">Not delivered — ${it.failureReason ?? (it.status === "expired" ? "the channel was reconnected too late to send it" : "the platform refused it (messaging window closed or Human Agent tag not approved)")}</span>`
       : it.direction === "outbound"
       ? it.readAt
         ? html` · ${icon("checks", "ico", 12)} Seen ${clockTime(it.readAt)}`
