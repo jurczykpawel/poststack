@@ -11,6 +11,7 @@ import { recordFirstResponse } from "@/lib/metrics/capture";
 import { approvalIdFromDelivery, recordApprovalFailure } from "@/lib/approvals/delivery";
 import { isContactSubscribed } from "@/lib/contacts/consent";
 import { redactSecrets, publicErrorText } from "@/lib/redact";
+import { truncateCodePoints } from "@/lib/text";
 
 /** Stop re-enqueueing a perpetually rate-limited delivery once the ledger has counted this many
  *  attempts, so it fails (dead-letters) rather than rescheduling forever. */
@@ -88,6 +89,17 @@ function isAmbiguousSendError(error: unknown): error is Error {
   if (error.name === "TimeoutError" || error.name === "AbortError") return true;
   return [error, error.cause].some((cause) => !!cause && typeof cause === "object" && "code" in cause &&
     ["ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"].includes(String(cause.code)));
+}
+
+/** Why a delivery never went out, for the inbox entry: the ledger's last_error (recorded for every
+ *  failure {@link runDelivery} classifies), else the thrown error (e.g. no ledger write happened). */
+export async function deliveryFailureReason(deliveryKey: string, thrown?: unknown): Promise<string | null> {
+  const ledger = await db.query.outboundDeliveries.findFirst({
+    where: eq(outboundDeliveries.delivery_key, deliveryKey),
+    columns: { last_error: true },
+  });
+  const detail = ledger?.last_error ?? (thrown ? publicErrorText(thrown) : null);
+  return detail ? truncateCodePoints(redactSecrets(detail), 500) : null;
 }
 
 /**
