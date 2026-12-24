@@ -323,10 +323,8 @@ export async function revokeGoogleToken(refreshToken: string): Promise<void> {
     redirect: "error",
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new YouTubeApiError(res.status, `Google token revoke ${res.status}: ${body.slice(0, 200)}`);
-  }
+  // The answer is left out: it could repeat a part of the token, which the caller logs.
+  if (!res.ok) throw new YouTubeApiError(res.status, `Google token revoke ${res.status}`);
 }
 
 /** Resolve the authenticated user's own channel (channels.list mine=true) — for connect. */
