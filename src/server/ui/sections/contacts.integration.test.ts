@@ -180,6 +180,17 @@ describe("/contacts list", () => {
     expect(broken).not.toContain('class="dl-detail"');
   });
 
+  it("the phone line under a contact shows a username, and never repeats the e-mail", async () => {
+    if (!TEST_DB) return;
+    const [mail, both] = await seed([{ display_name: "Mail Only", email: "once@example.com" }, { display_name: "Has Handle", email: "both@example.com" }]);
+    await db.insert(s.contactChannels).values({ contact_id: both!.id, channel_id: CH, platform_sender_id: "PS2", platform_username: "handle" });
+    const lines = [...(await get("/contacts")).matchAll(/<div class="dl-sub">([^]*?)<\/div>/g)].map((m) => m[1]);
+    expect(mail).toBeTruthy();
+    expect(lines).toHaveLength(2);
+    expect(lines.join()).not.toContain("example.com");
+    expect(lines.join()).toContain("@handle · ");
+  });
+
   it("no longer serves the old htmx fragment route", async () => {
     if (!TEST_DB) return;
     expect((await app.request("/contacts/list", { headers: { cookie } })).status).toBe(404);

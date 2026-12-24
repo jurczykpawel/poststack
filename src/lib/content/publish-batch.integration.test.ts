@@ -106,10 +106,10 @@ describe("resolveBrandChannelForPost", () => {
 
   it("reports a reason when the platform slot is unmapped", async () => {
     if (!TEST_DB) return;
-    await db.insert(schema.brands).values({ workspace_id: WS, key: "tsa", name: "TSA" });
+    await db.insert(schema.brands).values({ workspace_id: WS, key: "tsa", name: "Acme Studio" });
     const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "X", profile: "tsa" }).returning();
     const post = await plannedPost(c!.id, "tiktok");
-    expect(await resolveBrandChannelForPost(post, WS)).toMatchObject({ reason: expect.stringContaining("tiktok") });
+    expect(await resolveBrandChannelForPost(post, WS)).toEqual({ reason: "No TikTok channel is mapped for Acme Studio. Map one in Brands." });
   });
 });
 

@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts, content as contentTable } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
-import { resolveChannelForBrandPlatform } from "@/lib/brands/resolve";
+import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { publishPost, type PublishPostDeps } from "./publish";
 
 export const ARTICLE_URL_NEEDED = "Add the article URL before publishing";
@@ -22,7 +22,7 @@ export async function resolveBrandChannelForPost(postId: string, workspaceId: st
   const brandKey = content?.profile?.trim();
   if (!brandKey) return { reason: "Content has no brand — set its profile" };
   const ch = await resolveChannelForBrandPlatform(workspaceId, brandKey, post.platform);
-  if (!ch) return { reason: `No ${post.platform} channel mapped for ${brandKey}` };
+  if (!ch) return { reason: await unmappedChannelReason(workspaceId, brandKey, post.platform) };
   if (content?.content_type === "article" && !post.article_url) return { reason: ARTICLE_URL_NEEDED };
   return { channelId: ch.id, label: ch.label };
 }

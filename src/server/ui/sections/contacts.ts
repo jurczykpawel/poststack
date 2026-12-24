@@ -26,7 +26,8 @@ type Row = Pick<typeof contacts.$inferSelect, "id" | "display_name" | "email" | 
 
 const platformName = (p: string) => PLATFORM_LABELS[p] ?? p;
 const nameOf = (c: Row) => c.display_name ?? c.contact_channels[0]?.platform_username ?? c.contact_channels[0]?.platform_sender_id ?? "Unknown";
-const handleOf = (c: Row) => { const u = c.contact_channels[0]?.platform_username; return u ? `@${u}` : (c.email ?? ""); };
+/** The e-mail already stands under the name, so the phone line shows only a username. */
+const handleOf = (c: Row) => { const u = c.contact_channels[0]?.platform_username; return u && u !== c.email ? `@${u}` : ""; };
 const statusExpr = sql<string>`case when ${contacts.is_subscribed} then 'subscribed' else 'unsubscribed' end`;
 const STATUSES = [{ value: "subscribed", label: "Subscribed" }, { value: "unsubscribed", label: "Unsubscribed" }];
 
