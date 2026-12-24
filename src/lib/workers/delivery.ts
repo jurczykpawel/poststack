@@ -228,7 +228,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     platformMessageId = res.platformMessageId ?? null;
   } catch (e) {
     if (approvalId && isAmbiguousSendError(e)) {
-      await db.update(outboundDeliveries).set({ status: "unknown", last_error: redactSecrets(e.message) })
+      await db.update(outboundDeliveries).set({ status: "unknown", last_error: redactSecrets(publicErrorText(e)) })
         .where(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id),
           eq(outboundDeliveries.status, "sending")));
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);

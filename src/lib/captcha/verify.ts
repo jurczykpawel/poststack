@@ -2,6 +2,7 @@ import { verifySolution, type Payload } from "altcha-lib";
 import { deriveKey } from "altcha-lib/algorithms/pbkdf2";
 import { rateLimit } from "@/lib/api/rate-limit";
 import { getConfig } from "@/lib/settings/config";
+import { loggable } from "@/lib/redact";
 
 interface VerifyResult {
   success: boolean;
@@ -53,7 +54,7 @@ export async function verifyCaptcha(
 
     return { success: true };
   } catch (err) {
-    console.error("[captcha] Verification error:", err);
+    console.error("[captcha] Verification error:", loggable(err));
     return { success: false, error: "Security verification failed" };
   }
 }

@@ -8,7 +8,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { syncAccountSource, markSourceNeedsReauth } from "@/lib/channels/account-source";
 import { MetaTokenError } from "@/lib/platforms/meta-token";
-import { errorText, publicErrorText } from "@/lib/redact";
+import { errorText, publicErrorText, redactSecrets } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -34,7 +34,7 @@ export async function POST(
     result = await syncAccountSource(sourceId);
   } catch (err) {
     // A dead master surfaces as a specific error; flag the source (cascades to children) and report it.
-    console.error(`[source-sync] source ${sanitizeForLog(sourceId)} failed: ${sanitizeForLog(errorText(err))}`);
+    console.error(`[source-sync] source ${sanitizeForLog(sourceId)} failed: ${sanitizeForLog(redactSecrets(errorText(err)))}`);
     const reason = publicErrorText(err);
     await markSourceNeedsReauth(sourceId, reason).catch(() => {});
     if (err instanceof MetaTokenError) return ApiErrors.badRequest(reason);

@@ -83,6 +83,7 @@ describe("database errors in texts that leave the log", () => {
   it("uses one general sentence for a database error, also when wrapped", () => {
     expect(publicErrorText(dbError())).toBe(DB_ERROR_TEXT);
     expect(publicErrorText(new Error(`save failed: ${MARK}`, { cause: dbError() }))).toBe(DB_ERROR_TEXT);
+    expect(publicErrorText(new Error(`save failed: ${dbError().message}`))).toBe(DB_ERROR_TEXT);
   });
 
   it("keeps the text of every other error", () => {

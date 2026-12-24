@@ -77,8 +77,8 @@ export const DB_ERROR_TEXT = "A database error occurred. Try again; details are 
 
 /** Text that leaves the server log (API, panel, webhook, stored column). Other errors keep their message. */
 export function publicErrorText(err: unknown, nonError = String(err)): string {
-  if (isDbError(err)) return DB_ERROR_TEXT;
-  return err instanceof Error ? err.message : nonError;
+  const text = err instanceof Error ? err.message : nonError;
+  return isDbError(err) || stripParams(text) !== text ? DB_ERROR_TEXT : text;
 }
 
 /** For `console.error("…", loggable(err))`: other errors pass through whole, stack included. */

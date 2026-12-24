@@ -13,7 +13,7 @@ import { markChannelHealthy } from "./health";
 import { getProvider } from "@/lib/platforms/registry";
 import { GRAPH_API_BASE, IG_GRAPH_BASE } from "@/lib/platforms/constants";
 import { diffFields, diffSubscribedFields, expectedPageFields, instagramLoginFields } from "@/lib/platforms/webhook-fields";
-import { errorText, publicErrorText } from "@/lib/redact";
+import { errorText, publicErrorText, redactSecrets } from "@/lib/redact";
 
 /**
  * WEBHOOKSUB1: per-channel webhook subscription health. Lets a self-hosted PRO instance SEE which
@@ -92,7 +92,7 @@ async function fetchIgLoginSubscribedFields(
 
 /** Log a failed status check and give the text the panel may show. */
 function failureText(e: unknown): string {
-  console.error(`[subscription-status] ${sanitizeForLog(errorText(e))}`);
+  console.error(`[subscription-status] ${sanitizeForLog(redactSecrets(errorText(e)))}`);
   return publicErrorText(e);
 }
 
