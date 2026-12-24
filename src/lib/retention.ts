@@ -1,6 +1,6 @@
 import { and, eq, lt, inArray, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents, aiGenerationLogs } from "@/db/schema";
+import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents } from "@/db/schema";
 import { loggable } from "@/lib/redact";
 
 export const BATCH_SIZE = 1000;
@@ -116,15 +116,7 @@ export async function deleteEmptiedConversations(executor: Executor, scope: SQL 
       ),
     ),
   );
-  await deleteYouTubeAiLogs(executor, emptied);
   return (await executor.delete(conversations).where(emptied)).rowCount ?? 0;
-}
-
-/** AI logs quote the comment and lose their conversation (ON DELETE SET NULL) when it is deleted, so
- *  the logs of YouTube conversations go first. Other platforms keep theirs. */
-export async function deleteYouTubeAiLogs(executor: Executor, ofConversations: SQL | undefined): Promise<void> {
-  await executor.delete(aiGenerationLogs).where(inArray(aiGenerationLogs.conversation_id,
-    executor.select({ id: conversations.id }).from(conversations).where(and(ofConversations, eq(conversations.platform, "youtube")))));
 }
 
 /**

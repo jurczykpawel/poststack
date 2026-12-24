@@ -1209,8 +1209,8 @@ export const aiGenerationLogs = pgTable("ai_generation_logs", {
 	error: text(),
 	duration_ms: integer("duration_ms").notNull(),
 	// ADLOG2: which inbox thread this call was made for, so the log panel can link straight to it.
-	// Nullable — a rule-preview rephrase (no live conversation) logs with no id. onDelete set null
-	// keeps the log row if the conversation is later purged by retention (mirrors comment_logs).
+	// Nullable — a rephrase with no live conversation logs with no id. The log quotes the conversation,
+	// so it is deleted together with it.
 	conversation_id: uuid("conversation_id"),
 	created_at: timestamp("created_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => [
@@ -1225,7 +1225,7 @@ export const aiGenerationLogs = pgTable("ai_generation_logs", {
 			columns: [table.conversation_id],
 			foreignColumns: [conversations.id],
 			name: "ai_generation_logs_conversation_id_fkey"
-		}).onUpdate("cascade").onDelete("set null"),
+		}).onUpdate("cascade").onDelete("cascade"),
 ]);
 
 export const revokedTokens = pgTable("revoked_tokens", {

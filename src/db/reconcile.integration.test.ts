@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -129,6 +129,71 @@ describe("startup schema reconciliation", () => {
     expect((await client.query('SELECT ai_draft_prompt_dm FROM workspaces')).rows)
       .toEqual([{ ai_draft_prompt_dm: "Legacy DM" }]);
     expect((await columns()).some((c) => c.column_name === "ai_draft_prompt")).toBe(false);
+  });
+});
+
+describe("AI logs follow their conversation", () => {
+  const schema = async () => ({
+    columns: await columns(),
+    constraints: (await client.query(`SELECT conrelid::regclass::text AS name, conname, pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2`)).rows,
+    indexes: (await client.query("SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname")).rows,
+  });
+  const foreignKey = async () => (await client.query(`SELECT oid, confdeltype FROM pg_constraint
+    WHERE conname = 'ai_generation_logs_conversation_id_fkey'`)).rows[0];
+  const logs = async () => (await client.query("SELECT model FROM ai_generation_logs ORDER BY model")).rows.map((r) => r.model);
+
+  /** The v0.27.18 schema: everything this release adds is still missing. */
+  async function previousRelease() {
+    const cwd = await mkdtemp(join(tmpdir(), "poststack-previous-"));
+    await cp("drizzle", join(cwd, "drizzle"), { recursive: true });
+    const journalPath = join(cwd, "drizzle/meta/_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    journal.entries = journal.entries.filter((e: { idx: number }) => e.idx < 7);
+    await writeFile(journalPath, JSON.stringify(journal));
+    for (const file of await readdir(join(cwd, "drizzle/reconcile"))) {
+      if (file >= "0036") await rm(join(cwd, "drizzle/reconcile", file), { recursive: true });
+    }
+    await client.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public; DROP SCHEMA drizzle CASCADE");
+    await runMigration(cwd);
+    await rm(cwd, { recursive: true, force: true });
+  }
+
+  it("upgrades a v0.27.18 database to the fresh schema and drops only drafts that lost their conversation", async () => {
+    const fresh = await schema();
+    await previousRelease();
+    expect((await foreignKey()).confdeltype).toBe("n");
+    await client.query(`
+      INSERT INTO workspaces (id, name, slug) VALUES ('ffffffff-0000-0000-0000-000000000037', 'Logs', 'logs');
+      INSERT INTO channels (id, workspace_id, platform, platform_id, token_encrypted, webhook_secret)
+        VALUES ('ffffffff-0000-0000-0000-000000000137', 'ffffffff-0000-0000-0000-000000000037', 'facebook', 'logs', 't', 's');
+      INSERT INTO contacts (id, workspace_id) VALUES ('ffffffff-0000-0000-0000-000000000237', 'ffffffff-0000-0000-0000-000000000037');
+      INSERT INTO conversations (id, workspace_id, channel_id, contact_id, platform)
+        VALUES ('ffffffff-0000-0000-0000-000000000337', 'ffffffff-0000-0000-0000-000000000037',
+          'ffffffff-0000-0000-0000-000000000137', 'ffffffff-0000-0000-0000-000000000237', 'facebook');
+      INSERT INTO ai_generation_logs (workspace_id, kind, model, system_prompt, user_message, duration_ms, conversation_id)
+        SELECT 'ffffffff-0000-0000-0000-000000000037', kind::ai_generation_kind, model, 's', 'u', 1, conversation::uuid
+        FROM (VALUES ('draft', 'orphaned', NULL), ('draft', 'live', 'ffffffff-0000-0000-0000-000000000337'),
+          ('rephrase', 'preview', NULL)) AS rows(kind, model, conversation)`);
+
+    await runMigration();
+    expect(await logs()).toEqual(["live", "preview"]);
+    expect(await schema()).toEqual(fresh);
+    const key = await foreignKey();
+    expect(key.confdeltype).toBe("c");
+
+    await runMigration();
+    expect(await logs()).toEqual(["live", "preview"]);
+    expect(await foreignKey()).toEqual(key);
+  });
+
+  // A database that already ran this release's migration before the key changed gets it from the delta.
+  it("changes the key on a database that already recorded the migration", async () => {
+    await client.query(`ALTER TABLE ai_generation_logs DROP CONSTRAINT ai_generation_logs_conversation_id_fkey;
+      ALTER TABLE ai_generation_logs ADD CONSTRAINT ai_generation_logs_conversation_id_fkey FOREIGN KEY (conversation_id)
+        REFERENCES conversations(id) ON DELETE SET NULL ON UPDATE CASCADE`);
+    await runMigration();
+    expect((await foreignKey()).confdeltype).toBe("c");
   });
 });
 
