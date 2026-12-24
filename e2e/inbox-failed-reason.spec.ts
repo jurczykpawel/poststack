@@ -31,9 +31,9 @@ test("Inbox failed bubble shows the real failure_reason, falls back to generic t
     await expect(failed.nth(0)).toHaveText("Not delivered — (#100) bad <b>recipient</b>");
     await expect(page.locator("#thread-msgs b")).toHaveCount(0);
     await expect(failed.nth(1)).toContainText("the platform refused it");
-    // A provider response is one long string without spaces: on a phone it has to wrap inside the thread.
+    // A long reason without spaces: on a phone it has to wrap inside the thread.
     await client.query("UPDATE messages SET failure_reason = $2 WHERE conversation_id = $1 AND text = 'with reason'",
-      [cv.id, `Facebook send comment failed: {"error":{"message":"Unsupported post request.","link":"https:\\/\\/developers.facebook.com\\/docs\\/graph-api","type":"GraphMethodException","code":100,"error_subcode":33,"fbtrace_id":"APGo5G367IUQdyTYYzuUzrK"}}`]);
+      [cv.id, `Facebook send comment failed: ${"a1b2c3d4".repeat(25)}`]);
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoOk(page, `/inbox?open=${cv.id}`);
     await expect(failed.nth(0)).toContainText("Facebook send comment failed");
