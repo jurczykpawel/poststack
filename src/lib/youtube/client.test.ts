@@ -41,11 +41,11 @@ function jsonRes(body: unknown, status = 200, etag?: string) {
 }
 
 describe("pollCommentThreads — quota-conscious polling", () => {
-  it("returns notModified + zero quota on a 304 (idle channel)", async () => {
+  it("returns notModified and counts 1 quota unit on a 304 (idle channel)", async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 304 })) as unknown as typeof fetch;
     const r = await pollCommentThreads({ channelId: "UCx", accessToken: "t", etag: 'W/"abc"', sincePublishedAt: "2026-01-01T00:00:00Z", fetchImpl });
     expect(r.notModified).toBe(true);
-    expect(r.quotaSpent).toBe(0);
+    expect(r.quotaSpent).toBe(1);
     expect(r.comments).toEqual([]);
   });
 

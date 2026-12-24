@@ -1,5 +1,5 @@
 // Thin YouTube Data API v3 client for comment automation. Quota-conscious by design:
-//  - reads cost 1 unit; a conditional GET that returns 304 Not Modified costs ZERO (the idle case),
+//  - reads cost 1 unit, including a conditional GET that returns 304 Not Modified (the idle case),
 //  - there is NO publishedAfter filter on commentThreads.list, so "since" is done client-side by
 //    walking order=time (newest first) and stopping at the cursor,
 //  - pagination is capped so a huge first backlog can't burn the daily quota in one poll.
@@ -78,13 +78,13 @@ export interface YtComment {
 }
 
 export interface PollResult {
-  /** 304 Not Modified — nothing changed since `etag`; zero quota spent. */
+  /** 304 Not Modified — nothing changed since `etag`. */
   notModified: boolean;
   /** ETag of the newest page, to send as If-None-Match next time. */
   etag?: string;
   /** New comments (publishedAt strictly after `sincePublishedAt`), newest-first as returned. */
   comments: YtComment[];
-  /** Quota units actually spent (pages fetched that returned 200). For observability. */
+  /** Quota units actually spent (pages fetched that returned 200 or 304). For observability. */
   quotaSpent: number;
 }
 
@@ -140,7 +140,7 @@ export interface PollOptions {
   /** The connected channel id (commentThreads are pulled for allThreadsRelatedToChannelId). */
   channelId: string;
   accessToken: string;
-  /** Previous ETag → conditional request; a 304 means nothing new (no quota). */
+  /** Previous ETag → conditional request; a 304 means nothing new (still 1 unit). */
   etag?: string | null;
   /** Stop once a comment's publishedAt is <= this (the cursor). Null = first poll (one page only). */
   sincePublishedAt?: string | null;
@@ -152,7 +152,7 @@ export interface PollOptions {
 
 /**
  * Poll new top-level comments across a channel. Sends If-None-Match on the first page so an idle
- * channel costs zero quota (304). Otherwise walks order=time (newest first), collecting comments
+ * channel answers 304 with no body (still 1 unit). Otherwise walks order=time (newest first), collecting comments
  * newer than the cursor, and stops as soon as it reaches a known one — so steady-state polling reads
  * a single page. On a first poll (no cursor) it fetches exactly one page to avoid a backlog blowout.
  */
@@ -188,7 +188,7 @@ export async function pollCommentThreads(opts: PollOptions): Promise<PollResult>
     });
 
     if (page === 0 && res.status === 304) {
-      return { notModified: true, etag: opts.etag ?? undefined, comments: [], quotaSpent: 0 };
+      return { notModified: true, etag: opts.etag ?? undefined, comments: [], quotaSpent: 1 };
     }
     if (!res.ok) {
       const body = await res.text().catch(() => "");

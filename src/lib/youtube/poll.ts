@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
@@ -155,7 +156,7 @@ export interface YouTubePollResult {
 
 /**
  * Poll one YouTube channel for new comments and ingest them into the inbox (per-video comment
- * threads) + run rules. Idle channels cost zero quota (ETag 304). Self-comments are skipped. The
+ * threads) + run rules. An unchanged channel answers 304 (ETag), which still costs 1 quota unit. Self-comments are skipped. The
  * cursor (ETag + newest publishedAt) is persisted on the channel so the next poll resumes exactly.
  */
 export async function pollYouTubeChannel(
@@ -202,7 +203,7 @@ export async function pollYouTubeChannel(
     throw err;
   }
 
-  if (result.notModified) return { ingested: 0, quotaSpent: handleQuota, notModified: true };
+  if (result.notModified) return { ingested: 0, quotaSpent: result.quotaSpent + handleQuota, notModified: true };
 
   // Process oldest-first so the cursor advances monotonically and the thread reads chronologically.
   let ingested = 0;
@@ -221,15 +222,35 @@ export async function pollYouTubeChannel(
   return { ingested, quotaSpent: result.quotaSpent + handleQuota, notModified: false };
 }
 
-/** Poll every active YouTube channel (the scheduled sweep). Each channel is isolated. */
+// Daily polling units out of the app's 10,000; the rest is left for replies and thumbnails.
+const POLL_BUDGET_PER_DAY = 6000;
+const RUN_MS = 15 * 60_000; // matches the */15 cron
+const RUNS_PER_DAY = 96;
+const ACTIVE_WINDOW_MS = 7 * 86_400_000;
+
+/** Channels to poll in this run: recently commented (or never polled) ones every time, quiet ones
+ *  every 1–16 runs, as often as the daily budget allows, spread by a stable hash of the id. */
+export function channelsDueForPoll<T extends { id: string; last_comment_cursor: string | null }>(rows: T[], now: number): T[] {
+  const active = new Set(rows.filter((r) => {
+    if (!r.last_comment_cursor) return true;
+    const since = parseCursor(r.last_comment_cursor).sincePublishedAt;
+    return !!since && now - Date.parse(since) < ACTIVE_WINDOW_MS;
+  }));
+  const quiet = rows.length - active.size;
+  const step = [1, 2, 4, 8].find((n) => (active.size + quiet / n) * RUNS_PER_DAY <= POLL_BUDGET_PER_DAY) ?? 16;
+  const run = Math.floor(now / RUN_MS);
+  return rows.filter((r) => active.has(r) || (run + createHash("sha256").update(r.id).digest().readUInt32BE(0)) % step === 0);
+}
+
+/** Poll the active YouTube channels due in this run (the scheduled sweep). Each channel is isolated. */
 export async function sweepYouTubeChannels(): Promise<{ channels: number; ingested: number; quotaSpent: number }> {
   const rows = await db.query.channels.findMany({
     where: and(eq(channels.platform, "youtube"), eq(channels.status, "active")),
-    columns: { id: true },
+    columns: { id: true, last_comment_cursor: true },
   });
   let ingested = 0;
   let quotaSpent = 0;
-  for (const { id } of rows) {
+  for (const { id } of channelsDueForPoll(rows, Date.now())) {
     try {
       const r = await pollYouTubeChannel(id);
       ingested += r.ingested;

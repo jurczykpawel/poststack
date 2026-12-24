@@ -57,8 +57,8 @@ export const cronTaskList = {
   "managed-expiry-scan": async () => {
     await scanExpiringConnections();
   },
-  // YouTube has no comment webhook, so poll each active YouTube channel on a schedule. Quota-cheap:
-  // an unchanged channel returns 304 (zero quota); there is no manual trigger.
+  // YouTube has no comment webhook, so poll each active YouTube channel on a schedule. Every poll costs
+  // at least 1 quota unit, so quiet channels are polled less often when there are many; there is no manual trigger.
   "youtube-comment-poll": async () => {
     await sweepYouTubeChannels();
   },

@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 - API: creating or updating posts and content now answers 422 to unknown or read-only fields and names each one, instead of ignoring them. Check integrations that send extra fields.
+- YouTube: when many channels are connected, channels without a comment in the last 7 days are checked for new comments less often (as rarely as every 4 hours), to stay within the daily API quota. Channels with recent comments are still checked every 15 minutes.
 
 ## [0.27.17] - 2026-12-24
 
