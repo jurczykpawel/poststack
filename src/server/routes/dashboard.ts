@@ -47,7 +47,7 @@ import { PLATFORM_LABELS, platformCell, platformColor, platformGlyph, platformGl
 import { t } from "@/lib/i18n";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { configStatus } from "@/lib/settings/config";
-import { getAlertWebhook, upsertAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
+import { getAlertWebhook, saveAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
 import { INVALID_WEBHOOK_HOST, WEBHOOK_URL_CREDENTIALS, webhookUrlError } from "@/lib/webhooks/safe-target";
 import { keepsStoredUrl } from "@/lib/notifications/webhook-url";
 import { parseHeaderLines } from "@/lib/webhooks/header-map";
@@ -1681,16 +1681,25 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const selection = typeof form.selection === "string" && form.selection.trim()
       ? form.selection.split(",").map((s) => s.trim()).filter(Boolean)
       : null;
-    // Preserve previously-saved headers when the textarea is left blank (values are never echoed back).
-    const headers = Object.keys(headerLines).length ? headerLines : existing?.headers;
+    // A blank textarea keeps the saved headers (values are never echoed back) unless removal is ticked.
+    const headers = Object.keys(headerLines).length ? headerLines : form.clear_headers ? {} : undefined;
 
-    await upsertAlertWebhook(a.workspaceId, {
-      url,
-      enabled: form.enabled === "true" || form.enabled === true,
-      headers,
-      extraFields,
-      fieldSelection: selection,
-    });
+    try {
+      await saveAlertWebhook(a.workspaceId, {
+        url,
+        enabled: form.enabled === "true" || form.enabled === true,
+        headers,
+        extraFields,
+        fieldSelection: selection,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      // Only the headers slot is swapped, so the typed address stays in the form.
+      toastHeader(c, "bad", err.message);
+      c.header("HX-Retarget", "#alert-headers-error");
+      c.header("HX-Reswap", "innerHTML");
+      return c.html(html`<div class="notice notice-err">${err.message}</div>`, 422);
+    }
     return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Alert webhook saved."));
   });
 

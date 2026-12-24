@@ -106,6 +106,46 @@ describe("Problem alerts card: installation fallback", () => {
     expect(await save({ url })).toContain('<div class="notice notice-ok">Alert webhook saved.');
   });
 
+  it("headers belong to one server: the alert form asks again, takes new ones, or removes the saved ones", async () => {
+    if (!TEST_DB) return;
+    const { getAlertWebhook } = await import("@/lib/notifications/alert-webhook");
+    const save = (body: object) => app.request("/settings/alert-webhook", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const a = "https://hooks.example.com/a";
+    const b = "https://other.example.com/a";
+    await save({ url: a, headers: "X-Old: 1" });
+    expect((await save({ url: `${a}/path` })).status).toBe(200);
+
+    const refused = await save({ url: b });
+    expect(refused.status).toBe(422);
+    expect(refused.headers.get("HX-Retarget")).toBe("#alert-headers-error");
+    expect(await refused.text()).toContain("belong to one server");
+    expect(await getAlertWebhook(WS)).toMatchObject({ url: `${a}/path`, headers: { "X-Old": "1" } });
+
+    const moved = await (await save({ url: b, headers: "X-New: 2", clear_headers: "true" })).text();
+    expect(moved).toContain('name="clear_headers"');
+    expect(await getAlertWebhook(WS)).toMatchObject({ url: b, headers: { "X-New": "2" } });
+
+    expect((await save({ url: a, clear_headers: "true" })).status).toBe(200);
+    expect(await getAlertWebhook(WS)).toMatchObject({ url: a, headers: {} });
+  });
+
+  it("headers belong to one server: an alert save waiting on a parallel move sees the moved row", async () => {
+    if (!TEST_DB) return;
+    const { upsertAlertWebhook, getAlertWebhook, saveAlertWebhook } = await import("@/lib/notifications/alert-webhook");
+    const { encryptHeaderMap } = await import("@/lib/webhooks/header-map");
+    await upsertAlertWebhook(WS, { url: "https://a.example.com/x", headers: { "X-Key": "for-a" } });
+    let edit!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.update(s.alertWebhooks)
+        .set({ url: "https://b.example.com/x", custom_headers_encrypted: encryptHeaderMap({ "X-Key": "for-b" }) })
+        .where(eq(s.alertWebhooks.workspace_id, WS));
+      edit = saveAlertWebhook(WS, { url: "https://a.example.com/y" }).catch((err: unknown) => err);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await edit).toMatchObject({ status: 422 });
+    expect(await getAlertWebhook(WS)).toMatchObject({ url: "https://b.example.com/x", headers: { "X-Key": "for-b" } });
+  });
+
   it("shows state, then edits and clears the fallback through the existing credentials route", async () => {
     if (!TEST_DB) return;
     let body = await page();

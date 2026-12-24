@@ -34,6 +34,14 @@ export function assertValidHeaderMap(map: HeaderMap | undefined): void {
   }
 }
 
+/** Saved headers belong to one server (protocol, host, port): a move to another one needs them sent again. */
+export function assertHeadersFitServer(savedUrl: string, nextUrl: string, saved: HeaderMap): void {
+  const server = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
+  if (Object.keys(saved).length === 0 || server(savedUrl) === server(nextUrl)) return;
+  const message = "Custom headers belong to one server. Enter them again for the new address, or clear them.";
+  throw new ApiError("invalid_request", message, 422, [{ path: "headers", message }]);
+}
+
 /** Encrypt a header map for storage. Empty/undefined map -> null (no headers configured). */
 export function encryptHeaderMap(map: HeaderMap | undefined): string | null {
   if (!map || Object.keys(map).length === 0) return null;

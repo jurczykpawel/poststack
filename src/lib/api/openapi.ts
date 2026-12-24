@@ -2030,7 +2030,7 @@ export const openApiSpec = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "404": { $ref: "#/components/responses/NotFound" },
-          "422": { description: "Validation error, including a new URL with a user name or password (use an Authorization header). Sending the returned masked URL back keeps the stored one." },
+          "422": { description: "Validation error, including a new URL with a user name or password (use an Authorization header). Sending the returned masked URL back keeps the stored one. Saved custom headers belong to one server: a URL with another protocol, host or port must come with `headers` ({} clears them)." },
         },
       },
       delete: {

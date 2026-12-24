@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { alertWebhooks } from "@/db/schema";
 import { openStoredText } from "@/lib/crypto";
-import { encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
+import { assertHeadersFitServer, encryptHeaderMap, decryptHeaderMap, type HeaderMap } from "@/lib/webhooks/header-map";
 
 export type { HeaderMap };
 
@@ -47,7 +47,7 @@ export async function getAlertWebhookHeaderNames(workspaceId: string): Promise<s
 }
 
 /** Create or update a workspace's alert webhook (singleton per workspace). Encrypts header values. */
-export async function upsertAlertWebhook(workspaceId: string, input: AlertWebhookInput): Promise<void> {
+export async function upsertAlertWebhook(workspaceId: string, input: AlertWebhookInput, tx: Pick<typeof db, "insert"> = db): Promise<void> {
   const values = {
     enabled: input.enabled ?? true,
     url: input.url,
@@ -55,10 +55,23 @@ export async function upsertAlertWebhook(workspaceId: string, input: AlertWebhoo
     extra_payload_fields: input.extraFields ?? {},
     field_selection: input.fieldSelection ?? null,
   };
-  await db
+  await tx
     .insert(alertWebhooks)
     .values({ workspace_id: workspaceId, ...values })
     .onConflictDoUpdate({ target: alertWebhooks.workspace_id, set: values });
+}
+
+/** The settings form's save: omitted `headers` keeps the saved ones, for the same server only. */
+export async function saveAlertWebhook(workspaceId: string, input: AlertWebhookInput): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(alertWebhooks).where(eq(alertWebhooks.workspace_id, workspaceId)).for("update");
+    let { headers } = input;
+    if (!headers && row) {
+      headers = decryptHeaderMap(row.custom_headers_encrypted, [`ws:${workspaceId}`, "alert_webhooks.custom_headers_encrypted"]);
+      assertHeadersFitServer(openStoredText(row.url, [`ws:${workspaceId}`, "alert_webhooks.url"]), input.url, headers);
+    }
+    await upsertAlertWebhook(workspaceId, { ...input, headers }, tx);
+  });
 }
 
 /** Remove a workspace's alert webhook config. */

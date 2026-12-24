@@ -49,7 +49,7 @@ async function auth(c: Context): Promise<AuthContext | null> {
 /** Pull the (possibly repeated) `event_types` checkbox values + url + headers/extra textareas out of a form body. */
 async function readEndpointForm(
   c: Context,
-): Promise<{ url: string; eventTypes: string[]; headersRaw: string; extraRaw: string }> {
+): Promise<{ url: string; eventTypes: string[]; headersRaw: string; extraRaw: string; clearHeaders: boolean }> {
   const body = await c.req.parseBody({ all: true });
   const url = String(body.url ?? "").trim();
   const raw = body.event_types;
@@ -58,7 +58,7 @@ async function readEndpointForm(
     .filter(Boolean);
   const headersRaw = typeof body.headers === "string" ? body.headers : "";
   const extraRaw = typeof body.extra === "string" ? body.extra : "";
-  return { url, eventTypes, headersRaw, extraRaw };
+  return { url, eventTypes, headersRaw, extraRaw, clearHeaders: Boolean(body.clear_headers) };
 }
 
 /** Parse the "extra payload fields" JSON textarea. Blank -> {}. Throws ApiError(422) on bad JSON —
@@ -100,6 +100,11 @@ function eventChecks(selected: ReadonlySet<string>, idPrefix: string): Html {
   </div>`;
 }
 
+/** The only way to drop saved headers from a form: a blank textarea keeps them. */
+export function removeHeadersToggle(): Html {
+  return html`<label class="compose-toggle"><input type="checkbox" name="clear_headers" value="true" /><span>Remove saved headers</span></label>`;
+}
+
 /**
  * Custom headers + extra payload fields inputs, shared by the add-form and each card's edit-form
  * (DRY, mirrors the alert webhook's Settings form). Header VALUES are never echoed back — only the
@@ -110,6 +115,7 @@ function headerAndExtraFields(headerNames: string[], extraJson: string, form: st
   return html`<label class="fld"><span>Custom headers <small>— one <code>Key: Value</code> per line, encrypted at rest${headerNames.length ? html` · currently set: <strong>${headerNames.join(", ")}</strong> (re-enter to change)` : html``}</small></span>
       <textarea name="headers" rows="2" placeholder="Authorization: Bearer xxx&#10;X-Api-Key: yyy" style="${MONO}" ${errorAttributes(form, "headers")}></textarea></label>
     ${errorSlot(form, "headers")}
+    ${headerNames.length ? removeHeadersToggle() : ""}
     <label class="fld"><span>Extra payload fields <small>— JSON; supports {{id}} {{type}} {{created_at}} {{subject_id}} {{subject_type}}</small></span>
       <textarea name="extra" rows="3" placeholder='{ "source": "poststack" }' style="${MONO}" ${errorAttributes(form, "extra")}>${extraJson}</textarea></label>
     ${errorSlot(form, "extra")}`;
@@ -302,15 +308,15 @@ export function registerWebhooksOutbound(r: Hono, guard: MiddlewareHandler): voi
     const id = c.req.param("id");
     if (!id || !UUID_RE.test(id)) return c.text("not found", 404);
     if (!g.canManage) return c.html(await renderPanel(g.a.workspaceId, false, g.upgradeUrl));
-    const { url, eventTypes, headersRaw, extraRaw } = await readEndpointForm(c);
+    const { url, eventTypes, headersRaw, extraRaw, clearHeaders } = await readEndpointForm(c);
     let field: EndpointField = "extra";
     try {
       const extraFields = parseExtraFields(extraRaw); // blank textarea -> {} (visible, so blank = clear)
       field = "headers";
       const headerLines = parseHeaderLines(headersRaw);
       // Blank textarea (no parsed keys) -> leave existing headers untouched (values are never echoed
-      // back, so a blank submission almost certainly means "didn't intend to change them").
-      const headers = Object.keys(headerLines).length ? headerLines : undefined;
+      // back, so a blank submission almost certainly means "didn't intend to change them") unless removal is ticked.
+      const headers = Object.keys(headerLines).length ? headerLines : clearHeaders ? {} : undefined;
       field = "url";
       await updateEndpoint(g.a.workspaceId, id, { url, eventTypes, headers, extraFields });
     } catch (err) {
