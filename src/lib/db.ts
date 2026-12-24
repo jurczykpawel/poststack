@@ -59,3 +59,14 @@ export function isUniqueViolation(err: unknown): boolean {
 export function isForeignKeyViolation(err: unknown): boolean {
   return hasSqlState(err, "23503");
 }
+
+export const NUL_INPUT_MESSAGE = "Text must not contain NUL (\\u0000) characters.";
+
+/** Postgres "invalid byte sequence" (22021) / "unsupported Unicode escape" (22P05), anywhere in the cause chain. */
+export function isNulInputError(e: unknown): boolean {
+  for (let cur = e, i = 0; cur && typeof cur === "object" && i < 5; cur = (cur as { cause?: unknown }).cause, i++) {
+    const code = (cur as { code?: unknown }).code;
+    if (code === "22021" || code === "22P05") return true;
+  }
+  return false;
+}

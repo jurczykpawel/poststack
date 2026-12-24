@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { db, isNulInputError, NUL_INPUT_MESSAGE } from "@/lib/db";
 import { contacts, contactChannels, channels } from "@/db/schema";
 import { applyTagsByName } from "@/lib/contacts/tags";
 import { emitEvent } from "@/lib/events";
@@ -166,7 +166,8 @@ export async function upsertImportedContacts(rows: ImportContactInput[], workspa
       if (res.status === "created") created++;
       else updated++;
     } catch (err) {
-      results.push({ index: i, status: "error", error: err instanceof Error ? err.message : "import failed" });
+      const message = isNulInputError(err) ? NUL_INPUT_MESSAGE : err instanceof Error ? err.message : "import failed";
+      results.push({ index: i, status: "error", error: message });
       failed++;
     }
   }
