@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Inbox: on a phone, the reason a reply was not delivered now wraps inside the conversation instead of running off the screen.
+
 ## [0.27.19] - 2026-12-24
 
 ### Added
