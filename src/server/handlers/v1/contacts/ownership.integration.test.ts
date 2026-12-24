@@ -351,17 +351,25 @@ describe("contact erase scrubs PSID-bearing webhook_events rows (real Postgres)"
 });
 
 describe("contact erase and AI logs (real Postgres)", () => {
-  it("removes the AI logs of the contact's YouTube conversations and keeps those of other platforms", async () => {
+  async function loggedThread(workspaceId: string, contactId: string, platform: "facebook" | "youtube", model: string) {
+    const [channel] = await db.insert(channels).values({ workspace_id: workspaceId, platform, platform_id: `ai-${model}`, token_encrypted: "e", webhook_secret: "s" }).returning();
+    const [conversation] = await db.insert(conversations).values({ workspace_id: workspaceId, channel_id: channel.id, contact_id: contactId, platform }).returning();
+    await db.insert(aiGenerationLogs).values({ workspace_id: workspaceId, kind: "draft", model, system_prompt: "s", user_message: "their words", duration_ms: 1, conversation_id: conversation.id });
+  }
+
+  it("removes the AI logs of the contact's conversations on every platform and keeps all others", async () => {
     if (!TEST_DB) return;
-    for (const platform of ["youtube", "facebook"] as const) {
-      const [channel] = await db.insert(channels).values({ workspace_id: WS_A, platform, platform_id: `ai-${platform}`, token_encrypted: "e", webhook_secret: "s" }).returning();
-      const [conversation] = await db.insert(conversations).values({ workspace_id: WS_A, channel_id: channel.id, contact_id: CONTACT_A, platform }).returning();
-      await db.insert(aiGenerationLogs).values({ workspace_id: WS_A, kind: "draft", model: platform, system_prompt: "s", user_message: "their words", duration_ms: 1, conversation_id: conversation.id });
-    }
+    const [neighbour] = await db.insert(contacts).values({ workspace_id: WS_A }).returning();
+    await loggedThread(WS_A, CONTACT_A, "facebook", "erased-fb");
+    await loggedThread(WS_A, CONTACT_A, "youtube", "erased-yt");
+    await loggedThread(WS_A, neighbour.id, "facebook", "neighbour");
+    await loggedThread(WS_B, CONTACT_B, "facebook", "other-workspace");
+    await db.insert(aiGenerationLogs).values({ workspace_id: WS_A, kind: "rephrase", model: "no-conversation", system_prompt: "s", user_message: "rule text", duration_ms: 1 });
 
     expect((await DELETE(reqAsA(), ctx(CONTACT_A))).status).toBe(204);
 
-    expect(await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(eq(aiGenerationLogs.workspace_id, WS_A))).toEqual([{ model: "facebook" }]);
+    const left = await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(inArray(aiGenerationLogs.workspace_id, [WS_A, WS_B]));
+    expect(left.map((row) => row.model).sort()).toEqual(["neighbour", "no-conversation", "other-workspace"]);
   });
 });
 

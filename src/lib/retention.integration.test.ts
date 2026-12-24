@@ -474,7 +474,7 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     expect((await contactRow(c))?.display_name).toBe("Client Label");
   });
 
-  describe("AI logs of a removed YouTube conversation", () => {
+  describe("AI logs of a removed conversation", () => {
     const aiLogs = () => db.$count(aiGenerationLogs, eq(aiGenerationLogs.workspace_id, YW));
 
     it("go together with it when they are younger than the comment", async () => {
@@ -488,18 +488,18 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
       expect(await aiLogs()).toBe(0);
     });
 
-    it("go together with it under a shorter workspace retention, while Facebook logs stay", async () => {
+    it("go together with it on every platform under a shorter workspace retention, while a log without a conversation stays", async () => {
       if (!TEST_DB) return;
       await db.update(workspaces).set({ message_retention_days: 7 }).where(eq(workspaces.id, YW));
       const c = await commenter(10);
       const facebook = await commenter(10, { channel: FB });
-      await db.update(aiGenerationLogs).set({ model: "fb" }).where(eq(aiGenerationLogs.conversation_id, facebook.conversation));
+      await db.insert(aiGenerationLogs).values({ workspace_id: YW, kind: "rephrase", model: "no-conversation", system_prompt: "s", user_message: "rule text", duration_ms: 1, created_at: ago(10) });
 
       await sweep();
 
       expect(await conversationRow(c)).toBeUndefined();
       expect(await conversationRow(facebook)).toBeUndefined();
-      expect(await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(eq(aiGenerationLogs.workspace_id, YW))).toEqual([{ model: "fb" }]);
+      expect(await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(eq(aiGenerationLogs.workspace_id, YW))).toEqual([{ model: "no-conversation" }]);
     });
   });
 
