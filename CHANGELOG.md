@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.22] - 2026-12-24
+
 ### Added
 - Privacy and Terms pages: when YouTube is configured, they describe how YouTube data is used and link to Google's policies.
 
