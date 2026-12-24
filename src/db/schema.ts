@@ -844,6 +844,8 @@ export const commentLogs = pgTable("comment_logs", {
 	// Public permalink of the post the comment is on, when the platform doesn't let us build one
 	// from post_id alone (Instagram media ids have no shortcode). Best-effort, resolved at log time.
 	post_url: text("post_url"),
+	// Title of the video the comment is on (YouTube only).
+	post_title: text("post_title"),
 	platform_comment_id: text("platform_comment_id").notNull(),
 	author_id: text("author_id"),
 	author_name: text("author_name"),

@@ -1544,10 +1544,12 @@ a.msg-chip.msg-media:hover { border-color: var(--accent); }
 
 /* Comment item: compact card with a “commented on post …” header + auto-DM/reply status lines. */
 .msg-comment { max-width: 86%; }
-.msg-comment .bubble { background: var(--info-bg); border: 1px solid color-mix(in srgb, var(--info) 28%, transparent); color: var(--text-1); white-space: normal; }
+.msg-comment .bubble { background: var(--info-bg); border: 1px solid color-mix(in srgb, var(--info) 28%, transparent); color: var(--text-1); white-space: normal; max-width: 100%; }
 .cmt-top { display: flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--info); margin-bottom: 5px; }
 .cmt-top .ico { width: 12px; height: 12px; }
 .cmt-link { margin-left: auto; color: var(--accent); max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmt-yt { flex-wrap: wrap; }
+.cmt-yt .cmt-channel, .cmt-yt .cmt-link { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .cmt-dm { margin-top: 6px; font-size: 11px; color: var(--ok); display: flex; align-items: center; gap: 5px; }
 .cmt-dm .ico { width: 12px; height: 12px; flex: 0 0 auto; }
 .cmt-dm a { color: var(--accent); }

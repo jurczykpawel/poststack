@@ -76,10 +76,17 @@ afterAll(async () => {
   if (closeQueue) await closeQueue();
 });
 
+/** videos.list answer, shaped as in https://developers.google.com/youtube/v3/docs/videos/list; unknown ids are omitted. */
+function videoList(titles: Record<string, string>) {
+  const items = Object.entries(titles).map(([id, title]) => ({ kind: "youtube#video", etag: "v", id, snippet: { publishedAt: "2026-01-01T00:00:00Z", channelId: YT_CHANNEL_ID, title } }));
+  return Response.json({ kind: "youtube#videoListResponse", etag: "l", items, pageInfo: { totalResults: items.length, resultsPerPage: items.length } });
+}
+
 function mockFetch() {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url.includes("/commentThreads")) return nextResponse();
+    if (url.includes("/videos?")) return videoList({ VIDx: "Video x" });
     return new Response("Not Found", { status: 404 });
   }) as typeof fetch;
 }
@@ -133,7 +140,7 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     setThreads([ytThread("c2", newest), ytThread("c1", daysAgo(5))], 'W/"page2"');
     const r = await poll.pollYouTubeChannel(CH);
     expect(r.ingested).toBe(2);
-    expect(r.quotaSpent).toBe(1);
+    expect(r.quotaSpent).toBe(2); // commentThreads.list + videos.list
 
     const logs = await db.query.commentLogs.findMany({ where: eq(s.commentLogs.channel_id, CH) });
     expect(logs).toHaveLength(2);
@@ -178,6 +185,48 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     expect(r.ingested).toBe(1); // only the viewer's comment
     const logs = await db.query.commentLogs.findMany({ where: eq(s.commentLogs.channel_id, CH) });
     expect(logs.map((l) => l.platform_comment_id)).toEqual(["viewer"]);
+  });
+});
+
+describe("video title of a comment (real Postgres)", () => {
+  const titles = async () => (await db.select({ t: s.commentLogs.post_title }).from(s.commentLogs).where(eq(s.commentLogs.channel_id, CH))).map((r) => r.t);
+  const api = (videos: () => Response) => vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/videos?") ? videos() : nextResponse())) as unknown as typeof fetch;
+  const videoCalls = (f: typeof fetch) => (f as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => new URL(String(c[0]))).filter((u) => u.pathname.endsWith("/videos"));
+  const on = (id: string, videoId: string, published: string) => {
+    const t = ytThread(id, published);
+    t.snippet.videoId = videoId;
+    return t;
+  };
+
+  it("asks once for two comments under one video, and not again once the title is stored", async () => {
+    if (!TEST_DB) return;
+    const fetchImpl = api(() => videoList({ VIDx: "Video x" }));
+    setThreads([ytThread("t2", daysAgo(4)), ytThread("t1", daysAgo(5))]);
+    expect((await poll.pollYouTubeChannel(CH, { fetchImpl })).quotaSpent).toBe(2);
+    expect(await titles()).toEqual(["Video x", "Video x"]);
+    setThreads([ytThread("t3", daysAgo(3))]);
+    expect((await poll.pollYouTubeChannel(CH, { fetchImpl })).quotaSpent).toBe(1);
+    expect(await titles()).toEqual(["Video x", "Video x", "Video x"]);
+    expect(videoCalls(fetchImpl).map((u) => [u.searchParams.get("part"), u.searchParams.get("id")])).toEqual([["snippet", "VIDx"]]);
+  });
+
+  it("asks for at most 50 videos per request", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "paused" }).where(eq(s.channels.id, CH));
+    const fetchImpl = api(() => videoList({}));
+    setThreads(Array.from({ length: 51 }, (_, i) => on(`m${i}`, `VID${i}`, daysAgo(2))));
+    expect((await poll.pollYouTubeChannel(CH, { fetchImpl })).quotaSpent).toBe(3);
+    expect(videoCalls(fetchImpl).map((u) => u.searchParams.get("id")!.split(",").length)).toEqual([50, 1]);
+  });
+
+  it("accepts the comment without a title when videos.list fails, and logs it", async () => {
+    if (!TEST_DB) return;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    setThreads([ytThread("f1", daysAgo(4))]);
+    const r = await poll.pollYouTubeChannel(CH, { fetchImpl: api(() => new Response("quotaExceeded", { status: 403 })) });
+    expect(r).toMatchObject({ ingested: 1, quotaSpent: 2 });
+    expect(await titles()).toEqual([null]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("videos.list 403"));
   });
 });
 
@@ -372,6 +421,7 @@ describe("old comments are not acted on", () => {
     const sends = vi.fn();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes("/commentThreads")) return nextResponse();
+      if (String(input).includes("/videos?")) return videoList({});
       sends();
       return Response.json({ id: "our-reply" });
     }) as typeof fetch;

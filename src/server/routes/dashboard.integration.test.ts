@@ -593,6 +593,7 @@ describe("dashboard inbox conversation controls", () => {
     expect(body).toContain("open DM thread"); // link to the separate DM thread
     // FB post link (postId → facebook.com)
     expect(body).toContain("facebook.com/POST-42");
+    expect(body).toContain(">view post ↗");
     expect(body).not.toContain("No messages yet");
   });
 
@@ -638,6 +639,45 @@ describe("dashboard inbox conversation controls", () => {
     const body = await (await app.request(`/inbox/${TITLED_CONV}`, { headers: { cookie } })).text();
     expect(body).toContain(`>${TITLE} ↗`); // the resolved title is the cmt-link label, not the raw post id
     expect(body).toContain("facebook.com/POST-TITLED"); // href still points at the post permalink
+  });
+
+  it("labels a YouTube comment with the stored video title as text, after our own content title", async () => {
+    if (!TEST_DB) return;
+    const YT_CH = "dddddddd-0000-0000-0000-0000000000b1";
+    const YT_CONV = "dddddddd-0000-0000-0000-0000000000b2";
+    const CONTENT_ID = "dddddddd-0000-0000-0000-0000000000b3";
+    await db.insert(s.channels).values({ id: YT_CH, workspace_id: WS, platform: "youtube", platform_id: "UC-title", token_encrypted: "x", webhook_secret: "se2", status: "active" });
+    await db.insert(s.conversations).values({ id: YT_CONV, workspace_id: WS, channel_id: YT_CH, contact_id: CONTACT, platform: "youtube", thread_type: "comment", thread_ref: "VID-T" });
+    await db.insert(s.commentLogs).values({
+      channel_id: YT_CH, workspace_id: WS, conversation_id: YT_CONV, post_id: "VID-T", post_title: `<img src=x> Tom's "film"`,
+      platform_comment_id: "yt-title-1", comment_text: "nice",
+    });
+    const thread = async () => (await app.request(`/inbox/${YT_CONV}`, { headers: { cookie } })).text();
+    const external = await thread();
+    expect(external).toContain(">&lt;img src=x&gt; Tom&#39;s &quot;film&quot; ↗");
+    expect(external).not.toContain("<img src=x>");
+    await db.insert(s.content).values({ id: CONTENT_ID, workspace_id: WS, title: "Our own title", status: "published" });
+    await db.insert(s.posts).values({ workspace_id: WS, content_id: CONTENT_ID, platform: "youtube", status: "published", platform_post_id: "VID-T" });
+    expect(await thread()).toContain(">Our own title ↗");
+  });
+
+  it("names the publishing channel next to a YouTube comment, as text, and not on Facebook", async () => {
+    if (!TEST_DB) return;
+    const YT_CH = "dddddddd-0000-0000-0000-0000000000c1";
+    const YT_CONV = "dddddddd-0000-0000-0000-0000000000c2";
+    await db.insert(s.channels).values({ id: YT_CH, workspace_id: WS, platform: "youtube", platform_id: "UC-name", display_name: `<b>Client's</b> channel`, username: "@handle", token_encrypted: "x", webhook_secret: "se3", status: "active" });
+    await db.insert(s.conversations).values({ id: YT_CONV, workspace_id: WS, channel_id: YT_CH, contact_id: CONTACT, platform: "youtube", thread_type: "comment", thread_ref: "VID-N" });
+    await db.insert(s.commentLogs).values({ channel_id: YT_CH, workspace_id: WS, conversation_id: YT_CONV, post_id: "VID-N", post_title: "Film", platform_comment_id: "yt-name-1", comment_text: "nice" });
+    const get = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+    for (const path of [`/inbox/${YT_CONV}`, `/inbox/${YT_CONV}/messages`]) {
+      expect(await get(path)).toContain(`<span class="cmt-channel">&lt;b&gt;Client&#39;s&lt;/b&gt; channel</span>`);
+    }
+    await db.update(s.channels).set({ display_name: "" }).where(eq(s.channels.id, YT_CH));
+    expect(await get(`/inbox/${YT_CONV}`)).toContain(`<span class="cmt-channel">@handle</span>`);
+    await db.insert(s.commentLogs).values({ channel_id: CH, workspace_id: WS, conversation_id: CONV, post_id: "POST-N", platform_comment_id: "fb-name-1", comment_text: "nice" });
+    const facebook = await get(`/inbox/${CONV}`);
+    expect(facebook).toContain(`<div class="cmt-top">`);
+    expect(facebook).not.toContain("cmt-channel");
   });
 
   it("links a contact to its conversations and the inbox filters by contact", async () => {

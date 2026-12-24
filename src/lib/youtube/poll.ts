@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
 import { getConfig } from "@/lib/settings/config";
@@ -12,7 +12,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-backfill";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
-import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
+import { getMyChannel, listVideoTitles, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
 import { errorText } from "@/lib/redact";
 
 interface PollCursor {
@@ -84,9 +84,29 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
   return accessToken;
 }
 
+/** Titles of the videos under these comments: those already stored for the channel, the rest from
+ *  YouTube. A failed request is logged and leaves its videos without a title. */
+async function videoTitles(channelId: string, comments: YtComment[], accessToken: string, fetchImpl?: typeof fetch) {
+  const ids = [...new Set(comments.flatMap((c) => c.videoId ?? []))];
+  const known = ids.length ? await db.selectDistinct({ id: commentLogs.post_id, title: commentLogs.post_title }).from(commentLogs)
+    .where(and(eq(commentLogs.channel_id, channelId), inArray(commentLogs.post_id, ids), isNotNull(commentLogs.post_title))) : [];
+  const titles = new Map(known.map((k) => [k.id!, k.title!]));
+  const missing = ids.filter((id) => !titles.has(id));
+  let quotaSpent = 0;
+  for (let i = 0; i < missing.length; i += 50) {
+    quotaSpent += 1;
+    try {
+      for (const [id, title] of await listVideoTitles({ ids: missing.slice(i, i + 50), accessToken, fetchImpl })) titles.set(id, title);
+    } catch (err) {
+      console.error(`[youtube-video-titles] channel ${channelId}: ${sanitizeForLog(errorText(err))}`);
+    }
+  }
+  return { titles, quotaSpent };
+}
+
 /** Ingest one new comment: link a contact + per-video comment thread, log it (dedup), and run rules.
  *  Returns false if the comment was already logged (dedup) so the caller doesn't double-count. */
-async function ingestComment(channel: YtChannel, c: YtComment): Promise<boolean> {
+async function ingestComment(channel: YtChannel, c: YtComment, videoTitle: string | null): Promise<boolean> {
   if (!c.authorChannelId) return false; // can't resolve a contact without an author
 
   const { contactId, conversationId, isAutomationPaused } = await resolveContactConversation(
@@ -105,6 +125,7 @@ async function ingestComment(channel: YtChannel, c: YtComment): Promise<boolean>
         workspace_id: channel.workspace_id,
         post_id: c.videoId ?? null,
         post_url: c.videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(c.videoId)}` : null,
+        post_title: videoTitle,
         platform_comment_id: c.commentId,
         author_id: c.authorChannelId,
         author_name: c.authorName,
@@ -209,12 +230,16 @@ export async function pollYouTubeChannel(
   let ingested = 0;
   let newest = cursor.sincePublishedAt;
   const oldest = Date.now() - YOUTUBE_DATA_DAYS * 86_400_000;
+  const fresh: YtComment[] = [];
   for (const c of [...result.comments].reverse()) {
     if (c.authorChannelId && c.authorChannelId === channel.platform_id) continue; // skip own comments
     newest = laterIso(newest, c.publishedAt);
     // Older than we keep data: nobody should get an automatic reply to it, e.g. after a reconnect.
-    if (Date.parse(c.publishedAt) < oldest) continue;
-    if (await ingestComment(channel, c)) ingested++;
+    if (Date.parse(c.publishedAt) >= oldest) fresh.push(c);
+  }
+  const videos = await videoTitles(channel.id, fresh, accessToken, opts.fetchImpl);
+  for (const c of fresh) {
+    if (await ingestComment(channel, c, videos.titles.get(c.videoId ?? "") ?? null)) ingested++;
   }
 
   await db
@@ -222,7 +247,7 @@ export async function pollYouTubeChannel(
     .set({ last_comment_cursor: JSON.stringify({ etag: result.etag ?? null, sincePublishedAt: newest }) })
     .where(eq(channels.id, channel.id));
 
-  return { ingested, quotaSpent: result.quotaSpent + handleQuota, notModified: false };
+  return { ingested, quotaSpent: result.quotaSpent + handleQuota + videos.quotaSpent, notModified: false };
 }
 
 // Daily polling units out of the app's 10,000; the rest is left for replies and thumbnails.

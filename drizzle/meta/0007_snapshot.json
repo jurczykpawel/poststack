@@ -1990,6 +1990,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "post_title": {
+          "name": "post_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "platform_comment_id": {
           "name": "platform_comment_id",
           "type": "text",
