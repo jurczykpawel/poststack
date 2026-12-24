@@ -108,7 +108,7 @@ for (const width of [1440, 390]) test(`AI provider list: connect, order, edit, r
       await pg.query("UPDATE ai_providers SET model='no-credits' WHERE workspace_id IS NULL AND position=1");
       const ws = (await pg.query("SELECT id FROM workspaces LIMIT 1")).rows[0].id;
       const script = `import { chatComplete } from './src/lib/ai/client'; const r = await chatComplete({workspaceId:${JSON.stringify(ws)},kind:'draft',system:'Reply',user:'Hi'}); if(!r) process.exit(1);`;
-      await new Promise<void>((resolve, reject) => execFile("bun", ["--no-env-file", "-e", script], { env: serverEnv() }, error => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => execFile("bun", ["--no-env-file", "--preload", "./e2e/fixtures/license-seller.ts", "-e", script], { env: serverEnv() }, error => error ? reject(error) : resolve()));
     } finally { await pg.end(); }
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(rows.first()).toContainText("no credits"); await expect(rows.nth(1)).toContainText("Answering now");

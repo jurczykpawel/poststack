@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { makeTestKey, makeClaims, type TestKey } from "@/lib/license/__fixtures__/keys";
 import type { JwksKey } from "@/lib/license/format";
 
@@ -18,6 +18,8 @@ let schema: typeof import("@/db/schema");
 
 let key: TestKey;
 let badKey: TestKey;
+let ownKey: TestKey;
+const OWN_JWKS_URL = "http://own-server.test/jwks";
 
 function jwksFetch(keys: JwksKey[]): (url: string) => Promise<Response> {
   return async () => new Response(JSON.stringify({ keys }), { status: 200 });
@@ -44,6 +46,11 @@ beforeAll(async () => {
   key = await makeTestKey("kid-1");
   badKey = await makeTestKey("kid-1"); // same kid, different key -> bad signature
   process.env.DATABASE_URL = TEST_DB;
+  // Retired settings, set for the whole file: none of them may have any effect.
+  ownKey = await makeTestKey("kid-own");
+  process.env.LICENSE_JWKS_URL = OWN_JWKS_URL;
+  process.env.SELLF_JWKS_FALLBACK = JSON.stringify({ keys: [ownKey.jwk] });
+  process.env.LICENSE_REVOCATION_URL = "";
   process.env.JWT_SECRET ??= "test-jwt-secret-至少-32-characters-长!!";
   process.env.ENCRYPTION_KEY ??= "0".repeat(64);
   process.env.APP_URL ??= "http://localhost:3000";
@@ -84,8 +91,8 @@ describe("license gate (real Postgres)", () => {
     expect(await gate.hasFeature("outbound_webhooks")).toBe(false); // this process (the worker) caches FREE
     // The web process stores a new token; nothing invalidates this process's cache.
     const token = await key.sign(makeClaims({ kid: "kid-1", tier: "pro" }));
-    const { env } = await import("@/lib/env");
-    await jwks.getJwks({ url: env.LICENSE_JWKS_URL, fetchImpl: jwksFetch([key.jwk]), now: Date.now() });
+    const { LICENSE_JWKS_URL } = await import("@/lib/license/seller");
+    await jwks.getJwks({ url: LICENSE_JWKS_URL, fetchImpl: jwksFetch([key.jwk]), now: Date.now() });
     await store.persistLicenseState({ token, status: "active", tier: "pro", expiresAt: null, lastError: null });
     expect(await gate.hasFeature("outbound_webhooks")).toBe(true);
   });
@@ -307,5 +314,47 @@ describe("per-area entitlements (real Postgres)", () => {
     const biz = await key.sign(makeClaims({ kid: "kid-1", tier: "business" }));
     await gate.setLicense(biz, { fetchImpl: jwksFetch([key.jwk]) });
     expect(await gate.hasFeature("multi_workspace")).toBe(true);
+  });
+});
+
+describe("keys come only from the official seller (real Postgres)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The network as the process sees it: any other address serves its own key.
+  function network(official: (url: string) => Promise<Response>): void {
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.startsWith("https://sellf.techskills.academy/") ? official(url) : jwksFetch([ownKey.jwk])(url));
+  }
+
+  it("stays free with a token signed by a key from another JWKS address", async () => {
+    if (!TEST_DB) return;
+    network(fetchWith([key.jwk]));
+    const res = await gate.setLicense(await ownKey.sign(makeClaims({ kid: "kid-own", tier: "pro" })));
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe("unknown_kid");
+    expect(await gate.hasFeature("personalization")).toBe(false);
+  });
+
+  it("stays free with that token when the seller is unreachable and no copy is saved", async () => {
+    if (!TEST_DB) return;
+    network(failFetch);
+    const token = await ownKey.sign(makeClaims({ kid: "kid-own", tier: "pro" }));
+    await store.persistLicenseState({ token, status: "active", tier: "pro", expiresAt: null, lastError: null });
+    const state = await gate.refreshLicense();
+    expect(state.tier).toBeNull();
+    expect(state.features.size).toBe(0);
+  });
+
+  it("activates an official token, and keeps it on the saved key copy after a restart during an outage", async () => {
+    if (!TEST_DB) return;
+    network(fetchWith([key.jwk]));
+    const res = await gate.setLicense(await key.sign(makeClaims({ kid: "kid-1", tier: "pro" })));
+    expect(res.ok).toBe(true);
+    jwks.__resetJwksCache();
+    gate.invalidateLicenseCache();
+    network(failFetch);
+    const state = await gate.refreshLicense();
+    expect(state.status).toBe("active");
+    expect(state.features.has("personalization")).toBe(true);
   });
 });

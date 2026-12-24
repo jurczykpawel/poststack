@@ -48,7 +48,7 @@ beforeAll(async () => {
   rules = await import("./rules/route");
   gate = await import("@/lib/license/gate");
   jwks = await import("@/lib/license/jwks");
-  ({ env: { LICENSE_JWKS_URL: jwksUrl } } = await import("@/lib/env"));
+  ({ LICENSE_JWKS_URL: jwksUrl } = await import("@/lib/license/seller"));
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.insert(s.workspaces).values({ id: WS, name: "PG", slug: `pg-${WS}` });
   await db.insert(s.users).values({ id: USER, email: "personalization-session@example.test" }).onConflictDoNothing();
