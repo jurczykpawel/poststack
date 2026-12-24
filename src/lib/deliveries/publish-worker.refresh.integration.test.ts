@@ -105,4 +105,48 @@ describe("pre-publish freshness guard", () => {
     expect(publish.mock.calls[0]![0].tokens.accessToken).toBe("new");
     expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, p!.id) }))!.status).toBe("sent");
   });
+
+  it("a channel removed during the refresh keeps the disconnected reason", async () => {
+    if (!TEST_DB) return;
+    const [c] = await db
+      .insert(schema.channels)
+      .values({
+        workspace_id: WS,
+        platform: "tiktok",
+        platform_id: "A",
+        connection_mode: "oauth",
+        status: "active",
+        token_encrypted: encryptTokens({ access_token: "old", refresh_token: "R" }),
+        token_expires_at: new Date(Date.now() + 60_000), // within the 5-minute freshness buffer
+        webhook_secret: "wh",
+      })
+      .returning();
+    const [m] = await db
+      .insert(schema.media)
+      .values({ workspace_id: WS, checksum: `x${Math.random()}`, storage_key: "k", url: "https://cdn/x.mp4", kind: "video" })
+      .returning();
+    const [p] = await db
+      .insert(schema.deliveries)
+      .values({
+        workspace_id: WS,
+        channel_id: c!.id,
+        format: "video",
+        status: "scheduled",
+        payload: { format: "video", media: [{ mediaId: m!.id }] },
+        scheduled_at: sql`now()`,
+        run_at: sql`now()`,
+      })
+      .returning();
+
+    const tt = (await import("@/lib/providers/tiktok")).tiktokProvider;
+    vi.spyOn(tt, "refreshToken").mockImplementation(async () => {
+      await db.update(schema.channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(schema.channels.id, c!.id));
+      return { accessToken: "new", refreshToken: "R", expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    });
+
+    await processPublish({ postId: p!.id }, helpers);
+
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, p!.id) }))
+      .toMatchObject({ status: "held", last_error: "The channel is disconnected. Connect it again to publish this post." });
+  });
 });

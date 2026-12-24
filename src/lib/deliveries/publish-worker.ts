@@ -337,7 +337,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
       where: and(eq(channels.id, channel.id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
     });
     if (!fresh || fresh.status !== "active") {
-      await holdForChannel(postId, ws, fresh ?? { ...channel, status: "disabled" });
+      await holdForChannel(postId, ws, fresh ?? { ...channel, status: "removed" });
       return;
     }
     channel.token_encrypted = fresh.token_encrypted; // use the refreshed token below
@@ -519,12 +519,12 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
 const CHANNEL_HOLD_REASON: Record<string, string> = {
   needs_reauth: "The channel needs to be reconnected. Reconnect it to publish this post.",
   paused: "The channel is paused. Resume it to publish this post.",
-  disabled: "The channel is disconnected. Connect it again to publish this post.",
+  disabled: "The channel is disabled. Enable it to publish this post.",
 };
 
 /** Park a post whose channel cannot publish, saying why (queue, API) and telling integrations (post.held, alert). */
 async function holdForChannel(postId: string, ws: string, channel: { id: string; platform: string; status: string }) {
-  const reason = CHANNEL_HOLD_REASON[channel.status] ?? CHANNEL_HOLD_REASON.disabled!;
+  const reason = CHANNEL_HOLD_REASON[channel.status] ?? "The channel is disconnected. Connect it again to publish this post.";
   await setStatus(postId, ws, "held", { last_error: reason });
   await reflectEditorial(postId, ws, "held"); // PSA3
   await emitPostEvent(ws, "post.held", postId, { reason, platform: channel.platform }).catch(() => {});

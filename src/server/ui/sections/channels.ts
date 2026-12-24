@@ -671,7 +671,7 @@ function actionBar(ch: PublicChannel): Html {
     ${actionForm(`${back}/health-check`, "Health-check", "secondary")}
     ${pauseOrResume}
     ${hideToggle}
-    ${actionForm(`${back}/disable`, "Disable", "danger", "Disable this channel? It will stop publishing until reconnected.")}
+    ${actionForm(`${back}/disable`, "Disable", "danger", "Disable this channel? It will stop publishing until you enable it.")}
     ${remove}
   </div>`;
 }
@@ -1107,7 +1107,12 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
   }
 
   r.post("/channels/:id/health-check", guard, action((ws, id) => runHealthCheck(ws, id), (ch) =>
-    ch.status === "active" ? "Health check passed" : "Health check: channel needs reauth"));
+    ({
+      active: "Health check passed",
+      needs_reauth: "Health check: channel needs reauth",
+      paused: "Health check: the channel is paused. Resume it to publish.",
+      disabled: "Health check: the channel is disabled. Enable it to publish.",
+    })[ch.status]));
   r.post("/channels/:id/pause", guard, action((ws, id) => setChannelStatus(ws, id, "paused"), () => "Channel paused"));
   r.post("/channels/:id/resume", guard, action((ws, id) => setChannelStatus(ws, id, "active"), () => "Channel resumed", undefined, undefined, true));
   r.post("/channels/:id/disable", guard, action((ws, id) => setChannelStatus(ws, id, "disabled"), () => "Channel disabled"));

@@ -154,6 +154,25 @@ describe("channel detail page — Resume / Enable", () => {
     expect(await queuedTasks()).toEqual(["drain-channel"]);
   });
 
+  it.each([
+    ["paused", "Health check: the channel is paused. Resume it to publish."],
+    // An undecryptable Meta token leaves the check inconclusive, so the channel stays disabled.
+    ["disabled", "Health check: the channel is disabled. Enable it to publish."],
+  ] as const)("Health-check of a %s channel says how to turn it back on", async (state, message) => {
+    if (!TEST_DB) return;
+    await insert(state, { platform: "facebook" });
+    const res = await app.request(`/channels/${CH_TWITTER}/health-check`, { method: "POST", headers: { cookie, "HX-Request": "true" } });
+    expect(res.headers.get("HX-Trigger")).toContain(message);
+    expect(await status()).toBe(state);
+  });
+
+  it("the Disable confirmation says the channel stays off until enabled", async () => {
+    if (!TEST_DB) return;
+    await insert("active");
+    const res = await app.request(`/channels/${CH_TWITTER}`, { headers: { cookie } });
+    expect(await res.text()).toContain("It will stop publishing until you enable it.");
+  });
+
   it("says why when the account is active in another workspace and changes nothing", async () => {
     if (!TEST_DB) return;
     await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));

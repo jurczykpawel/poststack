@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { eq } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -54,7 +54,7 @@ describe("resolveMedia", () => {
 
   it.each(["ingesting", "failed"] as const)("refuses %s media before resolving a publish URL", async status => {
     const [row] = await db.insert(schema.media).values({ workspace_id: WS, checksum: status, storage_key: "", url: "", kind: "", status }).returning();
-    await expect(resolveMedia([{ mediaId: row.id }], WS)).rejects.toThrow(`referenced media is ${status}`);
+    await expect(resolveMedia([{ mediaId: row.id }], WS)).rejects.toThrow(status === "ingesting" ? "is still downloading" : "could not be prepared");
     const { encryptTokens } = await import("@/lib/crypto");
     const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "facebook", platform_id: status, token_encrypted: encryptTokens({ access_token: "fixture" }), webhook_secret: "fixture" }).returning();
     const { createDelivery } = await import("./service");
@@ -62,11 +62,55 @@ describe("resolveMedia", () => {
     expect(await db.query.deliveries.findMany({ where: eq(schema.deliveries.workspace_id, WS) })).toHaveLength(0);
   });
 
+  const addMedia = async (values: Partial<typeof schema.media.$inferInsert>) =>
+    (await db.insert(schema.media).values({ workspace_id: WS, checksum: `m${Math.random()}`, storage_key: "", url: "", kind: "", ...values }).returning())[0]!;
+  const failed = (source_url: string) => addMedia({ status: "failed", source_url, error: "download: Could not fetch media: 404" });
+  const reasonOf = (...ids: string[]) =>
+    resolveMedia(ids.map(mediaId => ({ mediaId })), WS).then(() => "resolved", (e: Error) => e.message);
+  const GONE = "00000000-0000-0000-0000-000000000000";
+
+  it("names the file that could not be downloaded", async () => {
+    if (!TEST_DB) return;
+    const row = await failed("https://files.example.com/photos/summer.jpg?signature=abc123");
+    expect(await reasonOf(row.id)).toBe('Media file "summer.jpg" could not be prepared: Could not fetch media: 404');
+  });
+
+  it("gives the source address without its query when there is no file name", async () => {
+    if (!TEST_DB) return;
+    const row = await failed("https://user:pw@files.example.com/download/?signature=abc123#part");
+    expect(await reasonOf(row.id)).toBe('Media file "https://files.example.com/download/" could not be prepared: Could not fetch media: 404');
+  });
+
+  it("says a media file no longer exists", async () => {
+    if (!TEST_DB) return;
+    expect(await reasonOf(GONE)).toBe("The media file no longer exists");
+  });
+
+  it("says which of several files failed", async () => {
+    if (!TEST_DB) return;
+    const ok = await addMedia({ url: "https://cdn/ok.jpg", kind: "image" });
+    const bad = await failed("https://files.example.com/b.jpg");
+    expect(await reasonOf(ok.id, bad.id)).toBe('Media file 2 of 2 "b.jpg" could not be prepared: Could not fetch media: 404');
+    expect(await reasonOf(ok.id, GONE)).toBe("Media file 2 of 2 no longer exists");
+  });
+
   it("throws PermanentError when a referenced media is gone", async () => {
     if (!TEST_DB) return;
     await expect(
       resolveMedia([{ mediaId: "00000000-0000-0000-0000-000000000000" }], WS),
     ).rejects.toBeInstanceOf(PermanentError);
+  });
+
+  it("passes a temporary database error on, so the post is retried instead of failing for good", async () => {
+    if (!TEST_DB) return;
+    const row = await addMedia({ url: "https://cdn/ok.jpg", kind: "image" });
+    const read = vi.spyOn(db.query.media, "findFirst").mockRejectedValueOnce(new Error("Connection terminated"));
+    try {
+      const err = await resolveMedia([{ mediaId: row.id }], WS).catch((e: unknown) => e);
+      expect(err).toMatchObject({ message: "Connection terminated" });
+      expect(err).not.toBeInstanceOf(PermanentError);
+    } finally { read.mockRestore(); }
+    expect(await resolveMedia([{ mediaId: row.id }], WS)).toEqual(["https://cdn/ok.jpg"]);
   });
 
   it("a media id belonging to another workspace resolves as not found (tenancy)", async () => {
