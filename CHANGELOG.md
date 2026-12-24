@@ -12,6 +12,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 - API: sending a reply with an `Idempotency-Key` already used in that conversation for different text is now refused with 422 `idempotency_key_reused`, instead of answering that it was queued.
 
+### Fixed
+- Inbox: an approved or automatically sent reply to a comment that is no longer stored, such as an old YouTube comment, now appears in the conversation, and an empty YouTube comment thread no longer suggests starting a direct message.
+
 ## [0.27.20] - 2026-12-24
 
 ### Fixed

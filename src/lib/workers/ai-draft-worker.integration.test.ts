@@ -467,6 +467,13 @@ describe("ai-draft worker (AIDRAFT1)", () => {
     expect(proposed.comment).toEqual({ text: "Blocked public comment", commentId: "CMT-PUB-NS" });
   });
 
+  it("autosend public: the queued reply names its conversation", async () => {
+    if (!TEST_DB) return;
+    await setAutosend({ public: true });
+    await processAiDraft(baseJob({ target: "public", commentId: "CMT-PUB", isComment: true }), helpersFor());
+    expect(await jobPayloads("outgoing-comment")).toMatchObject([{ conversationId: CONV, workspaceId: WS, threadReplyAt: expect.any(String) }]);
+  });
+
   // Fix 2 — no phantom "sent" outbound_deliveries marker. stats/overview + telemetry count
   // outbound_deliveries rows, so a per-draft decision marker double-counted (approval-only drafts
   // looked "sent"; autosends counted marker + the real delivery). The worker must write NONE.

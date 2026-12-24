@@ -1,5 +1,6 @@
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
+import type { JobHelpers } from "graphile-worker";
 import { createHash } from "crypto";
 import { and, eq, sql } from "drizzle-orm";
 
@@ -252,5 +253,75 @@ describe("approval workflow (real Postgres)", () => {
     expect(row?.status).toBe("approved"); // human acted; just nothing sent
     const counts = await db.select().from(s.ruleSendCounts).where(and(eq(s.ruleSendCounts.rule_id, RULE), eq(s.ruleSendCounts.contact_id, CONTACT)));
     expect(counts.reduce((n, r) => n + r.count, 0)).toBe(0); // limits not charged
+  });
+});
+
+describe("approved YouTube comment reply (real Postgres)", () => {
+  const YT = "eeeeeeee-0000-4000-8000-0000000000e6";
+  const THREAD = "eeeeeeee-0000-4000-8000-0000000000e7";
+  const ASKED = new Date("2026-01-10T10:00:00Z");
+  const helpers = { job: { id: "j-yt", attempts: 1, max_attempts: 5 }, logger: { info() {}, error() {} } } as unknown as JobHelpers;
+
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    const { encryptTokens } = await import("@/lib/crypto");
+    const { YouTubeProvider } = await import("@/lib/platforms/youtube");
+    vi.spyOn(YouTubeProvider.prototype, "sendComment").mockResolvedValue({ platformMessageId: "YT-REPLY" });
+    await db.insert(s.channels).values({ id: YT, workspace_id: WS, platform: "youtube", platform_id: "UC-A", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "s" });
+    await db.insert(s.conversations).values({ id: THREAD, workspace_id: WS, channel_id: YT, contact_id: CONTACT, platform: "youtube", thread_type: "comment", thread_ref: "VID-1", needs_manual_reply: true, last_message_at: ASKED });
+  });
+
+  async function approveComment() {
+    const id = await seedApproval({ conversation_id: THREAD, channel_id: YT, proposed_content: { comment: { text: "Thanks!", commentId: "YT-CMT" } } });
+    expect((await approve.POST(post({}), ctx(id))).status).toBe(200);
+    const job = await db.execute(sql`select pj.payload from graphile_worker.jobs j join graphile_worker._private_jobs pj on pj.id = j.id where j.task_identifier = 'outgoing-comment'`);
+    return (job.rows[0] as { payload: import("@/lib/queue/types").OutgoingCommentJob }).payload;
+  }
+  async function send(payload: import("@/lib/queue/types").OutgoingCommentJob) {
+    const { processOutgoingComment } = await import("@/lib/workers/outgoing-comment-worker");
+    await processOutgoingComment(payload, helpers);
+  }
+  const thread = async () => ({
+    conversation: (await db.query.conversations.findFirst({ where: eq(s.conversations.id, THREAD) }))!,
+    entries: await db.select().from(s.messages).where(eq(s.messages.conversation_id, THREAD)),
+  });
+
+  it("stays in the conversation once when the comment is no longer stored", async () => {
+    if (!TEST_DB) return;
+    const payload = await approveComment();
+    await send(payload);
+    await send(payload);
+    const { conversation, entries } = await thread();
+    expect(entries).toMatchObject([{ direction: "outbound", status: "sent", text: "Thanks!", platform_message_id: "YT-REPLY" }]);
+    expect(conversation).toMatchObject({ needs_manual_reply: false, last_message_preview: "Thanks!" });
+  });
+
+  it("keeps Needs reply when newer activity arrived after the approval", async () => {
+    if (!TEST_DB) return;
+    const payload = await approveComment();
+    await db.update(s.conversations).set({ last_message_at: new Date() }).where(eq(s.conversations.id, THREAD));
+    await send(payload);
+    const { conversation, entries } = await thread();
+    expect(entries).toHaveLength(1);
+    expect(conversation.needs_manual_reply).toBe(true);
+  });
+
+  it("only marks the stored comment as replied when it is still there", async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.commentLogs).values({ workspace_id: WS, channel_id: YT, conversation_id: THREAD, platform_comment_id: "YT-CMT", comment_text: "Question?" });
+    await send(await approveComment());
+    const { conversation, entries } = await thread();
+    expect(entries).toEqual([]);
+    expect(conversation).toMatchObject({ needs_manual_reply: true, last_message_at: ASKED });
+    const log = await db.query.commentLogs.findFirst({ where: eq(s.commentLogs.platform_comment_id, "YT-CMT") });
+    expect(log).toMatchObject({ reply_sent: true, reply_text: "Thanks!" });
+  });
+
+  it("sends a job queued without a conversation as before", async () => {
+    if (!TEST_DB) return;
+    await send({ channelId: YT, contactId: CONTACT, commentId: "YT-CMT", text: "Thanks!", idempotencyKey: "queued-earlier" });
+    const { conversation, entries } = await thread();
+    expect(entries).toEqual([]);
+    expect(conversation.needs_manual_reply).toBe(true);
   });
 });

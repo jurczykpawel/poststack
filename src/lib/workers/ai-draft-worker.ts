@@ -145,6 +145,7 @@ export async function processAiDraft(job: AiDraftJob, helpers: JobHelpers): Prom
     if (sendComment) {
       await enqueueCommentReply(tx, {
         channelId: job.channelId,
+        conversationId: job.conversationId,
         contactId: job.contactId,
         comment: { text: proposed.comment!.text!, commentId: proposed.comment!.commentId! },
         keys: { jobKey: `${anchor}-comment`, idempotencyKey: `${anchor}:comment` },

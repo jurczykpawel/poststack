@@ -56,6 +56,8 @@ export interface OutgoingCommentJob extends FirstResponseStamp {
   workspaceId?: string;
   conversationId?: string;
   manualReplyAt?: string;
+  /** Automation reply: the thread's last activity when it was queued. */
+  threadReplyAt?: string;
   channelId: string;
   /** The addressed contact — stamped on the delivery ledger so erasure cascades + the queue
    *  PII scrub reach the (personalized) public-reply text too. */
