@@ -12,6 +12,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 - Licenses are always verified with the official seller. The `LICENSE_JWKS_URL`, `LICENSE_REVOCATION_URL` and `SELLF_JWKS_FALLBACK` settings are no longer used, and you can remove them from `.env`.
 
+### Fixed
+- Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
+
 ## [0.27.18] - 2026-12-24
 
 ### Changed

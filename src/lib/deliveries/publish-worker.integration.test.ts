@@ -11,6 +11,13 @@ import fbPhotoRec from "@/lib/providers/__fixtures__/recorded/facebook-photo-pub
 import ytPrivateRec from "@/lib/providers/__fixtures__/recorded/youtube-upload-private.json";
 import { matchRule, type RuleCandidate } from "@/lib/rules/matcher";
 
+// Alerts leave through the pinned webhook connector, not globalThis.fetch.
+const { alertPost } = vi.hoisted(() => ({ alertPost: vi.fn(async (_url: string, _init: RequestInit) => new Response()) }));
+vi.mock("@/lib/webhooks/safe-target", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webhooks/safe-target")>()),
+  safeFetchWebhook: alertPost,
+}));
+
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
 let schema: typeof import("@/db/schema");
@@ -1404,5 +1411,79 @@ describe("Threads durable publication", () => {
     await processPublish({ postId }, helpers);
     expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "failed", last_error: expect.stringContaining("FAILED_DOWNLOADING_VIDEO") });
     expect((await db.query.posts.findFirst({ where: eq(schema.posts.id, editorialId) }))!.status).toBe("failed");
+  });
+});
+
+describe("problem alert for a failed post", () => {
+  beforeEach(() => {
+    alertPost.mockClear();
+    vi.stubEnv("CHANNEL_ALERT_WEBHOOK_URL", "https://hooks.example.com/alert");
+  });
+
+  const alerts = () => alertPost.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
+  const failedEvents = async () => (await db.query.events.findMany({ where: eq(schema.events.workspace_id, WS) })).filter(e => e.type === "post.failed");
+  async function rejectPublish(message: string) {
+    const { tiktokProvider } = await import("@/lib/providers/tiktok");
+    return vi.spyOn(tiktokProvider, "publish").mockRejectedValue(new errs.PermanentError(message));
+  }
+
+  it("alerts once when the channel was removed, naming that channel", async () => {
+    const { postId, channelId } = await scenario();
+    await db.update(schema.channels).set({ deleted_at: new Date(), display_name: "Shop" }).where(eq(schema.channels.id, channelId));
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("failed");
+    expect(await failedEvents()).toHaveLength(1);
+    expect(alerts()).toEqual([expect.objectContaining({ type: "delivery_failed", workspace_id: WS, channel_id: channelId, platform: "tiktok", display_name: "Shop", detail: "channel or provider unavailable" })]);
+  });
+
+  it("alerts once on a platform rejection, with the reason redacted", async () => {
+    const { postId } = await scenario();
+    const publish = await rejectPublish("rejected access_token=abcdef1234567890SECRET");
+    await processPublish({ postId }, helpers);
+    publish.mockRestore();
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ type: "delivery_failed" });
+    expect(alerts()[0]!.detail).toContain("rejected");
+    expect(alerts()[0]!.detail).not.toContain("abcdef1234567890SECRET");
+  });
+
+  it("sends one alert for two failed posts on the same channel within the throttle window", async () => {
+    const { postId, channelId } = await scenario();
+    const first = (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!;
+    const [second] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channelId, format: "video", payload: first.payload, scheduled_at: sql`now()` }).returning();
+    const publish = await rejectPublish("rejected");
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId: second!.id }, helpers);
+    publish.mockRestore();
+    expect(await failedEvents()).toHaveLength(2);
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it("sends only delivery_held for a held post", async () => {
+    const { postId } = await scenario("needs_reauth");
+    await processPublish({ postId }, helpers);
+    expect(alerts().map(a => a.type)).toEqual(["delivery_held"]);
+  });
+
+  it("does not alert before a retry", async () => {
+    const { postId } = await scenario();
+    const { tiktokProvider } = await import("@/lib/providers/tiktok");
+    const publish = vi.spyOn(tiktokProvider, "publish").mockRejectedValue(new errs.TransientError("busy", "pre_commit"));
+    await processPublish({ postId }, helpers);
+    publish.mockRestore();
+    expect(await status(postId)).toBe("scheduled");
+    expect(alerts()).toEqual([]);
+  });
+
+  it("still fails the post and emits post.failed when the alert receiver is unreachable", async () => {
+    const { postId } = await scenario();
+    alertPost.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+    const publish = await rejectPublish("rejected");
+    await processPublish({ postId }, helpers);
+    publish.mockRestore();
+    expect(alertPost).toHaveBeenCalledTimes(1);
+    expect(await status(postId)).toBe("failed");
+    expect(await failedEvents()).toHaveLength(1);
   });
 });
