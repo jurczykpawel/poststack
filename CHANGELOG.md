@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.17] - 2026-12-24
+
 ### Fixed
 - Errors: when the database fails, API answers, the panel, alerts and history now show one short message; the details are in the server log.
 - Server logs: database errors now show the query and the cause in a shorter form.
