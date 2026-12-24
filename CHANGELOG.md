@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.19] - 2026-12-24
+
 ### Added
 - Inbox: a comment on a YouTube video published outside PostStack shows the video's full title and the name of your channel that published it.
 
