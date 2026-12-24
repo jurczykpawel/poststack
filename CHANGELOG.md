@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- Inbox: a comment on a YouTube video published outside PostStack now shows the video's title.
+
 ### Changed
 - API: creating, updating and enrolling in sequences now refuse unknown fields with 422 naming each one, instead of ignoring them.
 - YouTube: comments and data about their authors are kept for 30 days, and are erased within 7 days after a channel is removed or its access is revoked.

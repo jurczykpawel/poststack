@@ -919,7 +919,7 @@ async function loadMessages(conversationId: string): Promise<ThreadItem[]> {
       where: eq(commentLogs.conversation_id, conversationId),
       orderBy: desc(commentLogs.created_at),
       limit: 50,
-      columns: { id: true, comment_text: true, post_id: true, post_url: true, reply_text: true, dm_sent: true, reply_sent: true, error: true, created_at: true },
+      columns: { id: true, comment_text: true, post_id: true, post_url: true, post_title: true, reply_text: true, dm_sent: true, reply_sent: true, error: true, created_at: true },
     }),
   ]);
   const parkedIds = msgs.filter((m) => m.status === "pending" || m.status === "held").map((m) => m.id);
@@ -948,7 +948,7 @@ async function loadMessages(conversationId: string): Promise<ThreadItem[]> {
   const items: ThreadItem[] = [
     ...msgs.map((m) => ({ kind: "message" as const, id: m.id, direction: m.direction, text: m.text, attachments: (m.attachments as StoredAttachments | null) ?? null, quickReplyPayload: m.quick_reply_payload, postbackPayload: m.postback_payload, createdAt: m.created_at, deliveredAt: m.delivered_at, readAt: m.read_at, status: unknownIds.has(m.id) ? "unknown" : m.status, failureReason: m.failure_reason })),
     ...reactions.map((r) => ({ kind: "reaction" as const, id: r.id, emoji: r.emoji, reactionType: r.reaction_type, createdAt: r.created_at })),
-    ...comments.map((c) => ({ kind: "comment" as const, id: c.id, text: c.comment_text, postId: c.post_id, postTitle: c.post_id ? postTitleById.get(c.post_id) ?? null : null, postUrl: httpUrl(c.post_url) ?? postUrlFor(platform, c.post_id), replyText: c.reply_text, dmSent: c.dm_sent, replySent: c.reply_sent, dmConvId: dmSiblingId, error: c.error, createdAt: c.created_at })),
+    ...comments.map((c) => ({ kind: "comment" as const, id: c.id, text: c.comment_text, postId: c.post_id, postTitle: (c.post_id ? postTitleById.get(c.post_id) : null) ?? c.post_title, postUrl: httpUrl(c.post_url) ?? postUrlFor(platform, c.post_id), replyText: c.reply_text, dmSent: c.dm_sent, replySent: c.reply_sent, dmConvId: dmSiblingId, error: c.error, createdAt: c.created_at })),
   ];
   // Chronological ascending; interleaves comments, reactions and messages by time.
   return items.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());

@@ -217,6 +217,22 @@ export async function pollCommentThreads(opts: PollOptions): Promise<PollResult>
   return { notModified: false, etag: firstEtag, comments: collected, quotaSpent };
 }
 
+/** Titles of up to 50 videos by id (videos.list, 1 quota unit). Ids YouTube does not return are absent. */
+export async function listVideoTitles(opts: { ids: string[]; accessToken: string; fetchImpl?: typeof fetch }): Promise<Map<string, string>> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const res = await fetchImpl(`${YT_API}/videos?${new URLSearchParams({ part: "snippet", id: opts.ids.join(",") })}`, {
+    headers: { Authorization: `Bearer ${opts.accessToken}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new YouTubeApiError(res.status, `videos.list ${res.status}: ${body.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as { items?: Array<{ id: string; snippet?: { title?: string } }> };
+  return new Map((data.items ?? []).flatMap((v) => (v.snippet?.title ? [[v.id, v.snippet.title] as const] : [])));
+}
+
 /** Reply to a comment (comments.insert, ~50 quota units). Returns the new comment id. */
 export async function insertCommentReply(opts: {
   parentId: string;
