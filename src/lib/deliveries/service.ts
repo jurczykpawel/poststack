@@ -154,9 +154,7 @@ export async function rescheduleDelivery(id: string, workspaceId: string, schedu
     // Match publishPost's lock order: editorial rows before the delivery.
     await t.select({ id: posts.id }).from(posts)
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id))).orderBy(posts.id).for("update");
-    const existing = await t.select({ id: deliveries.id }).from(deliveries)
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
-    if (!existing.length) throw new ApiError("not_found", "Delivery not found", 404);
+    await assertDeliveryChannel(id, workspaceId, t);
     const [row] = await t.update(deliveries).set({
       status: "scheduled", scheduled_at: runAt, run_at: runAt, last_error: null,
       tiktok_confirmation: "scheduled",
@@ -171,6 +169,8 @@ export async function rescheduleDelivery(id: string, workspaceId: string, schedu
   return tx ? run(tx) : db.transaction(run);
 }
 
+export const CHANNEL_REMOVED = "The channel for this post was removed, so it cannot be published.";
+
 /** Refuses a delivery whose channel was removed. The shared lock keeps the channel until the commit. */
 async function assertDeliveryChannel(id: string, workspaceId: string, tx: DbTx): Promise<void> {
   const [delivery] = await tx.select({ channelId: deliveries.channel_id }).from(deliveries)
@@ -178,15 +178,12 @@ async function assertDeliveryChannel(id: string, workspaceId: string, tx: DbTx):
   if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
   const [channel] = await tx.select({ deletedAt: channels.deleted_at }).from(channels)
     .where(and(eq(channels.id, delivery.channelId), eq(channels.workspace_id, workspaceId))).for("share");
-  if (!channel || channel.deletedAt) throw new ApiError("conflict", "The channel for this post was removed, so it cannot be published.", 409);
+  if (!channel || channel.deletedAt) throw new ApiError("conflict", CHANNEL_REMOVED, 409);
 }
 
 /** Uses the same job replacement and pending-state guards as changing the schedule. */
 export async function publishDeliveryNow(id: string, workspaceId: string): Promise<DeliveryRow> {
-  return db.transaction(async (tx) => {
-    await assertDeliveryChannel(id, workspaceId, tx);
-    return rescheduleDelivery(id, workspaceId, new Date().toISOString(), tx);
-  });
+  return rescheduleDelivery(id, workspaceId, new Date().toISOString());
 }
 
 /**

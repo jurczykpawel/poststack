@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { deliveries, channels, posts } from "@/db/schema";
+import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
 import { containsPattern, listPage, type ListPage } from "@/lib/list-page";
 import { platformLabel } from "../components/platform";
 
@@ -55,8 +56,12 @@ const ROW_COLUMNS = {
   channelRemoved: sql<boolean>`${channels.deleted_at} is not null`,
 };
 
+/** A held post of a removed channel says so instead of the reason stored while the channel existed. */
+export const shownError = (status: Status, lastError: string | null, channelRemoved: boolean) =>
+  status === "held" && channelRemoved ? CHANNEL_REMOVED : lastError;
+
 function toRow(r: Omit<QueueRow, "channelName"> & { name: string | null; account: string }): QueueRow {
-  return { ...r, channelName: r.name ?? r.account };
+  return { ...r, lastError: shownError(r.status, r.lastError, r.channelRemoved), channelName: r.name ?? r.account };
 }
 
 function filtered(f: QueueFilters): SQL | undefined {
@@ -173,7 +178,8 @@ export async function getQueueItem(workspaceId: string, id: string): Promise<Que
     where: and(eq(channels.id, post.channel_id), eq(channels.workspace_id, workspaceId)),
   });
   if (!channel) return undefined;
-  return { post, channel, channelName: channel.display_name ?? channel.platform_id };
+  const last_error = shownError(post.status, post.last_error, !!channel.deleted_at);
+  return { post: { ...post, last_error }, channel, channelName: channel.display_name ?? channel.platform_id };
 }
 
 /** The editorial post behind a delivery, when there is one: its fields build the published caption. */

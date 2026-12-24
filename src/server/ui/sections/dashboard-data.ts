@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, accountSources, deliveries, events } from "@/db/schema";
-import { QUEUE_SECTIONS } from "./queue-data";
+import { QUEUE_SECTIONS, shownError } from "./queue-data";
 import { platformLabel } from "../components/platform";
 import { reconnectHref } from "../components/reconnect";
 import type { Tone } from "../components/status";
@@ -92,18 +92,19 @@ export async function gatherAttention(workspaceId: string): Promise<AttentionRow
       lastError: deliveries.last_error,
       attempts: deliveries.attempts,
       status: deliveries.status,
+      channelDeletedAt: channels.deleted_at,
     })
     .from(deliveries)
     .innerJoin(channels, eq(deliveries.channel_id, channels.id))
     .where(and(
       eq(deliveries.workspace_id, workspaceId),
-      inArray(deliveries.status, [...QUEUE_SECTIONS.attention]), // same statuses as Queue's "Needs attention", any age
-      isNull(channels.deleted_at),
+      inArray(deliveries.status, [...QUEUE_SECTIONS.attention]), // the posts Queue's "Needs attention" lists, any age
     ))
     .orderBy(desc(deliveries.updated_at))
     .limit(MAX_ITEMS);
   for (const p of failed) {
-    const detail = p.lastError ? p.lastError : `${p.status}${p.attempts ? ` · attempt ${p.attempts}` : ""}`;
+    const lastError = shownError(p.status, p.lastError, !!p.channelDeletedAt);
+    const detail = lastError ? lastError : `${p.status}${p.attempts ? ` · attempt ${p.attempts}` : ""}`;
     items.push({ kind: "post", platform: p.platform, metadata: p.metadata, title: p.name ?? p.account, tone: p.status === "failed" ? "bad" : "warn", reason: detail, action: { label: "Review", href: "/queue?status=attention" }, detailHref: "/queue?status=attention" });
   }
 
@@ -112,13 +113,12 @@ export async function gatherAttention(workspaceId: string): Promise<AttentionRow
 }
 
 /** How many attention rows exist in total (the list is capped at MAX_ITEMS): the shown rows plus the
- *  failed/unknown posts beyond the cap — the same statuses Queue's "Needs attention" counts. */
+ *  posts beyond the cap — the same ones Queue's "Needs attention" counts. */
 export async function attentionTotal(workspaceId: string, shown: AttentionRow[]): Promise<number> {
   const [{ n }] = await db
     .select({ n: count() })
     .from(deliveries)
-    .innerJoin(channels, eq(deliveries.channel_id, channels.id))
-    .where(and(eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, [...QUEUE_SECTIONS.attention]), isNull(channels.deleted_at)));
+    .where(and(eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, [...QUEUE_SECTIONS.attention])));
   return shown.length + Math.max(0, n - shown.filter((a) => a.kind === "post").length);
 }
 

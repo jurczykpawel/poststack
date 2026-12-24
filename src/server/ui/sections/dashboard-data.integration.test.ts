@@ -114,6 +114,31 @@ describe("dashboard-data gatherAttention", () => {
   });
 });
 
+describe("dashboard-data agrees with Queue's Needs attention", () => {
+  it("counts failed, held and unknown posts of live and removed channels, never another workspace's", async () => {
+    if (!TEST_DB) return;
+    const live = await channel(WS_A);
+    const gone = await channel(WS_A);
+    await db.update(schema.channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(schema.channels.id, gone));
+    for (const ch of [live, gone]) {
+      for (const status of ["failed", "held", "unknown"] as const) await delivery(WS_A, ch, status, new Date());
+    }
+    await delivery(WS_B, await channel(WS_B), "failed", new Date());
+    await db.update(schema.deliveries).set({ last_error: "The channel is disabled. Enable it to publish this post." })
+      .where(eq(schema.deliveries.channel_id, gone));
+
+    const rows = await dd.gatherAttention(WS_A);
+    const { queueCounts, QUEUE_SECTIONS } = await import("./queue-data");
+    const { byStatus } = await queueCounts({ workspaceId: WS_A });
+    const inQueue = QUEUE_SECTIONS.attention.reduce((n, status) => n + (byStatus.get(status) ?? 0), 0);
+    expect(inQueue).toBe(6);
+    expect(rows.filter((r) => r.kind === "post")).toHaveLength(inQueue);
+    expect(await dd.attentionTotal(WS_A, rows)).toBe(inQueue);
+    expect(await dd.attentionTotal(WS_A, [])).toBe(inQueue);
+    expect(rows.map((r) => r.reason)).toContain("The channel for this post was removed, so it cannot be published.");
+  });
+});
+
 describe("dashboard-data upcomingScheduled + recentEvents", () => {
   it("lists future scheduled soonest-first, only this workspace", async () => {
     if (!TEST_DB) return;

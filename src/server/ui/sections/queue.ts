@@ -117,7 +117,7 @@ function detailActions(post: DeliveryRow, channelRemoved: boolean): Html {
     ? html`<form method="post" action="${back}/cancel" hx-post="${back}/cancel" ${raw(HX_HEAD)} hx-confirm="Cancel this post? It will not be published." data-confirm-label="Cancel post">${btn({ label: "Cancel", variant: "danger", icon: "close" })}</form>`
     : "";
   if (!retry && !cancel && !confirm) return html``;
-  return html`<div class="action-bar">${confirm}${retry}${cancel}${cancel && !confirm && isPendingStatus(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
+  return html`<div class="action-bar">${confirm}${retry}${cancel}${cancel && !confirm && !channelRemoved && isPendingStatus(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
 }
 
 function postDetailHead(item: QueueItem): Html {

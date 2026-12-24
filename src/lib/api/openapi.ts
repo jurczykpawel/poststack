@@ -662,9 +662,9 @@ export const openApiSpec = {
         tags: ["Publishing"],
         summary: "Update a post",
         requestBody: zodBody(postPatchBody),
-        description: `${STRICT_BODY} Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Returns 409 if the delivery is already publishing or no longer pending. Text, firstComment and media edits also update the pending payload atomically; sending deliveries return 409.`,
+        description: `${STRICT_BODY} Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Returns 409 if the delivery is already publishing or no longer pending, or a new scheduledDate is sent for a removed channel. Text, firstComment and media edits also update the pending payload atomically; sending deliveries return 409.`,
 
-        responses: { "200": { description: "Updated" }, "409": { description: "Delivery no longer pending" }, "422": { description: "Invalid schedule" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
+        responses: { "200": { description: "Updated" }, "409": { description: "Channel removed or delivery no longer pending" }, "422": { description: "Invalid schedule" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
       },
       delete: {
         ...requiresScope("posts:write"),
@@ -696,7 +696,7 @@ export const openApiSpec = {
         description: "Only scheduled and held deliveries can change; held becomes scheduled. TikTok deliveries awaiting renewed consent must be confirmed in Queue first. Updates the linked editorial date and replaces the publish job atomically. Saved publish settings and consent remain unchanged.",
         parameters: [{ name: "deliveryId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["scheduledAt"], properties: { scheduledAt: { type: "string", format: "date-time", description: `Up to ${SCHEDULE_HORIZON_DAYS} days in the future.` } } } } } },
-        responses: { "200": { description: "Rescheduled delivery in data" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "Already publishing or no longer pending" }, "422": { description: "Invalid, past (five-minute tolerance), or beyond the scheduling horizon" } },
+        responses: { "200": { description: "Rescheduled delivery in data" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "Channel removed, already publishing, or no longer pending" }, "422": { description: "Invalid, past (five-minute tolerance), or beyond the scheduling horizon" } },
       },
     },
     "/posts/{postId}/platform": {

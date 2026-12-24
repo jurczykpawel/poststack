@@ -76,7 +76,7 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
     <details class="q-menu" x-data @click.outside="$el.open = false" @keydown.escape="$el.open = false">
       <summary class="btn-ic" aria-label="More actions" title="More actions">${icon("dots", "ico", 16)}</summary>
       <div class="q-menu-pop">
-        ${review ? "" : html`<a href="${open}">Edit text</a><a href="${open}">Reschedule</a>`}
+        ${review ? "" : html`<a href="${open}">Edit text</a>${r.channelRemoved ? "" : html`<a href="${open}">Reschedule</a>`}`}
         ${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "q-danger" })}
       </div>
     </details>
@@ -184,7 +184,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
           <dt>Attempts</dt><dd>${post.attempts}/${ATTEMPT_BUDGET}</dd>
           ${post.provider_handle ? html`<dt>On platform</dt><dd>${urlLink(post.provider_handle)}</dd>` : ""}
         </dl>
-        ${editable ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
+        ${editable && !channel.deleted_at ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
           ${editable && !channel.deleted_at ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
