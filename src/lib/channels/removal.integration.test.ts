@@ -328,3 +328,102 @@ describe("Telegram channel removal", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("YouTube channel removal", () => {
+  const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+  async function add(platform: "youtube" | "gmail" | "linkedin", opts: {
+    workspaceId?: string; platformId?: string; tokens?: { access_token: string; refresh_token?: string };
+  } & Partial<Pick<typeof s.channels.$inferInsert, "status" | "deleted_at">> = {}) {
+    const { workspaceId = ws, platformId = randomUUID(), tokens = { access_token: "access", refresh_token: "1//refresh+/=token" }, ...state } = opts;
+    const [row] = await db.insert(s.channels).values({
+      workspace_id: workspaceId, platform, platform_id: platformId,
+      token_encrypted: crypto.encryptTokens(tokens), webhook_secret: "webhook", status: "active", ...state,
+    }).returning();
+    return row;
+  }
+
+  function google(answer: (init: RequestInit) => Response | Promise<Response> = () => new Response("", { status: 200 })) {
+    const fetchSpy = vi.fn(async (_url: string, init: RequestInit) => answer(init));
+    vi.stubGlobal("fetch", fetchSpy);
+    return fetchSpy;
+  }
+
+  async function remove(id: string) {
+    try { await svc.deleteChannel(ws, id); } finally { vi.unstubAllGlobals(); }
+    expect(await db.query.channels.findFirst({ where: eq(s.channels.id, id) })).toMatchObject({ status: "disabled", token_encrypted: "" });
+  }
+
+  it.each(["service", "dashboard", "rest"])("%s revokes the Google access once, with the refresh token in the body", async path => {
+    const own = await add("youtube");
+    const fetchSpy = google();
+    try {
+      if (path === "service") await svc.deleteChannel(ws, own.id);
+      else {
+        const res = await app.request(path === "dashboard" ? `/channels/${own.id}/remove` : `/api/v1/channels/${own.id}`, {
+          method: path === "dashboard" ? "POST" : "DELETE", headers: { cookie },
+        });
+        expect(res.status).toBe(path === "dashboard" ? 303 : 204);
+      }
+    } finally { vi.unstubAllGlobals(); }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(REVOKE_URL);
+    expect(init.method).toBe("POST");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(Object.fromEntries(init.body as URLSearchParams)).toEqual({ token: "1//refresh+/=token" });
+  });
+
+  it("revokes when Gmail is connected only in another workspace or was removed here", async () => {
+    await add("gmail", { workspaceId: otherWs });
+    await add("gmail", { status: "disabled", deleted_at: new Date() });
+    const own = await add("youtube");
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["active", "needs_reauth", "paused", "disabled"] as const)("keeps the Google access while the workspace has a %s Gmail channel", async status => {
+    await add("gmail", { status });
+    const own = await add("youtube");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`Kept the Google access.*${own.id}.*Gmail`)));
+  });
+
+  it("keeps the Google access while the same channel is connected elsewhere", async () => {
+    const own = await add("youtube", { status: "disabled" });
+    await add("youtube", { workspaceId: otherWs, platformId: own.platform_id });
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing without a refresh token", async () => {
+    const own = await add("youtube", { tokens: { access_token: "access" } });
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["answers 400", () => Response.json({ error: "invalid_token", error_description: "1//refresh+/=token is not valid" }, { status: 400 })],
+    ["does not answer", () => { throw new DOMException("timed out on 1//refresh+/=token", "TimeoutError"); }],
+  ] as const)("still removes the channel when Google %s", async (_, answer) => {
+    const own = await add("youtube");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    google(answer);
+    await remove(own.id);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(own.id));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("1//refresh");
+  });
+
+  it("sends nothing to Google for another platform", async () => {
+    const own = await add("linkedin");
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

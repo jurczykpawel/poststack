@@ -314,6 +314,19 @@ export async function refreshGoogleAccessToken(opts: {
   return { accessToken: data.access_token, expiresAt: Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600) };
 }
 
+/** Revoke the access a refresh token stands for. Google applies it to the account across the whole project. */
+export async function revokeGoogleToken(refreshToken: string): Promise<void> {
+  const res = await fetch("https://oauth2.googleapis.com/revoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: refreshToken }),
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  // The answer is left out: it could repeat a part of the token, which the caller logs.
+  if (!res.ok) throw new YouTubeApiError(res.status, `Google token revoke ${res.status}`);
+}
+
 /** Resolve the authenticated user's own channel (channels.list mine=true) — for connect. */
 export async function getMyChannel(opts: {
   accessToken: string;

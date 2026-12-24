@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 - API: sending a reply with an `Idempotency-Key` already used in that conversation for different text is now refused with 422 `idempotency_key_reused`, instead of answering that it was queued.
+- YouTube: removing a channel now also revokes PostStack's access in your Google account, except when the workspace has a Gmail channel (Gmail keeps working) or the same YouTube channel is still connected.
 
 ### Fixed
 - Channels: a paused or disabled channel is no longer described as needing reconnection by the health check, the reason on a held post or the Disable confirmation.

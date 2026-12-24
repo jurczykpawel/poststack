@@ -15,6 +15,7 @@ import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
+import { revokeGoogleToken } from "@/lib/youtube/client";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
@@ -503,6 +504,35 @@ export async function deleteChannel(workspaceId: string, id: string): Promise<vo
     return previous;
   });
   if (removed.platform === "telegram") await removeTelegramWebhook(workspaceId, id, removed);
+  if (removed.platform === "youtube") await revokeGoogleAccess(workspaceId, id, removed);
+}
+
+/**
+ * Google revokes per account for the whole project, so the access is kept while the workspace has a Gmail
+ * channel or the same YouTube channel is still connected. Best effort: never blocks the removal.
+ */
+async function revokeGoogleAccess(workspaceId: string, id: string, channel: { platform_id: string; token_encrypted: string }) {
+  let token = "";
+  try {
+    token = String(decryptTokens(channel.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", "youtube", channel.platform_id]).refresh_token ?? "");
+    if (!token) return;
+    const inUse = await db.query.channels.findFirst({
+      where: and(isNull(channels.deleted_at), or(
+        and(eq(channels.workspace_id, workspaceId), eq(channels.platform, "gmail")),
+        and(eq(channels.platform, "youtube"), eq(channels.platform_id, channel.platform_id)),
+      )),
+      columns: { platform: true },
+    });
+    if (inUse) {
+      const reason = inUse.platform === "gmail" ? "the workspace has a Gmail channel" : "the same YouTube channel is still connected";
+      console.log(`Kept the Google access of removed channel ${id}: ${reason}`);
+      return;
+    }
+    await revokeGoogleToken(token);
+  } catch (error) {
+    const message = errorText(error).replaceAll(token || "\0", "[token]");
+    console.warn(`Could not revoke the Google access of removed channel ${id}: ${sanitizeForLog(message)}`);
+  }
 }
 
 /**
