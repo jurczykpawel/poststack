@@ -10,6 +10,7 @@ import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
 import { parseScheduledAt } from "@/lib/deliveries/schedule";
 import { ApiError } from "@/lib/api/response";
+import { assertSameRequest } from "@/lib/api/idempotency-key";
 import { ruleHasPendingApprovals, RULE_PENDING_APPROVALS_MESSAGE } from "@/lib/rules/pending-approvals";
 import { encodeCursor, decodeCursor } from "@/lib/api/pagination";
 import { parseSort } from "@/lib/api/sort";
@@ -102,16 +103,19 @@ function page<T extends { created_at: Date; id: string }>(rows: T[], limit: numb
 
 // ── content (workspace-scoped) ──────────────────────────────────────────────────
 
-export async function createContent(input: ContentWritable, workspaceId: string, idempotencyKey?: string): Promise<ContentRow> {
+export async function createContent(input: ContentWritable, workspaceId: string, idempotencyKey?: string, requestHash?: string): Promise<ContentRow> {
   const values = mapFields(input, CONTENT_MAP, CONTENT_DATES) as typeof contentTable.$inferInsert;
   values.workspace_id = workspaceId;
-  if (idempotencyKey) values.idempotency_key = idempotencyKey;
+  if (idempotencyKey) Object.assign(values, { idempotency_key: idempotencyKey, idempotency_hash: requestHash });
   // PSA43: DO NOTHING on any unique conflict (idempotency_key OR source_ref, per workspace), then re-select.
   const [row] = await db.insert(contentTable).values(values).onConflictDoNothing().returning();
   if (row) return row;
   if (idempotencyKey) {
     const r = await db.query.content.findFirst({ where: and(eq(contentTable.workspace_id, workspaceId), eq(contentTable.idempotency_key, idempotencyKey)) });
-    if (r) return r;
+    if (r) {
+      assertSameRequest(r.idempotency_hash, requestHash);
+      return r;
+    }
   }
   if (values.source_ref) {
     const r = await db.query.content.findFirst({ where: and(eq(contentTable.workspace_id, workspaceId), eq(contentTable.source_ref, values.source_ref)) });
@@ -178,16 +182,19 @@ async function assertContentWorkspace(contentId: string | null | undefined, work
   if (!row) throw new ApiError("not_found", "Content not found", 404);
 }
 
-export async function createPost(input: PostWritable, workspaceId: string, idempotencyKey?: string, tx: Executor = db): Promise<PostRow> {
+export async function createPost(input: PostWritable, workspaceId: string, idempotencyKey?: string, tx: Executor = db, requestHash?: string): Promise<PostRow> {
   await assertContentWorkspace(input.contentId, workspaceId, tx);
   const values = mapFields(input, POST_MAP, POST_DATES, POST_BLANK_TO_NULL) as typeof posts.$inferInsert;
   values.workspace_id = workspaceId;
-  if (idempotencyKey) values.idempotency_key = idempotencyKey;
+  if (idempotencyKey) Object.assign(values, { idempotency_key: idempotencyKey, idempotency_hash: requestHash });
   const [row] = await tx.insert(posts).values(values).onConflictDoNothing().returning();
   if (row) return row;
   if (idempotencyKey) {
     const r = await db.query.posts.findFirst({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.idempotency_key, idempotencyKey)) });
-    if (r) return r;
+    if (r) {
+      assertSameRequest(r.idempotency_hash, requestHash);
+      return r;
+    }
   }
   if (values.source_ref) {
     const r = await db.query.posts.findFirst({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.source_ref, values.source_ref)) });

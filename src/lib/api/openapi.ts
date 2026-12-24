@@ -91,6 +91,12 @@ const exampleReport = (status: object, series: object[], value: string | null, r
   meta: { source: "meta_instagram", transport: "facebook", lastSuccessfulSyncAt: "2026-11-07T05:00:00.000Z", nextRetryAt: null, apiVersion: series.length ? "v26.0" : null, coverage: { from: "2026-11-01", toExclusive: "2026-11-08", complete: value !== null, boundaryBasis: value === null ? null : "request_window" } },
 });
 
+const createKey = (status: string) => ({
+  name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 255 },
+  description: `Repeat-safe create: the same key with the same JSON body creates at most one object and returns it (${status}); with a different body it is refused with 422 \`idempotency_key_reused\`. Scoped to the workspace and object type (≤255 characters)`,
+});
+const KEY_REUSED = "`idempotency_key_reused` when the Idempotency-Key was already used with a different body, or Idempotency-Key longer than 255 characters";
+
 export const openApiSpec = {
   openapi: "3.1.0",
   info: {
@@ -578,8 +584,9 @@ export const openApiSpec = {
         tags: ["Publishing"],
         summary: "Create editorial content",
         description: STRICT_BODY,
+        parameters: [createKey("201")],
         requestBody: zodBody(contentCreateBody),
-        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error, including a profile that names no brand of this workspace" } },
+        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: `Validation error, including a profile that names no brand of this workspace, ${KEY_REUSED}` } },
       },
     },
     "/content/{contentId}": {
@@ -619,6 +626,7 @@ export const openApiSpec = {
         ...requiresScope("posts:write"),
         tags: ["Publishing"],
         summary: "Create an editorial post",
+        parameters: [createKey("201")],
         requestBody: zodBody(postCreateBody, {
           autoStoryMode: { type: ["string", "null"], enum: ["card", "media", null], description: "null inherits the channel default; applies only when auto-Story is enabled (PRO)." },
           articleUrl: { type: "string", format: "uri", description: "LinkedIn article source URL; http/https without credentials. Required to publish an article." },
@@ -636,7 +644,7 @@ export const openApiSpec = {
           "youtubeDefaultLanguage/youtubeRecordingDate/youtubeLocalizations ({\"en\": {title, description}}, needs " +
           "youtubeDefaultLanguage) (YouTube film fields; age restriction can only be set in YouTube Studio) and aiDisclosure/aiDisclosureNote (declared AI-involvement level + optional in-content note; " +
           "the resulting per-platform disclosure evidence is server-written, not accepted here).",
-        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error" } },
+        responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: `Validation error, ${KEY_REUSED}` } },
       },
     },
     "/posts/{postId}": {
@@ -1008,7 +1016,7 @@ export const openApiSpec = {
         tags: ["Rules"],
         summary: "Create auto-reply rule",
         parameters: [
-          { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 255 }, description: "Repeat-safe create: requests with the same key create at most one rule and return it" },
+          createKey("200"),
         ],
         requestBody: {
           required: true,
@@ -1019,11 +1027,11 @@ export const openApiSpec = {
           },
         },
         responses: {
-          "200": { description: "A rule was already created with this Idempotency-Key; it is returned unchanged" },
+          "200": { description: "A rule was already created with this Idempotency-Key and body; it is returned in its current state" },
           "201": { description: "Rule created" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
-          "422": { description: "Validation error, or Idempotency-Key longer than 255 characters" },
+          "422": { description: `Validation error, ${KEY_REUSED}` },
         },
       },
     },

@@ -7,11 +7,11 @@ import { MAX_ACTIVE_RULES } from "@/lib/rules/executor";
 import { firstUnlicensedRuleFeature } from "@/lib/rules/feature-gate";
 import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
-import { readIdempotencyKey } from "@/lib/api/idempotency-key";
+import { readIdempotencyKey, requestFingerprint, assertSameRequest } from "@/lib/api/idempotency-key";
 import { z } from "zod";
 
 // The Idempotency-Key a rule was created with is internal bookkeeping, not part of the rule.
-const { idempotency_key: _idempotencyKey, ...ruleResponseColumns } = getTableColumns(autoReplyRules);
+const { idempotency_key: _idempotencyKey, idempotency_hash: _idempotencyHash, ...ruleResponseColumns } = getTableColumns(autoReplyRules);
 
 export const runtime = "nodejs";
 
@@ -246,14 +246,22 @@ export async function POST(request: Request) {
   if (!auth) return ApiErrors.unauthorized();
 
   const idempotencyKey = readIdempotencyKey(request);
-  const replay = () => idempotencyKey ? db.query.autoReplyRules.findFirst({
-    where: and(eq(autoReplyRules.workspace_id, auth.workspaceId), eq(autoReplyRules.idempotency_key, idempotencyKey)),
-    columns: { idempotency_key: false },
-  }) : undefined;
+  const body = await request.json().catch(() => ({}));
+  const requestHash = idempotencyKey ? requestFingerprint(body) : undefined;
+  const replay = async () => {
+    if (!idempotencyKey) return undefined;
+    const found = await db.query.autoReplyRules.findFirst({
+      where: and(eq(autoReplyRules.workspace_id, auth.workspaceId), eq(autoReplyRules.idempotency_key, idempotencyKey)),
+      columns: { idempotency_key: false },
+    });
+    if (!found) return undefined;
+    const { idempotency_hash, ...rule } = found;
+    assertSameRequest(idempotency_hash, requestHash);
+    return rule;
+  };
   const previous = await replay();
   if (previous) return ok(previous);
 
-  const body = await request.json().catch(() => ({}));
   const parsed = createRuleSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);
@@ -309,6 +317,7 @@ export async function POST(request: Request) {
       max_sends_per_contact: parsed.data.max_sends_per_contact ?? null,
       requires_approval: parsed.data.requires_approval,
       idempotency_key: idempotencyKey ?? null,
+      idempotency_hash: requestHash ?? null,
     })
     .onConflictDoNothing({ target: [autoReplyRules.workspace_id, autoReplyRules.idempotency_key] })
     .returning(ruleResponseColumns);

@@ -1,3 +1,4 @@
+import { describeIdempotencyKeyReuse } from "@/lib/api/__fixtures__/idempotency-key-cases";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import { createHash } from "crypto";
 import { eq, sql } from "drizzle-orm";
@@ -597,3 +598,21 @@ describe.skipIf(!TEST_DB)("unknown request fields", () => {
     }
   });
 });
+
+describeIdempotencyKeyReuse(() => ({
+  path: "/posts",
+  table: "posts",
+  workspaces: [WS, OTHER_WS],
+  keys: [KEY, OTHER_KEY],
+  repeatStatus: 201,
+  body: { platform: "facebook", description: "first", mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg"] },
+  other: { platform: "facebook", description: "second" },
+  patch: { description: "edited" },
+  field: "description",
+  insertWithoutHash: (workspace_id, idempotency_key) => db.insert(s.posts).values({ workspace_id, idempotency_key, platform: "facebook" }),
+  request: (method, path, body, apiKey, headers) => app.request(`/api/v1${path}`, {
+    method,
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }),
+}));

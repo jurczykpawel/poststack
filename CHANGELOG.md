@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- API: creating a post, content or rule with an `Idempotency-Key` already used for a different request body is now refused with 422 `idempotency_key_reused`, instead of returning the first object.
+
 ### Fixed
 - Publishing: the reason a media file could not be used now shows its name as you wrote it, such as `zażółć.jpg`, instead of percent codes.
 - Queue: "Publish now" or "Retry" from a page opened before the channel was removed now says so and leaves the post as it was, instead of reporting success.

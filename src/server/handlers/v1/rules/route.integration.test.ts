@@ -1,3 +1,4 @@
+import { describeIdempotencyKeyReuse } from "@/lib/api/__fixtures__/idempotency-key-cases";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { eq } from "drizzle-orm";
@@ -10,8 +11,11 @@ let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let rules: typeof import("./route");
 let rule: typeof import("./[ruleId]/route");
+let app: import("hono").Hono;
 
 const WS = "bbbbbbbb-0000-4000-8000-0000000000d1";
+const OTHER_WS = "bbbbbbbb-0000-4000-8000-0000000000d2";
+const OTHER_KEY = "sk_live_rules_validation_other_abcdef2";
 
 beforeAll(async () => {
   if (!TEST_DB) return;
@@ -24,6 +28,7 @@ beforeAll(async () => {
   s = await import("@/db/schema");
   rules = await import("./route");
   rule = await import("./[ruleId]/route");
+  app = (await import("@/server/app")).buildApp();
   await licenseInstance(); // PRO features under test (follow-gate, interactive buttons)
 });
 
@@ -31,12 +36,18 @@ beforeEach(async () => {
   if (!TEST_DB) return;
   await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
   await db.insert(s.workspaces).values({ id: WS, name: "R", slug: `r-${WS}` });
-  await db.insert(s.apiKeys).values({ workspace_id: WS, name: "k", key_hash: createHash("sha256").update(KEY).digest("hex"), key_prefix: "sk_live_ru" });
+  await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));
+  await db.insert(s.workspaces).values({ id: OTHER_WS, name: "O", slug: `r-${OTHER_WS}` });
+  const hash = (k: string) => createHash("sha256").update(k).digest("hex");
+  await db.insert(s.apiKeys).values([
+    { workspace_id: WS, name: "k", key_hash: hash(KEY), key_prefix: "sk_live_ru" },
+    { workspace_id: OTHER_WS, name: "o", key_hash: hash(OTHER_KEY), key_prefix: "sk_live_ro" },
+  ]);
 });
 
 afterAll(async () => {
   if (!TEST_DB) return;
-  await db.delete(s.workspaces).where(eq(s.workspaces.id, WS));
+  for (const ws of [WS, OTHER_WS]) await db.delete(s.workspaces).where(eq(s.workspaces.id, ws));
 });
 
 const post = (body: unknown) =>
@@ -340,3 +351,39 @@ describe("rule creation retries", () => {
   });
 });
 
+const namedRule = (name: string) => ({
+  name,
+  trigger_type: "keyword",
+  trigger_config: { keywords: [{ value: "hi", match_type: "contains" }, { value: "yo", match_type: "exact" }] },
+  response_type: "text",
+  response_config: { text: "hello" },
+});
+
+describeIdempotencyKeyReuse(() => ({
+  path: "/rules",
+  table: "auto_reply_rules",
+  workspaces: [WS, OTHER_WS],
+  keys: [KEY, OTHER_KEY],
+  repeatStatus: 200,
+  body: namedRule("first"),
+  other: namedRule("second"),
+  patch: { name: "edited" },
+  field: "name",
+  insertWithoutHash: (workspace_id, idempotency_key) => db.insert(s.autoReplyRules).values({ workspace_id, idempotency_key, name: "old", trigger_type: "keyword" }),
+  request: (method, path, body, apiKey, headers) => app.request(`/api/v1${path}`, {
+    method,
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }),
+}));
+
+it.skipIf(!TEST_DB)("refuses a used key with invalid content as reused", async () => {
+  const send = (body: unknown) => app.request("/api/v1/rules", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${KEY}`, "idempotency-key": "used" },
+    body: JSON.stringify(body),
+  });
+  expect((await send(namedRule("first"))).status).toBe(201);
+  const res = await send({ name: "" });
+  expect([res.status, (await res.json()).error.code]).toEqual([422, "idempotency_key_reused"]);
+});

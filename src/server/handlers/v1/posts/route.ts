@@ -5,7 +5,7 @@ import { clampLimit } from "@/lib/api/pagination";
 import { listPosts, createPost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { postCreateBody } from "@/lib/content/schemas";
-import { readIdempotencyKey } from "@/lib/api/idempotency-key";
+import { readIdempotencyKey, requestFingerprint } from "@/lib/api/idempotency-key";
 
 export const runtime = "nodejs";
 
@@ -32,6 +32,6 @@ export async function POST(request: Request): Promise<Response> {
   const body = await request.json().catch(() => ({}));
   const parsed = postCreateBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
-  const row = await createPost(parsed.data, auth.workspaceId, readIdempotencyKey(request));
+  const row = await createPost(parsed.data, auth.workspaceId, readIdempotencyKey(request), undefined, requestFingerprint(body));
   return created(camelizeKeys(row));
 }
