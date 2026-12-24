@@ -81,6 +81,25 @@ describe("resolveMedia", () => {
     expect(await reasonOf(row.id)).toBe('Media file "https://files.example.com/download/" could not be prepared: Could not fetch media: 404');
   });
 
+  it.each([
+    ["za%C5%BC%C3%B3%C5%82%C4%87.jpg", "zażółć.jpg"],
+    ["summer%20photo.jpg", "summer photo.jpg"],
+    ["100%.jpg", "100%.jpg"],
+    ["%E0%A4%A.jpg", "%E0%A4%A.jpg"],
+    ["two%0Alines.jpg", "two%0Alines.jpg"],
+    ["nul%00.jpg", "nul%00.jpg"],
+  ])("shows the file name %s as %s", async (inAddress, shown) => {
+    if (!TEST_DB) return;
+    const row = await failed(`https://user:pw@files.example.com/photos/${inAddress}?signature=abc123`);
+    expect(await reasonOf(row.id)).toBe(`Media file "${shown}" could not be prepared: Could not fetch media: 404`);
+  });
+
+  it("decodes the address it shows when there is no file name", async () => {
+    if (!TEST_DB) return;
+    const row = await failed("https://user:pw@files.example.com/moje%20zdj%C4%99cia/?signature=abc123");
+    expect(await reasonOf(row.id)).toBe('Media file "https://files.example.com/moje zdjęcia/" could not be prepared: Could not fetch media: 404');
+  });
+
   it("says a media file no longer exists", async () => {
     if (!TEST_DB) return;
     expect(await reasonOf(GONE)).toBe("The media file no longer exists");

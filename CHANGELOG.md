@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Publishing: the reason a media file could not be used now shows its name as you wrote it, such as `zażółć.jpg`, instead of percent codes.
+
 ## [0.27.21] - 2026-12-24
 
 ### Changed
