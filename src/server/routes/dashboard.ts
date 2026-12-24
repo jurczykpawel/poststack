@@ -2322,7 +2322,7 @@ function proLockMain(title: string, body: Html, upgradeUrl: string): Html {
     <h1>${title} <span class="badge">PRO</span></h1>
     <div class="card" style="max-width:38rem">
       <p>${body}</p>
-      <p class="muted" style="font-size:.85rem">Your automations keep running on the free plan — the bot answers everyone, with unlimited messages and contacts. The inbox and contacts CRM, where you see and manage individual people, are part of PRO.</p>
+      <p class="muted" style="font-size:.85rem">Your automations keep running on the free plan — the bot answers everyone, with unlimited messages and contacts. The contacts CRM and replying by hand are part of PRO; you can still read the inbox.</p>
       <a class="btn btn-primary" href="${upgradeUrl}" target="_blank" rel="noopener">Upgrade to PRO</a>
       <a class="btn" href="/overview">Back to overview</a>
     </div>
