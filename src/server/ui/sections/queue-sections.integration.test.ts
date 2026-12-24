@@ -482,8 +482,37 @@ describe("publish now needs a channel", () => {
   });
 });
 
+describe("a removed channel on a pending post", () => {
+  const DISABLED = "The channel is disabled. Enable it to publish this post.";
+  const REMOVED = "The channel for this post was removed, so it cannot be published.";
+
+  it("offers no new time, keeps text and cancel, and says why a held post waits without rewriting the stored reason", async () => {
+    if (!TEST_DB) return;
+    const gone = await addChannel(workspaceId, "Removed page");
+    await db.update(channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(channels.id, gone));
+    const at = new Date(Date.now() + HOUR);
+    const live = await seed({ status: "held", at, lastError: DISABLED });
+    const orphan = await seed({ status: "held", at, channel: gone, lastError: DISABLED });
+    for (const path of ["/queue?status=attention", `/queue?status=attention&open=${live}`, `/queue/${live}`]) {
+      const out = await page(path);
+      expect(out, path).toContain("Reschedule");
+      expect(out, path).toContain(DISABLED);
+    }
+    await db.delete(deliveries).where(eq(deliveries.id, live));
+    for (const path of ["/queue?status=attention", `/queue?status=attention&open=${orphan}`, `/queue/${orphan}`]) {
+      const out = await page(path);
+      expect(out, path).not.toContain("Reschedule");
+      expect(out, path).not.toContain(DISABLED);
+      expect(out, path).toContain(`/queue/${orphan}/cancel`);
+      expect(out, path).toContain(REMOVED);
+    }
+    expect(await page(`/queue?open=${orphan}`)).toContain(`/queue/${orphan}/text`);
+    expect((await db.query.deliveries.findFirst({ where: eq(deliveries.id, orphan) }))!.last_error).toBe(DISABLED);
+  });
+});
+
 describe("publish now and retry from a page opened before the channel was removed", () => {
-  it.each([["scheduled", "publish-now"], ["held", "publish-now"], ["failed", "retry"]] as const)("refuses a %s post on %s and leaves it and its job as they were", async (status, action) => {
+  it.each([["scheduled", "publish-now"], ["held", "publish-now"], ["failed", "retry"], ["scheduled", "reschedule"], ["held", "reschedule"]] as const)("refuses a %s post on %s and leaves it and its job as they were", async (status, action) => {
     if (!TEST_DB) return;
     const gone = await addChannel(workspaceId, "Removed page");
     await db.update(channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(channels.id, gone));
@@ -496,7 +525,7 @@ describe("publish now and retry from a page opened before the channel was remove
       job: (await db.execute(sql`select run_at from graphile_worker.jobs where key = ${`publish:${id}`}`)).rows,
     });
     const before = await state();
-    const res = await app.request(`/queue/${id}/${action}`, { method: "POST", headers: htmx("/queue"), body: "" });
+    const res = await app.request(`/queue/${id}/${action}`, { method: "POST", headers: htmx("/queue"), body: `scheduledAt=${encodeURIComponent(new Date(Date.now() + DAY).toISOString())}` });
     expect(res.status).toBe(409);
     expect(res.headers.get("HX-Trigger")).toContain("The channel for this post was removed");
     expect(await res.text()).toContain('id="data-list"');

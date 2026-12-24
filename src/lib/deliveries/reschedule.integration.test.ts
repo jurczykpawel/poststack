@@ -93,6 +93,33 @@ describe("reschedule", () => {
     const { d } = await seed();
     await expect(svc.rescheduleDelivery(d.id, other, future())).rejects.toMatchObject({ status: 404 });
   });
+  it.each(["scheduled", "held"] as const)("refuses a new time for a %s delivery of a removed channel and leaves everything as it was", async (status) => {
+    const { d, p } = await seed(status, new Date(), secondChannel);
+    await db.update(s.deliveries).set({ last_error: "The channel is disabled. Enable it to publish this post." }).where(eq(s.deliveries.id, d.id));
+    const state = async () => ({ delivery: await svc.getDelivery(d.id, ws), post: await contentSvc.getPost(p.id, ws), job: await job(d.id) });
+    const before = await state();
+    await db.update(s.channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(s.channels.id, secondChannel));
+    const removed = { status: 409, message: "The channel for this post was removed, so it cannot be published." };
+    try {
+      await expect(svc.rescheduleDelivery(d.id, ws, future())).rejects.toMatchObject(removed);
+      await expect(contentSvc.patchPost(p.id, ws, { scheduledDate: future(), notes: "moved" })).rejects.toMatchObject(removed);
+      await expect(contentSvc.rescheduleContent(contentId, ws, future())).rejects.toMatchObject(removed);
+      await expect(svc.rescheduleDelivery(d.id, other, future())).rejects.toMatchObject({ status: 404 });
+      expect(await state()).toEqual(before);
+      await expect(contentSvc.patchPost(p.id, ws, { notes: "kept" })).resolves.toMatchObject({ notes: "kept" });
+    } finally {
+      await db.update(s.channels).set({ deleted_at: null, status: "active" }).where(eq(s.channels.id, secondChannel));
+    }
+  });
+  it.each(["paused", "disabled", "needs_reauth"] as const)("still moves a delivery of a %s channel", async (channelStatus) => {
+    const { d } = await seed("held", new Date(), secondChannel);
+    await db.update(s.channels).set({ status: channelStatus }).where(eq(s.channels.id, secondChannel));
+    try {
+      await expect(svc.rescheduleDelivery(d.id, ws, future())).resolves.toMatchObject({ status: "scheduled" });
+    } finally {
+      await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, secondChannel));
+    }
+  });
   it("PATCH scheduledDate moves the job; empty or terminal deliveries cannot diverge", async () => {
     const { d, p } = await seed();
     const at = future();

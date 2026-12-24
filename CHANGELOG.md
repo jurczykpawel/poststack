@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Publishing: a post whose channel was removed can no longer get a new time; Queue no longer offers "Reschedule" for it and says the channel was removed, and the API answers 409.
+
 ## [0.27.22] - 2026-12-24
 
 ### Added
