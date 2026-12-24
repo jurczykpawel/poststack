@@ -41,7 +41,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.hostname === "api.linkedin.com" && url.pathname === "/rest/organizationAcls") return Response.json(liPages.organizationAcls.body);
   const org = url.hostname === "api.linkedin.com" ? /^\/rest\/organizations\/(\d+)$/.exec(url.pathname)?.[1] : undefined;
   if (org && liPages.organizations[org]) return Response.json(liPages.organizations[org].body);
-  if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return nativeFetch(input, init);
+  // The seller's license endpoints are answered by the preloaded license-seller.ts.
+  if (url.hostname === "sellf.techskills.academy" || url.hostname === "127.0.0.1" || url.hostname === "localhost") return nativeFetch(input, init);
   throw new Error("Unconfigured HTTP fixture");
 }) as typeof fetch;
 const { run } = await import("graphile-worker");

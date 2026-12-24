@@ -1,5 +1,5 @@
 // Fixed e2e license keypair (committed test fixture). A P-256 ECDSA keypair generated ONCE; the
-// public SPKI PEM is served to the server via SELLF_JWKS_FALLBACK (see playwright.config.ts) and the
+// public SPKI PEM is served to the server by ./license-seller.ts and the
 // private PKCS8 PEM signs PRO tokens in-test. Mirrors src/lib/license/__fixtures__/keys.ts: it signs
 // the Sellf wire format `payloadB64url.sigB64url` and converts WebCrypto raw r||s → ASN.1 DER, which
 // the verifier (src/lib/license/format.ts) requires.
@@ -18,18 +18,15 @@ L6vQIeZR2wmid3YuC9V7a3zSidIP24/pfAbXux9j6mXcS+CR/DUDlYM5
 -----END PRIVATE KEY-----
 `;
 
-// SPKI PEM — the matching public key, fed to the server as the JWKS fallback.
+// SPKI PEM — the matching public key.
 export const E2E_PUBLIC_SPKI_PEM = `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8E/aBNGhExZaF3bSwbHfd5Lp63OE
 3y+r0CHmUdsJond2LgvVe2t80onSD9uP6XwG17sfY+pl3Evgkfw1A5WDOQ==
 -----END PUBLIC KEY-----
 `;
 
-/** The JWKS-fallback JSON the server expects (`{ keys: [{ kid, alg, pem }] }`, PEM-based — see
- *  src/lib/license/jwks.ts parseJwksJson). This goes into SELLF_JWKS_FALLBACK. */
-export function jwksFallbackJson(): string {
-  return JSON.stringify({ keys: [{ kid: E2E_KID, alg: "ES256", pem: E2E_PUBLIC_SPKI_PEM }] });
-}
+/** The JWKS the seller endpoint answers with in e2e (PEM-based, see src/lib/license/jwks.ts). */
+export const E2E_JWKS = { keys: [{ kid: E2E_KID, alg: "ES256", pem: E2E_PUBLIC_SPKI_PEM }] };
 
 function b64url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

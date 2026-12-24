@@ -43,7 +43,7 @@ beforeAll(async () => {
   schema = await import("@/db/schema");
   gate = await import("@/lib/license/gate");
   jwks = await import("@/lib/license/jwks");
-  ({ env: { LICENSE_JWKS_URL: jwksUrl } } = await import("@/lib/env"));
+  ({ LICENSE_JWKS_URL: jwksUrl } = await import("@/lib/license/seller"));
   Object.assign((await import("@/lib/env")).env, { INSTANCE_ADMIN_EMAILS: "license-operator@test.local" });
   const { signSession } = await import("@/lib/auth");
   operatorHeaders = { cookie: `session=${await signSession(USER, WS)}` };

@@ -1,6 +1,5 @@
 // Shared e2e constants + the server env block. Kept in one module so the Playwright config
 // (webServer.env) and global-setup (DB url) read the same values.
-import { jwksFallbackJson } from "./fixtures/keys";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3099);
 export const E2E_BASE_URL = `http://127.0.0.1:${E2E_PORT}`;
@@ -37,14 +36,8 @@ export function serverEnv(): Record<string, string> {
     ENCRYPTION_KEY: "e2e-encryption-key-0123456789abcdef0123456789",
     JWT_SECRET: "e2e-jwt-secret-0123456789abcdef0123456789abcdef",
     CRON_SECRET: "e2e-cron-secret-0123456789abcdef0123456789abcdef",
-    // Force the offline JWKS fallback path: an unreachable live endpoint → the server uses
-    // SELLF_JWKS_FALLBACK to verify our minted PRO token.
-    LICENSE_JWKS_URL: "http://127.0.0.1:9/jwks",
     LICENSE_PRODUCT_SLUG: "poststack",
-    SELLF_JWKS_FALLBACK: jwksFallbackJson(),
     AI_ALLOWED_PRIVATE_TARGETS: `127.0.0.1:${E2E_AI_PORT}`,
-    // No revocation in e2e (empty disables it).
-    LICENSE_REVOCATION_URL: "",
     // Inert LinkedIn app credentials so the LinkedIn tiles render; specs intercept linkedin.com.
     LINKEDIN_CLIENT_ID: "e2e-linkedin-client",
     LINKEDIN_CLIENT_SECRET: "e2e-linkedin-secret",

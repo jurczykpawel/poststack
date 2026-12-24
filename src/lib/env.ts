@@ -114,12 +114,6 @@ const envSchema = z.object({
   // The operator's Sellf license token. Bootstrap/headless default; the panel can
   // override it (DB takes precedence over this env var).
   LICENSE_KEY: z.string().default(""),
-  // Seller-scoped JWKS endpoint (TSA seller baked into the URL — this is what binds
-  // tokens to the seller; claims carry no seller field).
-  LICENSE_JWKS_URL: z
-    .string()
-    .url()
-    .default("https://sellf.techskills.academy/api/licenses/jwks?seller=83789f79-bdd7-4918-af1f-e56325fa5070"),
   // Product slug(s) the token must match (claims.product) — guards against another
   // product's token from the same seller unlocking PostStack. Comma-separated allowlist:
   // a single install can accept several products (e.g. annual + lifetime PRO variants and
@@ -131,15 +125,6 @@ const envSchema = z.object({
   LICENSE_PRODUCT_SLUG: z
     .string()
     .default("poststack,poststack-pro,poststack-lifetime,replystack-pro,replystack-pro-lifetime,replystack-business"),
-  // Seller-scoped revocation list (CRL). Licenses verify offline, so this is how a refunded /
-  // revoked token is turned off: the gate refuses a token whose `order` claim is on the list.
-  // Fails OPEN (a fetch outage never locks out a paying customer). Empty = revocation disabled.
-  LICENSE_REVOCATION_URL: z
-    .string()
-    .default("https://sellf.techskills.academy/api/licenses/revoked?seller=83789f79-bdd7-4918-af1f-e56325fa5070"),
-  // Pinned JWKS snapshot (JSON `{ keys: [...] }`) — durable fallback used only when
-  // the live endpoint is unreachable AND nothing is cached (public-key material).
-  SELLF_JWKS_FALLBACK: z.string().default(""),
   // Where the "requires PRO" UI sends operators to buy a license.
   LICENSE_UPGRADE_URL: z.string().url().default("https://sellf.techskills.academy/v/poststack-plans"),
   // Optional. The instance's public domain for per-domain license binding. A license token may

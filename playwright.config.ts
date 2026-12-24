@@ -50,7 +50,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "bun --no-env-file e2e/fixtures/tiktok-server.ts",
+      command: "bun --no-env-file --preload ./e2e/fixtures/license-seller.ts e2e/fixtures/tiktok-server.ts",
       url: `${E2E_BASE_URL}/login`,
       timeout: 60_000,
       reuseExistingServer: false,
@@ -59,7 +59,7 @@ export default defineConfig({
       stderr: "pipe",
     },
     {
-      command: "bun --no-env-file src/server/index.ts",
+      command: "bun --no-env-file --preload ./e2e/fixtures/license-seller.ts src/server/index.ts",
       url: `${CAPTCHA_E2E_BASE_URL}/login`,
       timeout: 60_000,
       reuseExistingServer: false,

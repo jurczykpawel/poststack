@@ -4,7 +4,8 @@
 
 import { env } from "@/lib/env";
 import { verifyLicense, hostFromUrl, type JwksKey, type Claims } from "@/lib/license/format";
-import { getJwks, parseJwksJson } from "@/lib/license/jwks";
+import { getJwks } from "@/lib/license/jwks";
+import { LICENSE_JWKS_URL, LICENSE_REVOCATION_URL } from "@/lib/license/seller";
 import { getRevocations, orderHash, REVOCATION_PREFIX_LENGTH } from "@/lib/license/revocation";
 import { tierFeatures, featureArea, proMessage, LIMITS, type Feature, type LimitKind } from "@/lib/license/features";
 import { normalizeTier } from "@/lib/license/tiers";
@@ -107,18 +108,13 @@ export function licenseRejectionMessage(reason: string | undefined): string {
   }
 }
 
-async function jwksFallback(): Promise<JwksKey[]> {
-  return [...parseJwksJson(env.SELLF_JWKS_FALLBACK), ...(await store.readJwksSnapshot())];
-}
-
 /** True when this token's order has been revoked by the seller (refund, abuse, …). Fails OPEN:
- *  an unreachable CRL never revokes a valid token. Disabled when no revocation URL is set. */
+ *  an unreachable CRL never revokes a valid token. */
 async function isRevoked(order: string, opts: RefreshOpts): Promise<boolean> {
-  if (!env.LICENSE_REVOCATION_URL) return false;
   // k-anonymity: hash our own order, ask only for that hash's prefix bucket, match locally.
   const hash = orderHash(order);
   const { hashes } = await getRevocations({
-    url: env.LICENSE_REVOCATION_URL,
+    url: LICENSE_REVOCATION_URL,
     prefix: hash.slice(0, REVOCATION_PREFIX_LENGTH),
     fetchImpl: opts.fetchImpl,
   });
@@ -138,9 +134,9 @@ export async function refreshLicense(opts: RefreshOpts = {}): Promise<LicenseSta
   let fresh: boolean;
   try {
     ({ keys, fresh } = await getJwks({
-      url: env.LICENSE_JWKS_URL,
+      url: LICENSE_JWKS_URL,
       fetchImpl: opts.fetchImpl,
-      fallbackKeys: await jwksFallback(),
+      fallbackKeys: await store.readJwksSnapshot(),
     }));
   } catch {
     // No keys anywhere (cold boot during a full outage). Don't revoke loudly —
@@ -256,7 +252,7 @@ export interface SetLicenseResult {
 export async function setLicense(token: string, opts: RefreshOpts = {}): Promise<SetLicenseResult> {
   let keys: JwksKey[];
   try {
-    const got = await getJwks({ url: env.LICENSE_JWKS_URL, fetchImpl: opts.fetchImpl, fallbackKeys: await jwksFallback() });
+    const got = await getJwks({ url: LICENSE_JWKS_URL, fetchImpl: opts.fetchImpl, fallbackKeys: await store.readJwksSnapshot() });
     keys = got.keys;
     if (got.fresh) await store.writeJwksSnapshot(keys);
   } catch {

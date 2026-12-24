@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 import { mintProToken } from "./fixtures/keys";
 
 // ── License toggle (the crux) ─────────────────────────────────────────────────────────────────
-// The app verifies a pasted Sellf token offline against SELLF_JWKS_FALLBACK and updates the running
+// The app verifies a pasted Sellf token against the e2e key (fixtures/license-seller.ts) and updates the running
 // server's license cache IMMEDIATELY on POST/DELETE /api/v1/license (no 60s wait). Auth = the
 // logged-in session cookie (storageState), which carries the settings:write scope for the dashboard.
 

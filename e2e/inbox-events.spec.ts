@@ -72,7 +72,7 @@ test("Inbox controls emit transitions with the same state displayed to the opera
     await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, 'inbox-event-sender')", [contactId, channelId]);
     const job = { platform: "instagram", pageId: "inbox-events", senderId: "inbox-event-sender", recipientId: "inbox-events",
       mid: inbound.rows[0].platform_message_id, text: inbound.rows[0].text, timestamp: Date.parse(inbound.rows[0].created_at) / 1000 };
-    await promisify(execFile)("bun", ["--no-env-file", "-e", `
+    await promisify(execFile)("bun", ["--no-env-file", "--preload", "./e2e/fixtures/license-seller.ts", "-e", `
       const { processIncomingMessage } = await import('./src/lib/workers/incoming-message-worker.ts');
       const helpers = { logger: { info() {} }, job: { attempts: 1, max_attempts: 3 } };
       await processIncomingMessage(${JSON.stringify(job)}, helpers);

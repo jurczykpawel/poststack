@@ -10,6 +10,7 @@ const TEST_DB = process.env.TEST_DATABASE_URL;
 let gate: typeof import("./gate");
 let store: typeof import("./store");
 let jwks: typeof import("./jwks");
+let revocation: typeof import("./revocation");
 let db: typeof import("@/lib/db").db;
 let schema: typeof import("@/db/schema");
 let jwksUrl: string;
@@ -29,12 +30,14 @@ beforeAll(async () => {
   process.env.APP_URL = "http://localhost:3000";
   process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
   process.env.LICENSE_KEY = envToken; // set BEFORE importing env
+  process.env.LICENSE_REVOCATION_URL = "http://own-server.test/revoked"; // retired setting
   gate = await import("./gate");
   store = await import("./store");
   jwks = await import("./jwks");
+  revocation = await import("./revocation");
   ({ db } = await import("@/lib/db"));
   schema = await import("@/db/schema");
-  ({ env: { LICENSE_JWKS_URL: jwksUrl } } = await import("@/lib/env"));
+  ({ LICENSE_JWKS_URL: jwksUrl } = await import("@/lib/license/seller"));
 });
 
 beforeEach(async () => {
@@ -42,6 +45,7 @@ beforeEach(async () => {
   await db.delete(schema.instanceLicense);
   gate.invalidateLicenseCache();
   jwks.__resetJwksCache();
+  revocation.__resetRevocationCache();
   await jwks.getJwks({ url: jwksUrl, fetchImpl: jwksFetch([key.jwk]), now: Date.now() }); // warm
 });
 
@@ -62,6 +66,20 @@ describe("license token source precedence", () => {
     expect(state.status).toBe("active");
     expect(state.source).toBe("env");
     expect(state.features.has("personalization")).toBe(true);
+  });
+
+  it("checks revocations with the official seller whatever LICENSE_REVOCATION_URL says", async () => {
+    if (!TEST_DB) return;
+    const { createHash } = await import("crypto");
+    const revoked = createHash("sha256").update("env-order").digest("hex");
+    const state = await gate.refreshLicense({
+      fetchImpl: async (url) =>
+        url.startsWith("https://sellf.techskills.academy/api/licenses/revoked?")
+          ? new Response(JSON.stringify({ order_hashes: [revoked] }))
+          : new Response(JSON.stringify({ order_hashes: [] })),
+    });
+    expect(state.status).toBe("invalid");
+    expect(state.features.size).toBe(0);
   });
 
   it("prefers the DB (panel) token over the env token", async () => {
