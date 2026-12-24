@@ -1,6 +1,7 @@
 import recordedWebhook from "../../../tests/fixtures/webhook-consumer.json";
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
+import { createHash } from "crypto";
 
 // Mock the network/crypto boundary; the DB is real.
 const provider = {
@@ -15,7 +16,12 @@ const provider = {
   getUserProfile: vi.fn(async () => ({ name: "Jan Testowy", profilePicture: "https://x/a.jpg" })),
   refreshToken: vi.fn(async (t: unknown) => t),
 };
-vi.mock("@/lib/platforms/registry", () => ({ getProvider: () => provider }));
+vi.mock("@/lib/platforms/registry", async (orig) => {
+  const actual = await orig<typeof import("@/lib/platforms/registry")>();
+  // The API routes ask a provider what its platform can do; that part stays real.
+  const inbound = { inboundCapabilities: () => actual.getProvider("facebook").inboundCapabilities() };
+  return { ...actual, getProvider: () => Object.assign(provider, inbound) };
+});
 // decryptTokens is a vi.fn so a test can make it throw (a corrupt token / rotated key); the
 // channel-token wrapper that the workers use is NOT mocked, so it maps that throw to a re-auth.
 const decryptTokens = vi.fn(() => ({ access_token: "x" }));
@@ -1468,6 +1474,118 @@ describe("outbound delivery state machine", () => {
     expect(provider.sendMessage).toHaveBeenCalledTimes(1);
     expect((await delivery("held-twice"))?.status).toBe("sent");
     expect(await thread()).toHaveLength(1);
+  });
+
+  // Runs every job that is due, the way the worker process would; `dueNow` first moves delayed jobs up.
+  const runQueue = async (dueNow = false) => {
+    if (dueNow) await db.execute(sql`update graphile_worker._private_jobs set run_at = now() where locked_at is null`);
+    const { runOnce } = await import("graphile-worker");
+    await runOnce({ connectionString: TEST_DB!, taskList: { "outgoing-message": w.processOutgoingMessage as never } });
+  };
+  const recheckDelaySeconds = async (key: string) => {
+    const r = await db.execute(sql`select extract(epoch from run_at - now())::int as s from graphile_worker.jobs where key = ${`recheck:${key}`}`);
+    return (r.rows[0] as { s: number } | undefined)?.s;
+  };
+
+  describe("a repeated request while the first send is in progress", () => {
+    const RAW = "sk_live_recheck_manual_reply_key_0123456";
+    const post = async () => {
+      const { POST } = await import("@/server/handlers/v1/conversations/[conversationId]/messages/route");
+      const res = await POST(new Request(`http://x/api/v1/conversations/${CONV}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${RAW}`, "content-type": "application/json", "Idempotency-Key": "again" },
+        body: JSON.stringify({ text: "hi" }),
+      }), { params: Promise.resolve({ conversationId: CONV }) });
+      expect(res.status).toBe(201);
+    };
+    const row = async () => (await db.query.outboundDeliveries.findMany({ where: eq(s.outboundDeliveries.channel_id, CH) }))[0];
+
+    beforeEach(async () => {
+      if (!TEST_DB) return;
+      // This file stubs encryption; the licence token has to survive being stored.
+      const stored = vi.spyOn(await import("@/lib/crypto"), "encryptString").mockImplementation((value: string) => value);
+      await (await import("@/lib/license/__fixtures__/license-instance")).licenseInstance();
+      stored.mockRestore();
+      await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+      await db.insert(s.apiKeys).values({ workspace_id: WS, name: "k", key_hash: createHash("sha256").update(RAW).digest("hex"), key_prefix: "sk_live_rech" });
+    });
+    afterEach(async () => {
+      if (TEST_DB) await db.delete(s.instanceLicense);
+    });
+
+    // Leaves the first job inside the provider call after a second request has been worked off.
+    const repeatMidSend = async () => {
+      const send = slowSend();
+      await post();
+      const first = runQueue();
+      await send.started;
+      await post();
+      await runQueue();
+      const key = (await row()).delivery_key;
+      expect(await recheckDelaySeconds(key)).toBeGreaterThan(50);
+      return { send, first };
+    };
+
+    it("sends the reply later when the first send fails", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      send.refuse(new Error("network blip"));
+      await first;
+      await runQueue(true);
+      expect((await row()).status).toBe("sent");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+      expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+    });
+
+    it("ends without sending when the first send succeeds", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      send.accept();
+      await first;
+      await runQueue(true);
+      expect((await row()).status).toBe("sent");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      expect(await thread()).toHaveLength(1);
+      expect(await jobCount("outgoing-message")).toBe(0);
+    });
+
+    it("marks the reply unknown, without sending again, when the first send never returns", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      await db.execute(sql`update outbound_deliveries set updated_at = updated_at - interval '5 hours'`);
+      await runQueue(true);
+      expect((await row()).status).toBe("unknown");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      send.refuse(new Error("test over"));
+      await first;
+    });
+  });
+
+  it("leaves a parked inbox row to the drain when another job finds it", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await reply("parked", "one");
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    await reply("parked", "two");
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+  });
+
+  // The age of a claim must not depend on the time zone the database runs in.
+  it("treats a fresh claim as fresh when the database runs behind UTC", async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql`alter table outbound_deliveries alter column updated_at set default (now() at time zone 'America/New_York')`);
+    try {
+      const send = slowSend();
+      const first = reply("tz", "one");
+      await send.started;
+      await reply("tz", "two");
+      expect((await delivery("tz"))?.status).toBe("sending");
+      send.accept();
+      await first;
+    } finally {
+      await db.execute(sql`alter table outbound_deliveries alter column updated_at set default now()`);
+    }
   });
 
   // if the token-invalid handler's own park bookkeeping fails, the delivery must NOT

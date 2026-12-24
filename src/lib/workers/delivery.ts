@@ -79,6 +79,9 @@ const REATTEMPTABLE = ["pending", "failed", "held"] as const;
 /** graphile-worker treats a job locked this long as abandoned, so a claim that old has no running sender. */
 const ABANDONED_CLAIM_MS = 4 * 3_600_000;
 
+/** When a job that found another one sending its delivery looks at the outcome again. */
+const RECHECK_DELAY_MS = 60_000;
+
 function isAmbiguousSendError(error: unknown): error is Error {
   if (!(error instanceof Error)) return false;
   if (error.name === "TimeoutError" || error.name === "AbortError") return true;
@@ -133,6 +136,13 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
   };
 
+  // The other job may still fail, and the repeated request leaves it no retry of its own.
+  const checkBackLater = async (): Promise<DeliveryResult> => {
+    await addJob(taskName as TaskName, payload as unknown as TaskPayloadMap[TaskName], { jobKey: `recheck:${deliveryKey}`, delayMs: RECHECK_DELAY_MS });
+    helpers.logger.info(`delivery ${deliveryKey} is being sent by another job — checking back later`);
+    return "skipped_duplicate";
+  };
+
   // 1. Reconcile any prior delivery for this key before doing any work.
   const prior = await db.query.outboundDeliveries.findFirst({
     where: eq(outboundDeliveries.delivery_key, deliveryKey),
@@ -145,8 +155,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     if (prior.status === "sending") {
       const claimedBy = (prior.payload as Record<string, unknown> | null)?.claimJobId;
       if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < ABANDONED_CLAIM_MS) {
-        helpers.logger.info(`delivery ${deliveryKey} is being sent by another job — skipping`);
-        return "skipped_duplicate";
+        return checkBackLater();
       }
       // A previous attempt committed `sending` then died before recording the outcome.
       // We cannot tell whether the provider accepted it; re-sending risks a duplicate to a
@@ -164,6 +173,8 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       helpers.logger.info(`delivery ${deliveryKey} terminal (${prior.status}) — skipping`);
       return "skipped_terminal";
     }
+    const parkedAs = prior.status === "held" && (prior.payload as Record<string, unknown>).heldMessageId;
+    if (parkedAs && payload.heldMessageId !== parkedAs) return "skipped_duplicate"; // the drain replays the parked row
     // pending / failed / held → fall through and (re)attempt.
   }
 
@@ -225,6 +236,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       payload: claimPayload,
       status: "sending",
       attempts: 1,
+      updated_at: new Date(), // the claim's age is read against this clock, not the database's
     })
     .onConflictDoUpdate({
       target: outboundDeliveries.delivery_key,
@@ -233,8 +245,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     })
     .returning({ id: outboundDeliveries.id });
   if (claimed.length === 0) {
-    helpers.logger.info(`delivery ${deliveryKey} claimed by another job — skipping`);
-    return "skipped_duplicate";
+    return checkBackLater();
   }
 
   // 4. Send via the provider.
