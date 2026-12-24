@@ -21,7 +21,7 @@ export async function resolveMedia(media: MediaRef[], workspaceId: string): Prom
 export async function resolveMediaDetails(media: MediaRef[], workspaceId: string) {
   const rows: { url: string; kind: string; durationSec: number | null; width: number | null; height: number | null }[] = [];
   for (const [i, m] of media.entries()) {
-    const row = await getMedia(m.mediaId, workspaceId).catch(() => undefined);
+    const row = await getMedia(m.mediaId, workspaceId);
     const place = media.length > 1 ? ` ${i + 1} of ${media.length}` : "";
     const name = sourceName(row?.source_url);
     const file = `${place || name ? "Media file" : "The media file"}${place}${name}`;

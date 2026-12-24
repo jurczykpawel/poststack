@@ -18,6 +18,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Queue: a scheduled or held post whose channel was removed no longer offers "Publish now"; "Cancel post" stays.
 - AI provider dialog: after choosing a model with Enter or Space, keyboard focus returns to the Model field and the list stays closed.
 - Publishing: when a post cannot use one of its media files, the reason now names the file or its address and says what went wrong, instead of showing an internal identifier.
+- Publishing: a brief database error while a post's media is read no longer fails the post for good; the post is tried again.
 
 ## [0.27.20] - 2026-12-24
 

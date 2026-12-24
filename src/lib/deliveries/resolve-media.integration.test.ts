@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { eq } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -99,6 +99,18 @@ describe("resolveMedia", () => {
     await expect(
       resolveMedia([{ mediaId: "00000000-0000-0000-0000-000000000000" }], WS),
     ).rejects.toBeInstanceOf(PermanentError);
+  });
+
+  it("passes a temporary database error on, so the post is retried instead of failing for good", async () => {
+    if (!TEST_DB) return;
+    const row = await addMedia({ url: "https://cdn/ok.jpg", kind: "image" });
+    const read = vi.spyOn(db.query.media, "findFirst").mockRejectedValueOnce(new Error("Connection terminated"));
+    try {
+      const err = await resolveMedia([{ mediaId: row.id }], WS).catch((e: unknown) => e);
+      expect(err).toMatchObject({ message: "Connection terminated" });
+      expect(err).not.toBeInstanceOf(PermanentError);
+    } finally { read.mockRestore(); }
+    expect(await resolveMedia([{ mediaId: row.id }], WS)).toEqual(["https://cdn/ok.jpg"]);
   });
 
   it("a media id belonging to another workspace resolves as not found (tenancy)", async () => {
