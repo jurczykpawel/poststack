@@ -171,6 +171,79 @@ test("full list pages and phone layout stay usable", async ({ page, context }, t
   expect(errors).toEqual([]);
 });
 
+/** Row actions that stick out of their cell (or grid row), or out of the card that clips them. */
+const clippedActions = (page: Page) => page.evaluate(() =>
+  [...document.querySelectorAll<HTMLElement>(".q-act .btn, .q-act .btn-ic")].flatMap((el) => {
+    const box = el.getBoundingClientRect();
+    if (!box.width) return [];
+    const cell = el.closest("td, .q-row")!.getBoundingClientRect();
+    const card = el.closest(".dl-table, .q-sec")!.parentElement!.getBoundingClientRect();
+    const inside = box.left >= cell.left - 0.5 && box.right <= Math.min(cell.right, card.right) + 0.5;
+    return inside ? [] : [`${el.textContent!.trim() || "menu"} ${Math.round(box.left)}-${Math.round(box.right)} cell ${Math.round(cell.left)}-${Math.round(cell.right)} card ${Math.round(card.right)}`];
+  }));
+
+test("row actions stay whole on every filter, also with a long channel name", async ({ page, context }, testInfo) => {
+  await zoneCookie(context, testInfo.project.use.baseURL!);
+  const { rows: [ch] } = await db.query("SELECT display_name FROM channels WHERE id = $1", [channelId]);
+  await db.query("UPDATE channels SET display_name = $2 WHERE id = $1", [channelId, "The Extraordinarily Long Channel Name Of Our Company Page"]);
+  const { rows: [tt] } = await db.query("INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status) VALUES ($1,'tiktok',$2,'TikTok review','x','w','active') RETURNING id", [workspaceId, `${PREFIX}-tt`]);
+  try {
+    await db.query("INSERT INTO deliveries (workspace_id, channel_id, format, status, tiktok_confirmation, payload, scheduled_at, run_at) VALUES ($1,$2,'video','held','required',$3,now(),now())", [workspaceId, tt.id, { format: "video", media: [], caption: `${PREFIX} review me` }]);
+    const open = await seed("failed", `${PREFIX} long failed post`, "now() - interval '5 minutes'", "Graph API error 190: the access token has expired and must be renewed");
+    for (const width of [1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const query of ["", "?status=attention", "?status=scheduled", "?status=published", "?status=canceled", `?status=attention&open=${open}`, `?status=scheduled&open=${open}`]) {
+        await gotoOk(page, `/queue${query}`);
+        expect.soft(await clippedActions(page), `${width} ${query}`).toEqual([]);
+        // The action column must not squeeze the relative time out of the problem list.
+        if (query.includes("attention")) expect.soft(await page.locator("td:has(> .dl-when)").evaluateAll((tds) => tds.filter((td) => td.scrollWidth > td.clientWidth).length), `${width} ${query} When`).toBe(0);
+      }
+    }
+  } finally {
+    await db.query("UPDATE channels SET display_name = $2 WHERE id = $1", [channelId, ch.display_name]);
+    await db.query("DELETE FROM deliveries WHERE channel_id = $1", [tt.id]);
+    await db.query("DELETE FROM channels WHERE id = $1", [tt.id]);
+  }
+});
+
+for (const [verb, label, message] of [["publish-now", "Publish now", "Post re-queued for publishing now"], ["cancel", "Cancel post", "Post canceled"]] as const) {
+  test(`a double click on the ${label} confirmation runs once and stays on the list`, async ({ page, context }, testInfo) => {
+    await zoneCookie(context, testInfo.project.use.baseURL!);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { errors } = watchConsole(page);
+    const id = await seed("scheduled", `${PREFIX} double ${verb}`, "now() + interval '3 minutes'");
+    const sent: string[] = [];
+    page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/queue")) sent.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    await gotoOk(page, "/queue");
+    await wired(page);
+    const row = page.locator(`#post-row-${id}`);
+    if (verb === "cancel") await row.getByLabel("More actions").click();
+    await row.getByRole("button", { name: label }).click();
+    const confirm = page.getByRole("alertdialog").getByRole("button", { name: label });
+    const box = (await confirm.boundingBox())!;
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    const url = page.url();
+    sent.length = 0;
+    const done = page.waitForResponse((r) => new URL(r.url()).pathname === `/queue/${id}/${verb}`);
+    await page.mouse.click(...at);
+    // The gap of a human double click is the behaviour under test, not a wait for the app.
+    await page.waitForTimeout(120);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("a.dl-rowlink"), at), "a row link lies under the button").toBe(true);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    expect((await done).status()).toBe(200);
+    await expect(page.locator(".toasts")).toContainText(message);
+    expect(page.url()).toBe(url);
+    await expect(page.locator(".dl-detail")).toBeHidden();
+    expect(sent).toEqual([`POST /queue/${id}/${verb}`]);
+    // The next single click works as usual.
+    await wired(page);
+    await rows(page, "scheduled").first().locator(".q-text").click();
+    await expect(page.locator(".dl-detail")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const [label, width, height] of [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
     test(`shots ${label} ${theme}`, async ({ page, context }, testInfo) => {

@@ -25,6 +25,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
 - Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
 - Settings: the AI provider status on Integrations now updates as soon as you connect or remove a provider, without a page reload.
+- Queue: row actions such as "Cancel post" are no longer cut off at desktop widths, and "Retry" is not offered for a post whose channel was removed.
+- Confirmation dialog: the second click of a double click no longer reaches the page underneath, so the action finishes and its message appears.
 
 ## [0.27.18] - 2026-12-24
 

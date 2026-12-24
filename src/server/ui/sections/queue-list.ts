@@ -64,7 +64,7 @@ const isPending = (status: string) => status === "scheduled" || status === "held
 function rowActions(r: QueueRow, st: ListState): Html | string {
   const open = listHref(PATH, st, { open: r.id });
   if (r.status === "failed" || r.status === "unknown") {
-    const retry = r.status === "failed" ? actionForm(r.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-secondary btn-sm" }) : "";
+    const retry = r.status === "failed" && !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-secondary btn-sm" }) : "";
     return html`<span class="q-act">${retry}${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" })}</span>`;
   }
   if (!isPending(r.status)) return "";
@@ -188,7 +188,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
           ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
-          ${post.status === "failed" ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
+          ${post.status === "failed" && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
           ${isPending(post.status) || post.status === "failed" || post.status === "unknown" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>
         <details class="q-tech"><summary class="muted">Technical details</summary><pre class="dl-json">${shown}</pre><a class="btn btn-ghost btn-sm" href="${act}">Full post page</a></details>`,
@@ -213,10 +213,10 @@ function shared(st: ListState, channels: { id: string; label: string }[], format
 }
 
 function fullListColumns(section: QueueSection, st: ListState, tz: string): ListColumn<QueueRow>[] {
-  const when: ListColumn<QueueRow> = { label: "When", width: "13%", cell: (r) => html`<span class="dl-when" data-local-title="${r.scheduledAt.toISOString()}" title="${fmtDate(r.scheduledAt)}">${section === "scheduled" ? `${shortDate(r.scheduledAt, tz)}, ${clock(r.scheduledAt, tz)}` : relTime(r.scheduledAt)}</span>` };
+  const when: ListColumn<QueueRow> = { label: "When", width: st.open && section === "attention" ? "92px" : "13%", cell: (r) => html`<span class="dl-when" data-local-title="${r.scheduledAt.toISOString()}" title="${fmtDate(r.scheduledAt)}">${section === "scheduled" ? `${shortDate(r.scheduledAt, tz)}, ${clock(r.scheduledAt, tz)}` : relTime(r.scheduledAt)}</span>` };
   const channel: ListColumn<QueueRow> = { label: "Channel", width: "18%", cell: channelCell };
   const text: ListColumn<QueueRow> = { label: "Post", width: "33%", main: true, cell: textOf };
-  const acts: ListColumn<QueueRow> = { label: "", width: section === "attention" ? "13%" : "17%", cell: (r) => rowActions(r, st) };
+  const acts: ListColumn<QueueRow> = { label: "", width: section === "attention" || section === "scheduled" ? (st.open ? "130px" : "216px") : "17%", cell: (r) => rowActions(r, st) };
   const status: ListColumn<QueueRow> = { label: "Status", width: "11%", cell: (r) => statusBadge(r.status) };
   const middle: ListColumn<QueueRow> = section === "attention"
     ? { label: "Problem", width: "22%", cell: (r) => r.lastError ?? "—" }
