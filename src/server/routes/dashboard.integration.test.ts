@@ -1474,6 +1474,15 @@ describe("dashboard inbox thread (MQA13 B02/B04/B07)", () => {
     expect(row).not.toContain(" Sent");
   });
 
+  it("shows only the readable message of a provider error response", async () => {
+    if (!TEST_DB) return;
+    const provider = JSON.stringify({ error: { message: "Object with ID '1_2' does not exist. See https://example.com/docs", type: "GraphMethodException", code: 100 } }).replaceAll("/", "\\/");
+    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "provider hello", status: "failed", failure_reason: `Facebook send comment failed: ${provider}` });
+    const body = await thread();
+    expect(body).toContain("Not delivered — Facebook send comment failed: Object with ID &#39;1_2&#39; does not exist. See https://example.com/docs</span>");
+    expect(body).not.toContain("GraphMethodException");
+  });
+
   it("shows the stored failure_reason (escaped) instead of the generic text", async () => {
     if (!TEST_DB) return;
     await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "reason hello", status: "failed", failure_reason: "(#100) bad <b>recipient</b>" });

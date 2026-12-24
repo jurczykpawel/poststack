@@ -345,6 +345,17 @@ function threadContext(conv: ConvName & ConvControls): ThreadContext {
   return { name: contactName(conv), handle: contactHandle(conv), youtubeChannel };
 }
 
+/** A Meta refusal is stored as `<what failed>: {"error":{"message":"…",…}}`; people only need the message. */
+function readableFailure(reason: string): string {
+  return reason.replace(/\{"error":\{"message":("(?:[^"\\]|\\.)*")[\s\S]*$/, (whole, message: string) => {
+    try {
+      return JSON.parse(message) || whole;
+    } catch {
+      return whole;
+    }
+  });
+}
+
 /** The mono meta line under a DM bubble: the message's own clock time, plus the outbound delivery
  *  receipt inline ("· ✓✓ Seen 14:06" / "· ✓✓ Delivered" / "· ✓ Sent"). Read beats delivered. */
 function messageMeta(it: Extract<ThreadItem, { kind: "message" }>): Html {
@@ -352,7 +363,7 @@ function messageMeta(it: Extract<ThreadItem, { kind: "message" }>): Html {
   if (it.direction === "outbound" && queuedLabel) return html`<span class="msg-meta">${clockTime(it.createdAt)} · ${queuedLabel}</span>`;
   const receipt =
     it.direction === "outbound" && (it.status === "failed" || it.status === "expired")
-      ? html` · <span class="msg-failed">Not delivered — ${it.failureReason ?? (it.status === "expired" ? "the channel was reconnected too late to send it" : "the platform refused it (messaging window closed or Human Agent tag not approved)")}</span>`
+      ? html` · <span class="msg-failed">Not delivered — ${it.failureReason ? readableFailure(it.failureReason) : (it.status === "expired" ? "the channel was reconnected too late to send it" : "the platform refused it (messaging window closed or Human Agent tag not approved)")}</span>`
       : it.direction === "outbound"
       ? it.readAt
         ? html` · ${icon("checks", "ico", 12)} Seen ${clockTime(it.readAt)}`
