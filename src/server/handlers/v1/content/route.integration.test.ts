@@ -1,3 +1,4 @@
+import { describeIdempotencyKeyReuse } from "@/lib/api/__fixtures__/idempotency-key-cases";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
@@ -263,4 +264,35 @@ describe.skipIf(!TEST_DB)("unknown content fields", () => {
     expect((await patched.json()).error.details.map((d: { path: string }) => d.path)).toEqual(["titel"]);
     expect((await (await call("GET", `/content/${json.data.id}`)).json()).data.title).toBe("My idea");
   });
+});
+
+describeIdempotencyKeyReuse(() => ({
+  path: "/content",
+  table: "content",
+  workspaces: [WS, OTHER_WS],
+  keys: [KEY, OTHER_KEY],
+  repeatStatus: 201,
+  body: { title: "first", script: "hello" },
+  other: { title: "second" },
+  patch: { title: "edited" },
+  field: "title",
+  insertWithoutHash: (workspace_id, idempotency_key) => db.insert(s.content).values({ workspace_id, idempotency_key, title: "old" }),
+  request: (method, path, body, apiKey, headers) => app.request(`/api/v1${path}`, {
+    method,
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }),
+}));
+
+it.skipIf(!TEST_DB)("returns linked posts without their request fingerprint", async () => {
+  const { json } = await createOne();
+  const post = await app.request("/api/v1/posts", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${KEY}`, "idempotency-key": "linked" },
+    body: JSON.stringify({ platform: "facebook", contentId: json.data.id }),
+  });
+  expect(post.status).toBe(201);
+  const text = await (await call("GET", `/content/${json.data.id}`)).text();
+  expect(JSON.parse(text).data.posts).toHaveLength(1);
+  expect(text).not.toMatch(/idempotency_?hash/i);
 });

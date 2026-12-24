@@ -15,4 +15,7 @@ CREATE INDEX "webhook_events_comment_log_id_idx" ON "webhook_events" USING btree
 CREATE INDEX "webhook_events_outbound_delivery_id_idx" ON "webhook_events" USING btree ("outbound_delivery_id");--> statement-breakpoint
 ALTER TABLE "ai_generation_logs" DROP CONSTRAINT "ai_generation_logs_conversation_id_fkey";--> statement-breakpoint
 ALTER TABLE "ai_generation_logs" ADD CONSTRAINT "ai_generation_logs_conversation_id_fkey" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE cascade ON UPDATE cascade;--> statement-breakpoint
-ALTER TABLE "comment_logs" ADD COLUMN "post_title" text;
+ALTER TABLE "comment_logs" ADD COLUMN "post_title" text;--> statement-breakpoint
+ALTER TABLE "posts" ADD COLUMN "idempotency_hash" text;--> statement-breakpoint
+ALTER TABLE "content" ADD COLUMN "idempotency_hash" text;--> statement-breakpoint
+ALTER TABLE "auto_reply_rules" ADD COLUMN "idempotency_hash" text;

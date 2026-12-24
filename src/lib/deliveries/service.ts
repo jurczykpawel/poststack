@@ -171,9 +171,22 @@ export async function rescheduleDelivery(id: string, workspaceId: string, schedu
   return tx ? run(tx) : db.transaction(run);
 }
 
+/** Refuses a delivery whose channel was removed. The shared lock keeps the channel until the commit. */
+async function assertDeliveryChannel(id: string, workspaceId: string, tx: DbTx): Promise<void> {
+  const [delivery] = await tx.select({ channelId: deliveries.channel_id }).from(deliveries)
+    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
+  if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
+  const [channel] = await tx.select({ deletedAt: channels.deleted_at }).from(channels)
+    .where(and(eq(channels.id, delivery.channelId), eq(channels.workspace_id, workspaceId))).for("share");
+  if (!channel || channel.deletedAt) throw new ApiError("conflict", "The channel for this post was removed, so it cannot be published.", 409);
+}
+
 /** Uses the same job replacement and pending-state guards as changing the schedule. */
 export async function publishDeliveryNow(id: string, workspaceId: string): Promise<DeliveryRow> {
-  return rescheduleDelivery(id, workspaceId, new Date().toISOString());
+  return db.transaction(async (tx) => {
+    await assertDeliveryChannel(id, workspaceId, tx);
+    return rescheduleDelivery(id, workspaceId, new Date().toISOString(), tx);
+  });
 }
 
 /**
@@ -190,6 +203,7 @@ export async function retryPost(id: string, workspaceId: string): Promise<Delive
   }
   const now = new Date();
   return db.transaction(async (tx) => {
+    await assertDeliveryChannel(id, workspaceId, tx);
     const [row] = await tx
       .update(deliveries)
       .set({

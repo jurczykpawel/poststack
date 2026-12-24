@@ -4,12 +4,22 @@ import type { MediaRef } from "@/lib/providers/types";
 
 export class MediaIngestingError extends Error {}
 
+/** Percent-decoded for a message; left as written if malformed or if decoding would add control characters. */
+function readable(text: string): string {
+  try {
+    const decoded = decodeURIComponent(text);
+    return /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(decoded) ? text : decoded;
+  } catch {
+    return text;
+  }
+}
+
 /** The file name in the source address, else the address itself; never its query or credentials. */
 function sourceName(sourceUrl?: string | null): string {
   const url = sourceUrl ? URL.parse(sourceUrl) : null;
   if (!url) return "";
   const last = url.pathname.split("/").pop()!;
-  return ` "${/\.\w+$/.test(last) ? last : url.origin + url.pathname}"`;
+  return ` "${/\.\w+$/.test(last) ? readable(last) : url.origin + readable(url.pathname)}"`;
 }
 
 /** Resolve media refs to public URLs, scoped to the workspace (a ref to another tenant's media

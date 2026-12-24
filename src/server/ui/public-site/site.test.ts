@@ -166,6 +166,18 @@ describe("instance public pages", () => {
     const home = await (await landingRoutes.request("/")).text();
     expect(home).toMatch(/<img[^>]+src="\/public-compose-tiktok.webp"[^>]+width="\d+"[^>]+height="\d+"[^>]+alt="[^"]+"/);
   });
+  it("describes YouTube data and terms only for configured instances", async () => {
+    for (const path of ["/privacy", "/terms"]) expect(await (await landingRoutes.request(path)).text()).not.toContain("YouTube");
+    const { getConfig } = await import("@/lib/settings/config");
+    vi.mocked(getConfig).mockImplementation(async key => key === "GOOGLE_CLIENT_ID" || key === "GOOGLE_CLIENT_SECRET" ? "configured" : "");
+    await withBrand({ ...DEFAULT_BRAND, name: "Orchard" }, async () => {
+      const privacy = await (await landingRoutes.request("/privacy")).text();
+      for (const value of ["YouTube data", "Orchard uses YouTube API Services", "kept for up to 30 days", "within 7 days", 'href="https://www.google.com/policies/privacy"', 'href="https://security.google.com/settings/security/permissions"', 'href="/contact"']) expect(privacy).toContain(value);
+      const terms = await (await landingRoutes.request("/terms")).text();
+      expect(terms).toContain('href="https://www.youtube.com/t/terms"');
+      for (const body of [privacy, terms]) expect(body).not.toContain("PostStack");
+    });
+  });
   it("uses APP_URL for canonical, social and discovery addresses", async () => {
     for (const origin of ["https://preview.example", "https://publisher.example/"]) {
       vi.stubEnv("APP_URL", origin);

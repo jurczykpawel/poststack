@@ -1,6 +1,7 @@
+import { describeIdempotencyKeyReuse } from "@/lib/api/__fixtures__/idempotency-key-cases";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import { createHash } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import missingPost from "../../../../../tests/fixtures/provider-docs/x-get-deleted-tweet.json";
 
@@ -234,6 +235,24 @@ describe.skipIf(!TEST_DB)("/api/v1/posts", () => {
     expect((await call("POST", `/deliveries/${delivery.id}/publish-now`)).status).toBe(409);
     const res = await call("PATCH", `/posts/${(await db.query.posts.findFirst({ where: eq(s.posts.delivery_id, delivery.id) }))!.id}`, { description: "too late" });
     expect(res.status).toBe(409);
+  });
+  it.each(["scheduled", "held"] as const)("publish-now refuses a %s delivery whose channel was removed and leaves it as it was", async (status) => {
+    const { delivery, channelId } = await deliveryFixture();
+    await db.update(s.deliveries).set({ status }).where(eq(s.deliveries.id, delivery.id));
+    await db.update(s.channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(s.channels.id, channelId));
+    const { addJobTx } = await import("@/lib/queue/client");
+    await addJobTx(db, "publish", { postId: delivery.id }, { runAt: delivery.scheduled_at, jobKey: `publish:${delivery.id}` });
+    const state = async () => ({
+      delivery: await db.query.deliveries.findFirst({ where: eq(s.deliveries.id, delivery.id) }),
+      post: await db.query.posts.findFirst({ where: eq(s.posts.delivery_id, delivery.id) }),
+      job: (await db.execute(sql`select run_at from graphile_worker.jobs where key = ${`publish:${delivery.id}`}`)).rows,
+    });
+    const before = await state();
+    expect((await call("POST", `/deliveries/${delivery.id}/publish-now`, undefined, OTHER_KEY)).status).toBe(404);
+    const res = await call("POST", `/deliveries/${delivery.id}/publish-now`);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toBe("The channel for this post was removed, so it cannot be published.");
+    expect(await state()).toEqual(before);
   });
   it("persists TikTok choices through create, list, read and patch with workspace isolation", async () => {
     const options = { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE", tiktokDisableComment: false, tiktokDisableDuet: true, tiktokDisableStitch: false, tiktokBrandContentToggle: true, tiktokBrandOrganicToggle: false, tiktokCoverTimestampMs: 1234 };
@@ -579,3 +598,21 @@ describe.skipIf(!TEST_DB)("unknown request fields", () => {
     }
   });
 });
+
+describeIdempotencyKeyReuse(() => ({
+  path: "/posts",
+  table: "posts",
+  workspaces: [WS, OTHER_WS],
+  keys: [KEY, OTHER_KEY],
+  repeatStatus: 201,
+  body: { platform: "facebook", description: "first", mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg"] },
+  other: { platform: "facebook", description: "second" },
+  patch: { description: "edited" },
+  field: "description",
+  insertWithoutHash: (workspace_id, idempotency_key) => db.insert(s.posts).values({ workspace_id, idempotency_key, platform: "facebook" }),
+  request: (method, path, body, apiKey, headers) => app.request(`/api/v1${path}`, {
+    method,
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }),
+}));

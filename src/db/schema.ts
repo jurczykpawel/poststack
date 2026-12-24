@@ -997,6 +997,7 @@ export const autoReplyRules = pgTable("auto_reply_rules", {
 	max_sends_per_contact: integer("max_sends_per_contact"),
 	requires_approval: boolean("requires_approval").default(false).notNull(),
 	idempotency_key: text("idempotency_key"),
+	idempotency_hash: text("idempotency_hash"),
 }, (table) => [
 	uniqueIndex("auto_reply_rules_workspace_idempotency_key").using("btree", table.workspace_id.asc().nullsLast(), table.idempotency_key.asc().nullsLast()),
 	index("auto_reply_rules_channel_id_trigger_type_is_active_idx").using("btree", table.channel_id.asc().nullsLast(), table.trigger_type.asc().nullsLast(), table.is_active.asc().nullsLast()),
@@ -1453,6 +1454,7 @@ export const content = pgTable("content", {
 	workspace_id: uuid("workspace_id").notNull(),
 	source_ref: text("source_ref"),
 	idempotency_key: text("idempotency_key"),
+	idempotency_hash: text("idempotency_hash"),
 	title: text("title").notNull(),
 	content_type: text("content_type"),
 	script: text("script"),
@@ -1486,6 +1488,7 @@ export const posts = pgTable("posts", {
 	workspace_id: uuid("workspace_id").notNull(),
 	source_ref: text("source_ref"),
 	idempotency_key: text("idempotency_key"),
+	idempotency_hash: text("idempotency_hash"),
 	content_id: uuid("content_id"),
 	delivery_id: uuid("delivery_id"),
 	platform: text("platform").notNull(),
