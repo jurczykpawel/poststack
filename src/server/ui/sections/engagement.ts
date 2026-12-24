@@ -8,7 +8,6 @@ import { getInstanceLicense } from "@/lib/license/gate";
 import { containsPattern, listPage } from "@/lib/list-page";
 import { isUuid } from "@/lib/api/identifiers";
 import { listBrands } from "@/lib/brands/service";
-import { t } from "@/lib/i18n";
 import { dataList, listHref, readListState, type ListColumn, type ListOption, type ListState } from "../components/data-list";
 import { fmtCount, fmtDate, localTime } from "../components/format";
 import { icon } from "../components/icons";
@@ -226,7 +225,7 @@ export function registerEngagement(r: Hono, guard: MiddlewareHandler, proLock: (
     const a = await authenticateDashboard(c.req.raw).catch(() => null);
     if (!a) return c.redirect("/login");
     const { features, upgradeUrl, products } = await getInstanceLicense();
-    const title = t("title.suffix", { section: "Engagement" });
+    const title = "Engagement";
     if (!features.has("contacts_crm")) {
       return c.html(dashboardDoc(title, path, proLock("Engagement", html`Seeing who reacted to your posts is a PRO feature.`, upgradeUrl), features, products));
     }

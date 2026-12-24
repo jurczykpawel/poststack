@@ -257,7 +257,7 @@ export function registerInsights(app: Hono, requireAuth: MiddlewareHandler): voi
     const params = new URL(c.req.url).searchParams;
     const root = features.has("insights") ? await renderRoot(a.workspaceId, params) : locked(upgradeUrl);
     if (fragmentRequest(c)) return c.html(root);
-    return c.html(dashboardDoc(t("title.suffix", { section: t("insights.title") }), PATH, root, features, products));
+    return c.html(dashboardDoc(t("insights.title"), PATH, root, features, products));
   });
 
   // Turn collection on/off through the same handler as PATCH /api/v1/channels/:id/insights.

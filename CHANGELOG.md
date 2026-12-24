@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Licenses are always verified with the official seller. The `LICENSE_JWKS_URL`, `LICENSE_REVOCATION_URL` and `SELLF_JWKS_FALLBACK` settings are no longer used, and you can remove them from `.env`.
 
 ### Fixed
+- The page header now shows only the section name, such as Inbox or Settings; the product name stays in the browser tab title.
 - Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
 - Command palette: every Settings page, such as API keys or License, can be found by its name.
 - Inbox: a manual public reply to a comment that could not be sent now stays in the conversation as failed, with the reason.

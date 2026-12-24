@@ -4,7 +4,6 @@ import type { HtmlEscapedString } from "hono/utils/html";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { isInstanceOperator } from "@/lib/auth/instance-operator";
 import { getInstanceLicense } from "@/lib/license/gate";
-import { t } from "@/lib/i18n";
 import { dashboardDoc } from "../../layout";
 import { SETTINGS_TABS } from "../../shell/nav";
 
@@ -30,7 +29,7 @@ export async function settingsPage(c: Context, a: AuthContext, tab: SettingsTab,
   const [license, operator] = await Promise.all([getInstanceLicense(), isInstanceOperator(a)]);
   const tabs = SETTINGS_TABS.filter((x) => operator || !x.operator || x.path === tab);
   return c.html(dashboardDoc(
-    t("title.suffix", { section: "Settings" }),
+    "Settings",
     "/settings",
     html`${legacyScript}<div class="page">
       <h1>Settings</h1>

@@ -44,7 +44,6 @@ import { timeAgo } from "../ui/components/time";
 import { proLink } from "../ui/components/pro-link";
 import { addJobTx } from "@/lib/queue/client";
 import { PLATFORM_LABELS, platformCell, platformColor, platformGlyph, platformGlyphString, platformLabel } from "../ui/components/platform";
-import { t } from "@/lib/i18n";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { configStatus } from "@/lib/settings/config";
 import { getAlertWebhook, saveAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
@@ -1186,7 +1185,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
           return { attention, attentionTotal: await attentionTotal(a.workspaceId, attention), upcoming, recent };
         })()
       : null;
-    return c.html(dashboardDoc(t("title.suffix", { section: "Overview" }), "/overview", renderOverview(ov, features, upgradeUrl, pub, responseTimes, timeZone), features, products));
+    return c.html(dashboardDoc("Overview", "/overview", renderOverview(ov, features, upgradeUrl, pub, responseTimes, timeZone), features, products));
   });
 
   // Inbox — READING incoming conversations is free (basic info; rules auto-reply for free). Only the
@@ -1212,7 +1211,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     ]);
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Inbox" }),
+        "Inbox",
         "/inbox",
         html`<div class="inbox" data-view-tz="${timeZone}">
           <div id="conv-panel" class="conv-list" hx-sync="this:abort"
@@ -1289,7 +1288,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     ]);
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Inbox" }),
+        "Inbox",
         "/inbox",
         html`<div class="inbox">
           <div id="conv-panel" class="conv-list" hx-sync="this:abort"
@@ -1735,7 +1734,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const activeSequences = (await loadSequences(a.workspaceId)).filter((seq) => seq.status === "active");
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Rules" }),
+        "Rules",
         "/rules",
         html`<div class="page">
           <h1>Rules</h1>
@@ -2004,7 +2003,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const { features, products } = await getInstanceLicense();
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Approvals" }),
+        "Approvals",
         "/approvals",
         html`<div class="page">
           <h1>Approvals</h1>
@@ -2094,7 +2093,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const unhandledTypes = canInsights ? await loadUnhandledTypes(channelIds) : null;
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Webhooks" }),
+        "Webhooks",
         "/webhooks",
         html`<div class="page" x-data="{ tab: 'incoming', tabs: ['incoming','subscriptions','outgoing'], go(t){ this.tab = t; history.replaceState(null, '', '#' + t); } }" x-init="const h = location.hash.slice(1); if (tabs.includes(h)) tab = h;">
           <h1>Webhooks</h1>
@@ -2200,12 +2199,12 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // the builder form, so a free instance sees a clear upsell rather than an empty builder.
     if (!features.has("sequences")) {
       return c.html(
-        dashboardDoc(t("title.suffix", { section: "Sequences" }), "/sequences", proLockMain("Sequences", html`Automated drip message sequences are a PRO feature.`, upgradeUrl), features, products),
+        dashboardDoc("Sequences", "/sequences", proLockMain("Sequences", html`Automated drip message sequences are a PRO feature.`, upgradeUrl), features, products),
       );
     }
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Sequences" }),
+        "Sequences",
         "/sequences",
         html`<div class="page">
           <h1>Sequences</h1>

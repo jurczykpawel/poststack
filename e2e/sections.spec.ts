@@ -35,8 +35,8 @@ for (const state of STATES) {
         }
 
         // A few stable text anchors per area so we know real content rendered (not a blank/error).
-        // The topbar carries a brand-suffixed <h1>; the page body has its own <h1> — scope to the
-        // main content region to target the page heading, not the topbar title.
+        // The topbar and the page body each have an <h1>; scope to the main content region to target
+        // the page heading, not the section name in the topbar.
         const pageHeading = page.locator("main.content h1");
         if (route.key === "overview") {
           await expect(pageHeading).toContainText("Overview");
@@ -207,7 +207,7 @@ for (const width of [1440, 390]) {
       await page.locator('input[name="password"]').fill("e2e-password-123");
       await page.locator('button[type="submit"]').click();
       await expect(page).toHaveURL(/\/inbox$/);
-      await expect(page.locator(".topbar h1")).toContainText("Inbox");
+      await expect(page.locator(".topbar h1")).toHaveText("Inbox");
     };
     // Use a fresh session so sign-out never revokes the shared setup fixture.
     await page.context().clearCookies();
@@ -222,7 +222,7 @@ for (const width of [1440, 390]) {
         await page.locator(`.sidebar a[href='${route.href}']`).click();
       }
       await expect(page).toHaveURL(new RegExp(`${REDIRECTS[route.key] ?? route.href}$`));
-      await expect(page.locator(".topbar h1")).toContainText(new RegExp(route.key, "i"));
+      await expect(page.locator(".topbar h1")).toHaveText(new RegExp(`^${route.key}$`, "i"));
       // Let both navigation and load-triggered fragments finish before leaving.
       await page.evaluate(async () => {
         const doc = document as Document & { activeViewTransition?: { finished: Promise<void> } };
