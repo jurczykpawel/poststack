@@ -196,6 +196,16 @@ function firstCommentCall(spy: ReturnType<typeof vi.fn>) {
 }
 
 describe("publish worker (AUD27)", () => {
+  it("a post whose channel was removed before publishing shows failed too", async () => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await scenario();
+    const [post] = await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", delivery_id: postId, status: "scheduled" }).returning();
+    await db.update(schema.channels).set({ deleted_at: new Date() }).where(eq(schema.channels.id, channelId));
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("failed");
+    expect((await db.query.posts.findFirst({ where: eq(schema.posts.id, post!.id) }))!.status).toBe("failed");
+  });
+
   it("publishes Direct Post with saved settings and registered duration", async () => {
     const { postId } = await scenario();
     const delivery = await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) });

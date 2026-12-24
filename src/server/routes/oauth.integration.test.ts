@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash, randomBytes } from "crypto";
-import { eq, inArray, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import type { Hono } from "hono";
@@ -274,6 +274,22 @@ describe.skipIf(!TEST_DB)("OAuth for /mcp (real app + Postgres)", () => {
       const loc = new URL(res.headers.get("location")!);
       expect(loc.searchParams.get("error")).toBe(error);
       expect(loc.searchParams.get("iss")).toBe(APP);
+    }
+  });
+
+  it("names the workspace on the consent screen, also when there is only one", async () => {
+    if (!TEST_DB) return;
+    const { body } = await register();
+    const screen = async () => (await app.request(authorizeUrl(body.client_id, verifierPair().challenge), { headers: { cookie } })).text();
+    expect(await screen()).toContain('<select class="input" id="oauth-ws"');
+    const beta = and(eq(s.workspaceMembers.workspace_id, WS_B), eq(s.workspaceMembers.user_id, USER));
+    await db.delete(s.workspaceMembers).where(beta);
+    try {
+      const single = await screen();
+      expect(single).toContain("Workspace: <strong>Alpha</strong>");
+      expect(single).not.toContain("Beta");
+    } finally {
+      await db.insert(s.workspaceMembers).values({ workspace_id: WS_B, user_id: USER, role: "owner" });
     }
   });
 

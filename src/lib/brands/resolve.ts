@@ -1,9 +1,10 @@
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
+import { getBrand } from "./service";
 import { channelMatchesPlatform } from "@/lib/channels/platform-match";
 import { isBrandLocked } from "./access";
-import { EDITORIAL_PLATFORMS, type EditorialPlatform } from "./platforms";
+import { EDITORIAL_PLATFORMS, EDITORIAL_PLATFORM_LABELS, type EditorialPlatform } from "./platforms";
 
 export { EDITORIAL_PLATFORMS, type EditorialPlatform };
 
@@ -47,6 +48,13 @@ export async function resolveChannelForBrandPlatform(
   if (matches.length !== 1) return null;
   const c = matches[0]!;
   return { id: c.id, label: c.display_name ?? c.platform_id };
+}
+
+/** Why a brand has no channel for a platform, in the names people see. */
+export async function unmappedChannelReason(workspaceId: string, brandKey: string, platform: string): Promise<string> {
+  const brand = await getBrand(workspaceId, brandKey);
+  const label = EDITORIAL_PLATFORM_LABELS[platform as EditorialPlatform] ?? platform;
+  return `No ${label} channel is mapped for ${brand?.name ?? brandKey}. Map one in Brands.`;
 }
 
 /** Per-editorial-platform resolution summary for a brand (drives the Brands setup screen). */

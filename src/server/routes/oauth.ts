@@ -135,7 +135,7 @@ function consentPage(req: AuthorizeRequest, workspaces: { id: string; name: stri
       ${workspaces.length > 1
         ? html`<label class="label" for="oauth-ws">Workspace</label><select class="input" id="oauth-ws" name="workspace_id">
             ${workspaces.map((w) => html`<option value="${w.id}" ${w.id === current ? "selected" : ""}>${w.name}</option>`)}</select>`
-        : html`<input type="hidden" name="workspace_id" value="${workspaces[0]?.id ?? current}" />`}
+        : html`${workspaces[0] ? html`<p class="muted" style="margin:0">Workspace: <strong>${workspaces[0].name}</strong></p>` : ""}<input type="hidden" name="workspace_id" value="${workspaces[0]?.id ?? current}" />`}
       <div class="label" id="oauth-access">What can it do?</div>
       <div class="preset-cards" role="radiogroup" aria-labelledby="oauth-access" style="margin:0">
         ${ACCESS_CHOICES.map((a) => html`<label class="preset-card" :class="{ on: access === '${a.id}' }">

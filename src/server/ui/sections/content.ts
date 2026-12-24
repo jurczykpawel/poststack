@@ -12,7 +12,7 @@ import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { listContent, getContent, getPost, patchPost, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
-import { resolveChannelForBrandPlatform } from "@/lib/brands/resolve";
+import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
 import { renderPage } from "../layout";
 import { statusBadge, postTone } from "../components/status";
@@ -212,7 +212,7 @@ async function resolvePosts(ws: string, profile: string | null, posts: PostRow[]
       if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined };
       if (!brandKey) return { post, reason: "Content has no brand — set its profile" };
       const ch = await resolveChannelForBrandPlatform(ws, brandKey, post.platform);
-      return ch ? { post, channelLabel: ch.label } : { post, reason: `No ${post.platform} channel mapped for ${brandKey}` };
+      return ch ? { post, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
     }),
   );
 }

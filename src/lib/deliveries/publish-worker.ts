@@ -244,7 +244,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     where: and(eq(channels.id, post.channel_id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
   });
   if (!channel || !can(channel, "publish")) {
-    await setStatus(postId, ws, "failed", { last_error: "channel or provider unavailable" });
+    await failDelivery(postId, ws, "channel or provider unavailable");
     return;
   }
 
