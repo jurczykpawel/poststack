@@ -678,7 +678,7 @@ export const openApiSpec = {
         ...requiresScope("posts:write"), tags: ["Publishing"], summary: "Publish a pending delivery now",
         description: "Reschedules scheduled or held deliveries to now through the existing publish job. Repeated requests retain one job. TikTok send-time confirmation still applies; awaiting confirmation returns 409 and requires the Queue confirmation screen.",
         parameters: [{ name: "deliveryId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { "200": { description: "Rescheduled delivery in data" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "Already publishing, no longer pending, or confirmation required" } },
+        responses: { "200": { description: "Rescheduled delivery in data" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "Channel removed, already publishing, no longer pending, or confirmation required" } },
       },
     },
     "/deliveries/{deliveryId}/reschedule": {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { users, workspaces, channels, deliveries, posts, rateLimitCounters } from "@/db/schema";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
@@ -479,6 +479,28 @@ describe("publish now needs a channel", () => {
         expect(out, `${status} ${path}`).toContain(`/queue/${orphan}/cancel`);
       }
     }
+  });
+});
+
+describe("publish now from a page opened before the channel was removed", () => {
+  it.each(["scheduled", "held"] as const)("refuses a %s post and leaves it and its job as they were", async (status) => {
+    if (!TEST_DB) return;
+    const gone = await addChannel(workspaceId, "Removed page");
+    await db.update(channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(channels.id, gone));
+    const at = new Date(Date.now() + HOUR);
+    const id = await seed({ status, at, channel: gone });
+    const { addJobTx } = await import("@/lib/queue/client");
+    await addJobTx(db, "publish", { postId: id }, { runAt: at, jobKey: `publish:${id}` });
+    const state = async () => ({
+      delivery: await db.query.deliveries.findFirst({ where: eq(deliveries.id, id) }),
+      job: (await db.execute(sql`select run_at from graphile_worker.jobs where key = ${`publish:${id}`}`)).rows,
+    });
+    const before = await state();
+    const res = await app.request(`/queue/${id}/publish-now`, { method: "POST", headers: htmx("/queue"), body: "" });
+    expect(res.status).toBe(409);
+    expect(res.headers.get("HX-Trigger")).toContain("The channel for this post was removed");
+    expect(await res.text()).toContain('id="data-list"');
+    expect(await state()).toEqual(before);
   });
 });
 

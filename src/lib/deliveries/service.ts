@@ -173,7 +173,17 @@ export async function rescheduleDelivery(id: string, workspaceId: string, schedu
 
 /** Uses the same job replacement and pending-state guards as changing the schedule. */
 export async function publishDeliveryNow(id: string, workspaceId: string): Promise<DeliveryRow> {
-  return rescheduleDelivery(id, workspaceId, new Date().toISOString());
+  return db.transaction(async (tx) => {
+    const [delivery] = await tx.select({ channelId: deliveries.channel_id }).from(deliveries)
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
+    if (delivery) {
+      // Shared lock: the channel cannot be removed between this check and the commit.
+      const [channel] = await tx.select({ deletedAt: channels.deleted_at }).from(channels)
+        .where(and(eq(channels.id, delivery.channelId), eq(channels.workspace_id, workspaceId))).for("share");
+      if (!channel || channel.deletedAt) throw new ApiError("conflict", "The channel for this post was removed, so it cannot be published.", 409);
+    }
+    return rescheduleDelivery(id, workspaceId, new Date().toISOString(), tx);
+  });
 }
 
 /**
