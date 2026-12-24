@@ -671,9 +671,12 @@ export function renderThread(
   // On a failed send, show the error and keep the operator's typed text instead of clearing it
   // out as if the message went. `canReply` = the manual_reply PRO feature: free can READ the inbox
   // but the human-reply box is locked (rules still auto-reply for free). `upgradeUrl` for the lock.
+  // The reply box keeps what the operator typed across every re-render of the same conversation
+  // (hx-preserve); only the answer to Send (`clearReply`) replaces it. A preserved box keeps its old
+  // attributes, so the form copies the current error state onto it.
   // `pollDrafts`: how many drafts already existed right BEFORE this click's job was enqueued — the
   // poll waits for the count to grow past this, not just "is there any draft" (see renderDraftsRegion).
-  opts: { error?: string; draft?: string; canReply?: boolean; canManage?: boolean; canAiDraft?: boolean; aiConfigured?: boolean; upgradeUrl?: string; drafts?: DraftBubble[]; pollDrafts?: number; draftStartedAt?: number } = {},
+  opts: { error?: string; draft?: string; canReply?: boolean; canManage?: boolean; canAiDraft?: boolean; aiConfigured?: boolean; upgradeUrl?: string; drafts?: DraftBubble[]; pollDrafts?: number; draftStartedAt?: number; clearReply?: boolean } = {},
 ): Html {
   const canReply = opts.canReply ?? true;
   const lock: ThreadLock = opts.canManage === false ? { upgradeUrl: opts.upgradeUrl ?? "#" } : null;
@@ -733,8 +736,9 @@ export function renderThread(
     ${aiDraftBar}
     ${canReply
       ? windowState.canSend && replySupported
-        ? html`<form class="reply-bar" hx-post="/inbox/${conv.id}/reply" hx-ext="json-enc" hx-target="#thread" hx-swap="innerHTML">
-          <textarea class="textarea" name="text" rows="2" aria-label="Reply text" aria-invalid="${opts.error ? "true" : "false"}" aria-describedby="reply-error" placeholder="${conv.thread_type === "comment" ? "Reply publicly to the latest comment..." : "Type a reply..."}" required>${opts.draft ?? ""}</textarea>
+        ? html`<form class="reply-bar" hx-post="/inbox/${conv.id}/reply" hx-ext="json-enc" hx-target="#thread" hx-swap="innerHTML"
+          x-data x-init="$el.elements.text.setAttribute('aria-invalid', '${opts.error ? "true" : "false"}')">
+          <textarea id="reply-text-${conv.id}" ${opts.clearReply ? "" : "hx-preserve"} class="textarea" name="text" rows="2" aria-label="Reply text" aria-invalid="${opts.error ? "true" : "false"}" aria-describedby="reply-error" placeholder="${conv.thread_type === "comment" ? "Reply publicly to the latest comment..." : "Type a reply..."}" required>${opts.draft ?? ""}</textarea>
           ${opts.error ? html`<span id="reply-error" role="alert">${opts.error}</span>` : ""}
           <button class="btn btn-primary" type="submit">Send</button>
         </form>`
@@ -1383,9 +1387,9 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     if (!res || res.status >= 400) {
       const errBody = res ? await res.json().catch(() => null) : null;
       const error = formErrorText(errBody, "Could not send the reply. Please try again.");
-      return c.html(renderThread(conv, await loadMessages(id), { error, draft, canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
+      return c.html(renderThread(conv, await loadMessages(id), { clearReply: true, error, draft, canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
     }
-    return c.html(renderThread(conv, await loadMessages(id), { canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
+    return c.html(renderThread(conv, await loadMessages(id), { clearReply: true, canManage: features.has("contacts_crm"), canReply, canAiDraft: features.has("ai_draft"), aiConfigured, upgradeUrl, drafts }));
   });
 
   // Conversation controls: status (close/snooze/reopen) + automation pause toggle, delegated to the
