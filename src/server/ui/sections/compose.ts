@@ -1,6 +1,6 @@
 import { validateComposeCarousel } from "./compose-media";
 import { ApiError } from "@/lib/api/response";
-import { getProviderForPlatform } from "@/lib/providers";
+import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
@@ -38,13 +38,16 @@ const CONTENT_TYPES = [
   ["story", "Story"],
   ["article", "LinkedIn article"],
   ["carousel", "Carousel"],
+  ["text", "Text"],
 ] as const;
 
 const ADD_MEDIA_MSG = "Add media";
 const ARTICLE_URL_MSG = "Article URL is required";
 const CHOOSE_CHANNEL_MSG = "Choose at least one channel";
+const CAPTION_MSG = "Add a caption";
+const TEXT_MEDIA_MSG = "Remove the media or change the content type";
 
-const composeSchema = z.object({
+export const composeSchema = z.object({
   brand: z.string().trim().min(1, "Brand is required.").max(LIMITS.line),
   title: z.string().trim().min(1, "Title is required.").max(LIMITS.name),
   contentType: z.enum([...CONTENT_TYPES.map(([value]) => value), "reel", "short"], { error: "Choose a valid content type." }).optional(),
@@ -86,6 +89,11 @@ const composeSchema = z.object({
     if (!input.articleUrl && !draft) ctx.addIssue({ code: "custom", path: ["articleUrl"], message: ARTICLE_URL_MSG });
     if (input.posts.some(p => p.platform !== "linkedin")) ctx.addIssue({ code: "custom", path: ["posts"], message: "Articles require LinkedIn" });
     if ((input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Article allows one thumbnail" });
+  } else if (input.contentType === "text") {
+    const unsupported = input.posts.filter(p => !supportsTextOnly(p.platform)).map(p => platformLabel(p.platform));
+    if (unsupported.length) ctx.addIssue({ code: "custom", path: ["posts"], params: { fixable: true }, message: `Turn off ${unsupported.join(", ")}: text-only posts are not supported there` });
+    if (input.mediaUrl || input.mediaUrls?.length) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: TEXT_MEDIA_MSG });
+    if (!draft && input.posts.some(p => !(p.description?.trim() || input.baseDescription?.trim() || input.baseHashtags?.trim()))) ctx.addIssue({ code: "custom", path: ["baseDescription"], message: CAPTION_MSG });
   } else if (!input.mediaUrl && !draft) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: ADD_MEDIA_MSG });
   if (input.contentType === "story" && (input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Story allows one image or video" });
   if (input.contentType === "story" && input.posts.some(p => !["facebook", "instagram"].includes(p.platform))) ctx.addIssue({ code: "custom", path: ["posts"], message: "Stories require Facebook or Instagram" });
@@ -103,7 +111,7 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { autoStory?: boolean; autoStoryMode?: string; carousel: boolean; carouselMax: number; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
@@ -124,6 +132,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           autoStory: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story,
           autoStoryMode: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story_mode,
           channelId: s.channel!.id,
+          text: supportsTextOnly(s.platform),
           carousel: getProviderForPlatform(s.platform).capabilities().some(c => c.format === "carousel"),
           carouselMax: getProviderForPlatform(s.platform).capabilities().find(c => c.format === "carousel")?.media.max ?? 0,
           providerId: getProviderForPlatform(s.platform).id,
@@ -319,13 +328,19 @@ function composeScript(): Html {
           if (!this.brand) b.push("Choose a brand");
           if (!this.title.trim()) b.push("Add a title");
           if (this.mediaBusy) b.push("Wait for the media upload to finish");
-          if (!draft && this.type !== "article" && !this.mediaUrl.trim()) b.push("Add media");
+          if (!draft && !["article", "text"].includes(this.type) && !this.mediaUrl.trim()) b.push("Add media");
+          if (this.type === "text") {
+            var unsupported = sp.filter(p => !p.text).map(p => p.name);
+            if (unsupported.length) b.push("Turn off " + unsupported.join(", ") + ": text-only posts are not supported there");
+            if (media.length) b.push("Remove the media or change the content type");
+            if (!draft && sp.some(p => !this.captionFor(p.platform))) b.push("Add a caption");
+          }
           if (!draft && !sp.length) b.push("Choose at least one channel");
           if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
           if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
           if (this.type === "carousel" && media.length && media.length < 2) b.push("Add at least two media items for a carousel");
-          if (this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
-          if (this.isOn("tiktok")) {
+          if (this.type !== "text" && this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
+          if (this.type !== "text" && this.isOn("tiktok")) {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
             if (!draft && (!this.tt.valid || !this.tt.consent || this.tt.consentKey !== this.tiktokConsentKey())) b.push("Confirm the TikTok settings");
           }
@@ -471,7 +486,7 @@ async function composePage(
                     <label class="fld" x-show="allMedia().length&lt;2"><span>Type</span><select x-model="type" x-ref="contentType" x-effect="type; $nextTick(() => $refs.contentType.dispatchEvent(new Event('change', {bubbles:true})))" aria-label="Content type">${typeOpts}</select></label>
                     <div class="fld" x-show="allMedia().length>1" x-cloak><span>Type</span><strong x-text="'Carousel (2–' + mediaLimit() + ' media)'"></strong></div>
                     <label class="fld" x-show="type === 'article'"><span>Article URL</span><input type="url" x-model="articleUrl" :required="type === 'article' &amp;&amp; publishMode !== 'draft'" placeholder="https://example.com/article" /></label>
-                    <label class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="type !== 'article' &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
+                    <label class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="!['article','text'].includes(type) &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
                   </div>
                   <label class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" placeholder="https://cdn…/cover.png" /></label>
                 </div>
@@ -680,7 +695,8 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
       const issues = result.error.issues;
       const fixable = issues.every((issue) => {
         const field = issue.path.filter((part) => typeof part === "string").join(".");
-        if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, ARTICLE_URL_MSG, CHOOSE_CHANNEL_MSG].includes(issue.message)) return true;
+        if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, ARTICLE_URL_MSG, CHOOSE_CHANNEL_MSG, CAPTION_MSG, TEXT_MEDIA_MSG].includes(issue.message)) return true;
+        if (issue.code === "custom" && issue.params?.fixable) return true;
         if (issue.code === "too_small") return field === "title" || field === "brand";
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });

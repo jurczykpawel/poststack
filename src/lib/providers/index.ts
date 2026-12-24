@@ -53,6 +53,11 @@ export function isPublishablePlatform(platform: string): boolean {
   return isProvider(providerIdForPlatform(platform));
 }
 
+/** Whether a channel platform can publish a post with no media at all. */
+export function supportsTextOnly(platform: string): boolean {
+  return isPublishablePlatform(platform) && getProviderForPlatform(platform).capabilities(platform).some((c) => c.format === "text" && c.media.min === 0);
+}
+
 /**
  * The meta subKind implied by a RS platform value, so the meta publish provider can route FB-vs-IG
  * for channels that don't carry an explicit `metadata.subKind` (RS inbound FB/IG channels). A
