@@ -73,6 +73,17 @@ describe("channel health (real Postgres)", () => {
     expect(evts.map((e) => e.type)).toEqual(["channel.needs_reauth"]);
   });
 
+  it("dates the entry into needs_reauth and does not move it on a later failure", async () => {
+    if (!TEST_DB) return;
+    const since = async () => (await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))!.needs_reauth_at;
+    await health.markChannelNeedsReauth(CH, "token dead", new Date("2026-01-01T00:00:00Z"));
+    await health.markChannelNeedsReauth(CH, "still dead", new Date("2026-01-05T00:00:00Z"));
+    expect(await since()).toEqual(new Date("2026-01-01T00:00:00Z"));
+    await health.markChannelHealthy(CH);
+    await health.markChannelNeedsReauth(CH, "dead again", new Date("2026-02-01T00:00:00Z"));
+    expect(await since()).toEqual(new Date("2026-02-01T00:00:00Z"));
+  });
+
   it("is a no-op for a missing channel", async () => {
     if (!TEST_DB) return;
     await expect(health.markChannelNeedsReauth("eeeeeeee-0000-0000-0000-0000000000ef", "x")).resolves.toBeUndefined();

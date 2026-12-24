@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
-import { eq, sql } from "drizzle-orm";
-import { workspaces, channels, contacts, conversations, messages, autoReplyRules, pendingApprovals, sequences, sequenceEnrollments } from "@/db/schema";
+import { randomUUID } from "node:crypto";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { workspaces, channels, contacts, contactChannels, contactTags, tags, conversations, messages, commentLogs, aiGenerationLogs, webhookEvents, outboundDeliveries, autoReplyRules, pendingApprovals, sequences, sequenceEnrollments } from "@/db/schema";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 const DAY = 86_400_000;
@@ -27,6 +28,11 @@ beforeAll(async () => {
   ({ pruneWorkspaceMessages, pruneOldMessages } = await import("./retention"));
 });
 
+// Registered first, so it runs after every other afterAll.
+afterAll(async () => {
+  if (TEST_DB) await db.$client.end();
+});
+
 beforeEach(async () => {
   if (!TEST_DB) return;
   // Clear enrollments for this channel up front (now ON DELETE cascade — kept explicit so a
@@ -46,7 +52,6 @@ afterAll(async () => {
   if (!TEST_DB) return;
   await db.delete(sequenceEnrollments).where(eq(sequenceEnrollments.channel_id, CH));
   await db.delete(workspaces).where(eq(workspaces.id, WS));
-  await db.$client.end();
 });
 
 async function seedMessage(conversationId: string, status: "sent" | "held", createdAt: Date) {
@@ -195,5 +200,262 @@ describe("pruneWorkspaceMessages (real Postgres)", () => {
       // Empty + 25h > 24h cutoff → pruned (a UTC cutoff would have over-retained it on +TZ).
       expect(await db.query.conversations.findFirst({ where: eq(conversations.id, CONV_HUSK) })).toBeUndefined();
     });
+  });
+});
+
+describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
+  const YW = "dddddddd-0000-0000-0000-000000000001";
+  const OTHER = "dddddddd-0000-0000-0000-000000000002";
+  const YT = "dddddddd-0000-0000-0000-000000000003";
+  const YT_OTHER = "dddddddd-0000-0000-0000-000000000004";
+  const FB = "dddddddd-0000-0000-0000-000000000005";
+  const ago = (days: number) => new Date(Date.now() - days * DAY);
+  let encrypt: typeof import("@/lib/crypto").encryptTokens;
+
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    process.env.ENCRYPTION_KEY = "0000000000000000000000000000000000000000000000000000000000000001";
+    process.env.JWT_SECRET = "test-secret-at-least-32-characters-long";
+    process.env.APP_URL = "http://localhost:3000";
+    process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
+    process.env.GOOGLE_CLIENT_ID = "gid";
+    process.env.GOOGLE_CLIENT_SECRET = "gsec";
+    ({ encryptTokens: encrypt } = await import("@/lib/crypto"));
+  });
+
+  const clean = async () => {
+    if (!TEST_DB) return;
+    await db.delete(webhookEvents).where(like(webhookEvents.event_key, "yt-comment:dddddddd-%"));
+    await db.delete(sequenceEnrollments).where(inArray(sequenceEnrollments.channel_id, [YT, YT_OTHER, FB]));
+    await db.delete(workspaces).where(inArray(workspaces.id, [YW, OTHER]));
+  };
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await clean();
+    await db.insert(workspaces).values([YW, OTHER].map((id) => ({ id, name: "YT data", slug: id })));
+    const token_encrypted = encrypt({ access_token: "at", refresh_token: "secret-refresh", expires_at: 0 });
+    await db.insert(channels).values([
+      { id: YT, workspace_id: YW, platform: "youtube", platform_id: "UC-own", token_encrypted, webhook_secret: "s" },
+      { id: YT_OTHER, workspace_id: OTHER, platform: "youtube", platform_id: "UC-other", token_encrypted, webhook_secret: "s" },
+      { id: FB, workspace_id: YW, platform: "facebook", platform_id: "PG-yt", token_encrypted: "e", webhook_secret: "s" },
+    ]);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  afterAll(clean);
+
+  const sweep = async () => (await import("@/lib/workers/cron")).cronTaskList["prune-old-messages"]();
+
+  /** One commenter with everything a YouTube comment leaves behind, `days` old. */
+  async function commenter(days: number, opts: { channel?: string; workspace?: string; contact?: Partial<typeof contacts.$inferInsert>; video?: string } = {}) {
+    const channel_id = opts.channel ?? YT;
+    const workspace_id = opts.workspace ?? YW;
+    const created_at = ago(days);
+    const author = `UC-${randomUUID()}`;
+    const [contact] = await db.insert(contacts).values({ workspace_id, display_name: "Viewer Name", created_at, ...opts.contact }).returning();
+    await db.insert(contactChannels).values({ contact_id: contact.id, channel_id, platform_sender_id: author, created_at });
+    const [conversation] = await db.insert(conversations).values({
+      workspace_id, channel_id, contact_id: contact.id, platform: channel_id === FB ? "facebook" : "youtube",
+      thread_type: "comment", thread_ref: opts.video ?? "VID", last_message_at: created_at, last_message_preview: "their words",
+    }).returning();
+    const [comment] = await db.insert(commentLogs).values({
+      channel_id, workspace_id, platform_comment_id: `c-${author}`, author_id: author, author_name: "Viewer Name",
+      comment_text: "their words", conversation_id: conversation.id, created_at,
+    }).returning();
+    await db.insert(aiGenerationLogs).values({ workspace_id, kind: "draft", model: "m", system_prompt: "s", user_message: "their words", duration_ms: 1, conversation_id: conversation.id, created_at });
+    await db.insert(webhookEvents).values({ event_key: `yt-comment:${channel_id}:c-${author}`, event_type: "comment", raw: {}, received_at: created_at });
+    return { contact: contact.id, conversation: conversation.id, comment: comment.id, author, channel_id, workspace_id, created_at };
+  }
+  type Commenter = Awaited<ReturnType<typeof commenter>>;
+
+  const reply = (c: Commenter, status: "sent" | "held") => db.insert(messages)
+    .values({ conversation_id: c.conversation, direction: "outbound", text: "our reply", status, created_at: c.created_at });
+  const delivery = (c: Commenter, status: "sent" | "held") => db.insert(outboundDeliveries)
+    .values({ delivery_key: randomUUID(), workspace_id: c.workspace_id, channel_id: c.channel_id, task_name: "outgoing-comment", status, payload: { commentId: c.author }, created_at: c.created_at });
+  const approval = (c: Commenter, status: "pending" | "approved") => db.insert(pendingApprovals).values({
+    workspace_id: c.workspace_id, source: "ai_auto", conversation_id: c.conversation, contact_id: c.contact, channel_id: c.channel_id,
+    recipient_platform_id: c.author, proposed_content: { comment: { text: "draft" } }, status, created_at: c.created_at,
+  });
+
+  /** Row counts per table for one commenter. */
+  async function left(c: Commenter) {
+    const [logs, ai, events, msgs, sends, approvals, identities] = await Promise.all([
+      db.$count(commentLogs, eq(commentLogs.id, c.comment)),
+      db.$count(aiGenerationLogs, and(eq(aiGenerationLogs.workspace_id, c.workspace_id), eq(aiGenerationLogs.conversation_id, c.conversation))),
+      db.$count(webhookEvents, eq(webhookEvents.event_key, `yt-comment:${c.channel_id}:c-${c.author}`)),
+      db.$count(messages, eq(messages.conversation_id, c.conversation)),
+      db.$count(outboundDeliveries, sql`${outboundDeliveries.payload}->>'commentId' = ${c.author}`),
+      db.$count(pendingApprovals, eq(pendingApprovals.recipient_platform_id, c.author)),
+      db.$count(contactChannels, eq(contactChannels.platform_sender_id, c.author)),
+    ]);
+    return { logs, ai, events, msgs, sends, approvals, identities };
+  }
+  const nothing = { logs: 0, ai: 0, events: 0, msgs: 0, sends: 0, approvals: 0, identities: 0 };
+  const contactRow = (c: Commenter) => db.query.contacts.findFirst({ where: eq(contacts.id, c.contact) });
+  const conversationRow = (c: Commenter) => db.query.conversations.findFirst({ where: eq(conversations.id, c.conversation) });
+
+  it("removes a 31-day-old comment with everything about it, keeps a 29-day-old one and other platforms", async () => {
+    if (!TEST_DB) return;
+    const old = await commenter(31);
+    await reply(old, "sent");
+    await delivery(old, "sent");
+    await approval(old, "approved");
+    const young = await commenter(29);
+    await reply(young, "sent");
+    const facebook = await commenter(31, { channel: FB });
+
+    await sweep();
+
+    expect(await left(old)).toEqual(nothing);
+    expect(await conversationRow(old)).toBeUndefined();
+    expect(await contactRow(old)).toBeUndefined();
+    expect(await left(young)).toEqual({ ...nothing, logs: 1, ai: 1, events: 1, msgs: 1, identities: 1 });
+    expect((await conversationRow(young))?.last_message_preview).toBe("their words");
+    expect(await left(facebook)).toEqual({ ...nothing, logs: 1, ai: 1, events: 1, identities: 1 });
+    expect((await conversationRow(facebook))?.last_message_preview).toBe("their words");
+  });
+
+  it("keeps a pending approval, its thread and identity, and unfinished sends, but clears the preview", async () => {
+    if (!TEST_DB) return;
+    const waiting = await commenter(31);
+    await approval(waiting, "pending");
+    await reply(waiting, "held");
+    await delivery(waiting, "held");
+
+    await sweep();
+
+    expect(await left(waiting)).toEqual({ ...nothing, msgs: 1, sends: 1, approvals: 1, identities: 1 });
+    expect((await conversationRow(waiting))?.last_message_preview).toBeNull();
+    expect((await contactRow(waiting))?.display_name).toBe("Viewer Name");
+  });
+
+  it("keeps a contact with other data but drops the YouTube identity and the YouTube name only", async () => {
+    if (!TEST_DB) return;
+    const mailed = await commenter(31, { contact: { email: "a@example.com" } });
+    const renamed = await commenter(31, { contact: { display_name: "Client Label", metadata: { note: "vip" } } });
+    const tagged = await commenter(31);
+    const [tag] = await db.insert(tags).values({ workspace_id: YW, name: "lead" }).returning();
+    await db.insert(contactTags).values({ contact_id: tagged.contact, tag_id: tag.id });
+    const enrolled = await commenter(31);
+    const [sequence] = await db.insert(sequences).values({ workspace_id: YW, name: "Drip" }).returning();
+    await db.insert(sequenceEnrollments).values({ sequence_id: sequence.id, contact_id: enrolled.contact, channel_id: YT, status: "completed" });
+    const elsewhere = await commenter(31);
+    await db.insert(contactChannels).values({ contact_id: elsewhere.contact, channel_id: FB, platform_sender_id: `psid-${elsewhere.author}` });
+
+    await sweep();
+
+    for (const c of [mailed, renamed, tagged, enrolled, elsewhere]) expect((await left(c)).identities).toBe(0);
+    expect((await contactRow(mailed))?.display_name).toBeNull();
+    expect((await contactRow(renamed))?.display_name).toBe("Client Label");
+    expect((await contactRow(tagged))?.display_name).toBeNull();
+    expect((await contactRow(enrolled))?.display_name).toBeNull();
+    expect((await contactRow(elsewhere))?.display_name).toBe("Viewer Name");
+  });
+
+  it("keeps the identity of someone who also commented within 30 days", async () => {
+    if (!TEST_DB) return;
+    const regular = await commenter(31, { contact: { email: "r@example.com" } });
+    await db.insert(commentLogs).values({ channel_id: YT, workspace_id: YW, platform_comment_id: "fresh", author_id: regular.author, author_name: "Viewer Name", comment_text: "again", created_at: ago(2) });
+
+    await sweep();
+
+    expect((await left(regular)).identities).toBe(1);
+    expect((await contactRow(regular))?.display_name).toBe("Viewer Name");
+  });
+
+  it("purges a channel removed 7 days ago, not one removed 5 days ago, and leaves the other workspace alone", async () => {
+    if (!TEST_DB) return;
+    const gone = await commenter(10);
+    await reply(gone, "held");
+    await delivery(gone, "held");
+    await approval(gone, "pending");
+    const neighbour = await commenter(10, { channel: YT_OTHER, workspace: OTHER });
+    await approval(neighbour, "pending");
+
+    await db.update(channels).set({ deleted_at: ago(5), status: "disabled", token_encrypted: "" }).where(eq(channels.id, YT));
+    await sweep();
+    expect((await left(gone)).logs).toBe(1);
+
+    await db.update(channels).set({ deleted_at: ago(7) }).where(eq(channels.id, YT));
+    await sweep();
+    expect(await left(gone)).toEqual(nothing);
+    expect(await conversationRow(gone)).toBeUndefined();
+    expect(await contactRow(gone)).toBeUndefined();
+    expect(await left(neighbour)).toEqual({ ...nothing, logs: 1, ai: 1, events: 1, approvals: 1, identities: 1 });
+  });
+
+  const google = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body, null, 2), { status }));
+  const lost = (since: Date | null, token_encrypted?: string) => db.update(channels)
+    .set({ status: "needs_reauth", needs_reauth_at: since, ...(token_encrypted === undefined ? {} : { token_encrypted }) })
+    .where(eq(channels.id, YT));
+
+  it("purges after 6 days in needs_reauth when Google answers invalid_grant", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    const fetch = google(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+    vi.stubGlobal("fetch", fetch);
+
+    await lost(ago(5));
+    await sweep();
+    expect((await left(c)).logs).toBe(1);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await lost(ago(7));
+    await sweep();
+    expect(await left(c)).toEqual(nothing);
+  });
+
+  it("purges after 6 days in needs_reauth when there is no refresh token", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    await lost(ago(7), encrypt({ access_token: "at", refresh_token: "" }));
+    await sweep();
+    expect(await left(c)).toEqual(nothing);
+  });
+
+  it.each([
+    ["the refresh succeeds", () => google(200, { access_token: "new", expires_in: 3600 })],
+    ["the client credentials are wrong", () => google(401, { error: "invalid_client" })],
+    ["Google is down", () => google(503, { error: "invalid_grant" })],
+    ["the network fails", () => vi.fn(async () => { throw new TypeError("fetch failed"); })],
+    ["the stored token cannot be decrypted", null],
+  ])("keeps the data when %s", async (_name, fetch) => {
+    if (!TEST_DB) return;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const c = await commenter(10);
+    if (fetch) vi.stubGlobal("fetch", fetch());
+    await lost(ago(7), fetch ? undefined : "not-a-ciphertext");
+
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+    expect(errors.mock.calls.join(" ")).not.toContain("secret-refresh");
+    errors.mockRestore();
+  });
+
+  it("keeps the data when the channel is reconnected while Google is answering", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    await lost(ago(7));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await db.update(channels).set({ status: "active" }).where(eq(channels.id, YT));
+      return new Response('{"error": "invalid_grant"}', { status: 400 });
+    }));
+
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it("starts the 6 days at the first run for a channel already in needs_reauth without a date", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    vi.stubGlobal("fetch", google(400, { error: "invalid_grant" }));
+    await lost(null);
+
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+    const row = await db.query.channels.findFirst({ where: eq(channels.id, YT) });
+    expect(Date.now() - row!.needs_reauth_at!.getTime()).toBeLessThan(60_000);
   });
 });

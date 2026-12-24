@@ -11,6 +11,8 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 // force-ssl is required to read + reply to comments as the channel owner.
 export const YOUTUBE_OAUTH_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
 const TIMEOUT_MS = 15_000;
+/** How long data fetched from YouTube may be kept. */
+export const YOUTUBE_DATA_DAYS = 30;
 
 /** Build the Google consent URL. access_type=offline + prompt=consent guarantee a refresh_token.
  *  We deliberately omit include_granted_scopes: this Google client may be shared with other tools

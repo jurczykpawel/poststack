@@ -1,0 +1,1 @@
+ALTER TABLE "channels" ADD COLUMN "needs_reauth_at" timestamp (3);

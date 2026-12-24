@@ -12,7 +12,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-backfill";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
-import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, type YtComment } from "./client";
+import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
 import { errorText } from "@/lib/redact";
 
 interface PollCursor {
@@ -208,9 +208,12 @@ export async function pollYouTubeChannel(
   // Process oldest-first so the cursor advances monotonically and the thread reads chronologically.
   let ingested = 0;
   let newest = cursor.sincePublishedAt;
+  const oldest = Date.now() - YOUTUBE_DATA_DAYS * 86_400_000;
   for (const c of [...result.comments].reverse()) {
     if (c.authorChannelId && c.authorChannelId === channel.platform_id) continue; // skip own comments
     newest = laterIso(newest, c.publishedAt);
+    // Older than we keep data: nobody should get an automatic reply to it, e.g. after a reconnect.
+    if (Date.parse(c.publishedAt) < oldest) continue;
     if (await ingestComment(channel, c)) ingested++;
   }
 

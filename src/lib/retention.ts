@@ -1,10 +1,12 @@
-import { and, eq, lt, inArray, isNotNull, notExists, sql } from "drizzle-orm";
+import { and, eq, lt, inArray, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents } from "@/db/schema";
 import { loggable } from "@/lib/redact";
 
-const BATCH_SIZE = 1000;
+export const BATCH_SIZE = 1000;
 const DAY_MS = 86_400_000;
+
+export type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Upper bound on a retention window (~10 years). Bounds the API-settable retention day-count so a
  *  huge value can't push the cutoff Date out of range and throw on toISOString() in the cron.
@@ -13,7 +15,7 @@ export const MAX_RETENTION_DAYS = 3650;
 
 /** Terminal message states that are safe to prune. Never held (waiting on the
  * breaker) or pending (in flight). */
-const PRUNABLE_STATUSES = ["sent", "delivered", "failed", "expired"] as const;
+export const PRUNABLE_STATUSES = ["sent", "delivered", "failed", "expired"] as const;
 
 export interface RetentionResult {
   workspaces: number;
@@ -77,18 +79,23 @@ export async function pruneWorkspaceMessages(
     async (ids) => (await db.delete(commentLogs).where(inArray(commentLogs.id, ids))).rowCount ?? 0,
   );
 
-  // Conversations whose messages were all pruned are stale husks — remove them. But message
-  // retention must not destroy LIVE workflow state: pending_approvals / flow_sessions cascade
-  // ON DELETE, so a conversation with a still-pending approval or an active flow session is
-  // not a husk and must be kept. An ACTIVE sequence enrollment is the same hazard:
-  // enrollments have no conversation_id (the worker locates the conversation by the contact +
-  // channel pair), so deleting the conversation would leave a slow-drip enrollment silently
-  // unable to send while it advances to completed. Guard it by the same (contact_id, channel_id)
-  // join the worker uses. Closed/terminal dependents don't block the prune.
-  const emptied = await db.delete(conversations).where(
+  const emptied = await deleteEmptiedConversations(db, and(eq(conversations.workspace_id, workspaceId), lt(conversations.last_message_at, cutoff)));
+
+  return { deletedMessages, deletedComments, deletedConversations: emptied };
+}
+
+// Conversations whose messages were all pruned are stale husks — remove them. But message
+// retention must not destroy LIVE workflow state: pending_approvals / flow_sessions cascade
+// ON DELETE, so a conversation with a still-pending approval or an active flow session is
+// not a husk and must be kept. An ACTIVE sequence enrollment is the same hazard:
+// enrollments have no conversation_id (the worker locates the conversation by the contact +
+// channel pair), so deleting the conversation would leave a slow-drip enrollment silently
+// unable to send while it advances to completed. Guard it by the same (contact_id, channel_id)
+// join the worker uses. Closed/terminal dependents don't block the prune.
+export async function deleteEmptiedConversations(executor: Executor, scope: SQL | undefined): Promise<number> {
+  const emptied = await executor.delete(conversations).where(
     and(
-      eq(conversations.workspace_id, workspaceId),
-      lt(conversations.last_message_at, cutoff),
+      scope,
       notExists(db.select().from(messages).where(eq(messages.conversation_id, conversations.id))),
       notExists(
         db.select().from(pendingApprovals).where(
@@ -111,8 +118,7 @@ export async function pruneWorkspaceMessages(
       ),
     ),
   );
-
-  return { deletedMessages, deletedComments, deletedConversations: emptied.rowCount ?? 0 };
+  return emptied.rowCount ?? 0;
 }
 
 /**
@@ -191,7 +197,7 @@ export async function pruneOldMessages(now: Date = new Date()): Promise<Retentio
   return result;
 }
 
-async function deleteInBatches(
+export async function deleteInBatches(
   fetchIds: () => Promise<Array<{ id: string }>>,
   del: (ids: string[]) => Promise<number>,
 ): Promise<number> {

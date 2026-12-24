@@ -154,6 +154,8 @@ operations; `GET /api/v1/license` remains available with `settings:read`. Other 
 This also applies when `REGISTRATION_ENABLED=true`: owning a workspace does not make a user
 an instance operator. Review the operator email list before opening registration.
 
+YouTube comments are kept for 30 days; a shorter workspace message retention still applies.
+
 ### 1.6 Connect Meta + verify the webhook
 
 1. In the Meta App Dashboard set the webhook callback URL to `APP_URL/api/webhooks/meta` and the

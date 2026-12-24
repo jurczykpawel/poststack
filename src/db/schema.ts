@@ -268,6 +268,8 @@ export const channels = pgTable("channels", {
 	messaging_token_expires_at: timestamp("messaging_token_expires_at", { withTimezone: true }),
 	// Why a credential needs re-auth (e.g. "token_expired", "cascade:source"); surfaced in the UI.
 	needs_reauth_reason: text("needs_reauth_reason"),
+	// When the channel entered needs_reauth (not moved by later failures). NULL = entered before this column.
+	needs_reauth_at: timestamp("needs_reauth_at", { precision: 3, mode: 'date' }),
 	// Owning brand within the workspace (null = unassigned). Drives cross-platform brand grouping —
 	// the SAME brand groups publish AND reply channels. FK is composite (workspace_id, brand_key) →
 	// brands(workspace_id, key) so a channel can only join a brand in its OWN workspace.
