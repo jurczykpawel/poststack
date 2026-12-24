@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { workspaces, contacts, apiKeys, channels, contactChannels, commentLogs, outboundDeliveries, autoReplyRules, ruleSendCounts, webhookEvents, tags, contactTags, instanceLicense } from "@/db/schema";
+import { workspaces, contacts, apiKeys, channels, contactChannels, commentLogs, outboundDeliveries, autoReplyRules, ruleSendCounts, webhookEvents, tags, contactTags, instanceLicense, conversations, aiGenerationLogs } from "@/db/schema";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -347,6 +347,21 @@ describe("contact erase scrubs PSID-bearing webhook_events rows (real Postgres)"
     expect(await db.query.webhookEvents.findFirst({ where: eq(webhookEvents.event_key, mineKey) })).toBeUndefined();
     expect(await db.query.webhookEvents.findFirst({ where: eq(webhookEvents.event_key, otherChannelKey) })).toBeDefined();
     await db.delete(webhookEvents).where(eq(webhookEvents.event_key, otherChannelKey));
+  });
+});
+
+describe("contact erase and AI logs (real Postgres)", () => {
+  it("removes the AI logs of the contact's YouTube conversations and keeps those of other platforms", async () => {
+    if (!TEST_DB) return;
+    for (const platform of ["youtube", "facebook"] as const) {
+      const [channel] = await db.insert(channels).values({ workspace_id: WS_A, platform, platform_id: `ai-${platform}`, token_encrypted: "e", webhook_secret: "s" }).returning();
+      const [conversation] = await db.insert(conversations).values({ workspace_id: WS_A, channel_id: channel.id, contact_id: CONTACT_A, platform }).returning();
+      await db.insert(aiGenerationLogs).values({ workspace_id: WS_A, kind: "draft", model: platform, system_prompt: "s", user_message: "their words", duration_ms: 1, conversation_id: conversation.id });
+    }
+
+    expect((await DELETE(reqAsA(), ctx(CONTACT_A))).status).toBe(204);
+
+    expect(await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(eq(aiGenerationLogs.workspace_id, WS_A))).toEqual([{ model: "facebook" }]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { and, eq, lt, inArray, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents } from "@/db/schema";
+import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents, aiGenerationLogs } from "@/db/schema";
 import { loggable } from "@/lib/redact";
 
 export const BATCH_SIZE = 1000;
@@ -93,32 +93,38 @@ export async function pruneWorkspaceMessages(
 // unable to send while it advances to completed. Guard it by the same (contact_id, channel_id)
 // join the worker uses. Closed/terminal dependents don't block the prune.
 export async function deleteEmptiedConversations(executor: Executor, scope: SQL | undefined): Promise<number> {
-  const emptied = await executor.delete(conversations).where(
-    and(
-      scope,
-      notExists(db.select().from(messages).where(eq(messages.conversation_id, conversations.id))),
-      notExists(
-        db.select().from(pendingApprovals).where(
-          and(eq(pendingApprovals.conversation_id, conversations.id), eq(pendingApprovals.status, "pending")),
-        ),
+  const emptied = and(
+    scope,
+    notExists(db.select().from(messages).where(eq(messages.conversation_id, conversations.id))),
+    notExists(
+      db.select().from(pendingApprovals).where(
+        and(eq(pendingApprovals.conversation_id, conversations.id), eq(pendingApprovals.status, "pending")),
       ),
-      notExists(
-        db.select().from(flowSessions).where(
-          and(eq(flowSessions.conversation_id, conversations.id), eq(flowSessions.status, "active")),
-        ),
+    ),
+    notExists(
+      db.select().from(flowSessions).where(
+        and(eq(flowSessions.conversation_id, conversations.id), eq(flowSessions.status, "active")),
       ),
-      notExists(
-        db.select().from(sequenceEnrollments).where(
-          and(
-            eq(sequenceEnrollments.contact_id, conversations.contact_id),
-            eq(sequenceEnrollments.channel_id, conversations.channel_id),
-            eq(sequenceEnrollments.status, "active"),
-          ),
+    ),
+    notExists(
+      db.select().from(sequenceEnrollments).where(
+        and(
+          eq(sequenceEnrollments.contact_id, conversations.contact_id),
+          eq(sequenceEnrollments.channel_id, conversations.channel_id),
+          eq(sequenceEnrollments.status, "active"),
         ),
       ),
     ),
   );
-  return emptied.rowCount ?? 0;
+  await deleteYouTubeAiLogs(executor, emptied);
+  return (await executor.delete(conversations).where(emptied)).rowCount ?? 0;
+}
+
+/** AI logs quote the comment and lose their conversation (ON DELETE SET NULL) when it is deleted, so
+ *  the logs of YouTube conversations go first. Other platforms keep theirs. */
+export async function deleteYouTubeAiLogs(executor: Executor, ofConversations: SQL | undefined): Promise<void> {
+  await executor.delete(aiGenerationLogs).where(inArray(aiGenerationLogs.conversation_id,
+    executor.select({ id: conversations.id }).from(conversations).where(and(ofConversations, eq(conversations.platform, "youtube")))));
 }
 
 /**

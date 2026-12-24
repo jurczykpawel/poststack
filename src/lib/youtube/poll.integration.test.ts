@@ -129,7 +129,8 @@ describe("pollYouTubeChannel (real Postgres)", () => {
   it("ingests new comments into per-video comment threads + logs + persists the cursor", async () => {
     if (!TEST_DB) return;
     mockFetch();
-    setThreads([ytThread("c2", daysAgo(4)), ytThread("c1", daysAgo(5))], 'W/"page2"');
+    const newest = daysAgo(4);
+    setThreads([ytThread("c2", newest), ytThread("c1", daysAgo(5))], 'W/"page2"');
     const r = await poll.pollYouTubeChannel(CH);
     expect(r.ingested).toBe(2);
     expect(r.quotaSpent).toBe(1);
@@ -144,7 +145,7 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { last_comment_cursor: true } });
     const cursor = JSON.parse(ch!.last_comment_cursor!);
     expect(cursor.etag).toBe('W/"page2"');
-    expect(cursor.sincePublishedAt).toBe(daysAgo(4)); // newest
+    expect(cursor.sincePublishedAt).toBe(newest);
   });
 
   it("dedups on re-poll (unique platform_comment_id) — no duplicate logs", async () => {

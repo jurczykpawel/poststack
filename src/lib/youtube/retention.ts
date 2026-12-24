@@ -29,16 +29,14 @@ export async function pruneYouTubeData(now: Date = new Date()): Promise<void> {
   const rows = await db.select().from(channels).where(eq(channels.platform, "youtube"));
   for (const channel of rows) {
     try {
-      const gone = lostSince(channel, limit);
-      if (gone === "removed" || (gone === "needs_reauth" && await accessRevoked(channel))) {
-        await db.transaction(async (tx) => {
-          // Locked and re-read: the channel may have been connected again meanwhile.
-          const [current] = await tx.select().from(channels).where(eq(channels.id, channel.id)).for("update");
-          if (current && lostSince(current, limit)) await eraseChannelData(tx, current, null);
-        });
-      } else {
-        await eraseChannelData(db, channel, cutoff);
-      }
+      const lost = lostSince(channel, limit);
+      const gone = lost === "removed" || (lost === "needs_reauth" && await accessRevoked(channel));
+      // All or nothing: the identities erased first are the only list of contacts to erase last.
+      await db.transaction(async (tx) => {
+        // Locked and re-read: the channel may have been connected again meanwhile.
+        const [current] = await tx.select().from(channels).where(eq(channels.id, channel.id)).for("update");
+        if (current) await eraseChannelData(tx, current, gone && lostSince(current, limit) ? null : cutoff);
+      });
     } catch (err) {
       console.error(`[youtube-retention] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
     }
@@ -78,10 +76,20 @@ async function eraseChannelData(exec: Executor, channel: Channel, before: Date |
     async (ids) => (await exec.delete(table).where(inArray(table.id, ids))).rowCount ?? 0,
   );
 
-  // First, while the comment logs can still tell which names came from YouTube.
-  const contactIds = await eraseIdentities(exec, channel, utc);
+  // last_message_at is app-clock, hence the plain Date.
+  const quiet = and(eq(conversations.channel_id, channel.id), before ? lt(conversations.last_message_at, before) : undefined);
+  const oldSends = and(eq(outboundDeliveries.channel_id, channel.id), older(outboundDeliveries.created_at));
+
+  // Includes contacts whose identity went in an earlier run while a thread or a send still held them.
+  const contactIds = new Set((await exec.select({ id: conversations.contact_id }).from(conversations).where(quiet)
+    .union(exec.select({ id: sql<string>`${outboundDeliveries.contact_id}` }).from(outboundDeliveries).where(and(oldSends, isNotNull(outboundDeliveries.contact_id))))).map((row) => row.id));
+  // Before the comment logs, which can still tell which names came from YouTube.
+  for (const id of await eraseIdentities(exec, channel, utc)) contactIds.add(id);
+  // Queued jobs quote the comment too, and nothing else removes those that ran out of attempts.
+  await exec.execute(sql`delete from graphile_worker._private_jobs where payload->>'channelId' = ${channel.id} and locked_at is null
+    ${before ? sql`and attempts >= max_attempts and created_at < ${before.toISOString()}::timestamptz` : sql``}`);
   await erase(messages, and(inArray(messages.conversation_id, threads), older(messages.created_at), before ? inArray(messages.status, [...PRUNABLE_STATUSES]) : undefined));
-  await erase(outboundDeliveries, and(eq(outboundDeliveries.channel_id, channel.id), older(outboundDeliveries.created_at), before ? inArray(outboundDeliveries.status, [...TERMINAL_DELIVERY_STATUSES]) : undefined));
+  await erase(outboundDeliveries, and(oldSends, before ? inArray(outboundDeliveries.status, [...TERMINAL_DELIVERY_STATUSES]) : undefined));
   await erase(pendingApprovals, and(eq(pendingApprovals.channel_id, channel.id), older(pendingApprovals.created_at), before ? ne(pendingApprovals.status, "pending") : undefined));
   await erase(aiGenerationLogs, and(inArray(aiGenerationLogs.conversation_id, threads), older(aiGenerationLogs.created_at)));
   await erase(webhookEvents, and(like(webhookEvents.event_key, `yt-comment:${channel.id}:%`), older(webhookEvents.received_at)));
@@ -91,9 +99,10 @@ async function eraseChannelData(exec: Executor, channel: Channel, before: Date |
     isNotNull(conversations.last_message_preview),
     notExists(db.select().from(commentLogs).where(eq(commentLogs.conversation_id, conversations.id))),
   ));
-  // last_message_at is app-clock, hence the plain Date.
-  await deleteEmptiedConversations(exec, and(eq(conversations.channel_id, channel.id), before ? lt(conversations.last_message_at, before) : undefined));
-  await eraseBareContacts(exec, channel.workspace_id, contactIds);
+  // A manual reply is recorded in its conversation once sent, so that one waits for it.
+  await deleteEmptiedConversations(exec, and(quiet, notExists(db.select().from(outboundDeliveries).where(and(
+    eq(outboundDeliveries.channel_id, channel.id), sql`${outboundDeliveries.payload}->>'conversationId' = ${conversations.id}::text`)))));
+  await eraseBareContacts(exec, channel.workspace_id, [...contactIds]);
 }
 
 /** Drop the YouTube identity of people with nothing recent or waiting, and the name YouTube gave them
@@ -128,17 +137,18 @@ async function eraseIdentities(exec: Executor, channel: Channel, utc: ReturnType
 }
 
 /** A contact stays when it holds anything else: details, consent, tags, sequences, broadcasts, another
- *  channel or a remaining conversation. */
+ *  channel, a remaining conversation or send, or a name the client typed (YouTube's is cleared by then). */
 async function eraseBareContacts(exec: Executor, workspaceId: string, ids: string[]): Promise<void> {
   for (let i = 0; i < ids.length; i += BATCH_SIZE) {
     await exec.delete(contacts).where(and(
       eq(contacts.workspace_id, workspaceId),
       inArray(contacts.id, ids.slice(i, i + BATCH_SIZE)),
+      isNull(contacts.display_name),
       isNull(contacts.email),
       isNull(contacts.phone),
       eq(contacts.is_subscribed, true),
       sql`${contacts.metadata} = '{}'::jsonb`,
-      ...[contactTags, sequenceEnrollments, broadcastRecipients, contactChannels, conversations].map((table) =>
+      ...[contactTags, sequenceEnrollments, broadcastRecipients, contactChannels, conversations, outboundDeliveries].map((table) =>
         notExists(db.select({ one: sql`1` }).from(table).where(eq(table.contact_id, contacts.id)))),
     ));
   }

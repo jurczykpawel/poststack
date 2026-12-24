@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { and, eq, inArray, like, sql } from "drizzle-orm";
+import type { JobHelpers } from "graphile-worker";
+import type { OutgoingCommentJob } from "@/lib/queue/types";
 import { workspaces, channels, contacts, contactChannels, contactTags, tags, conversations, messages, commentLogs, aiGenerationLogs, webhookEvents, outboundDeliveries, autoReplyRules, pendingApprovals, sequences, sequenceEnrollments } from "@/db/schema";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -242,6 +244,9 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
   afterAll(clean);
+  afterAll(async () => {
+    if (TEST_DB) await (await import("@/lib/queue/client")).closeQueue();
+  });
 
   const sweep = async () => (await import("@/lib/workers/cron")).cronTaskList["prune-old-messages"]();
 
@@ -270,7 +275,7 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
   const reply = (c: Commenter, status: "sent" | "held") => db.insert(messages)
     .values({ conversation_id: c.conversation, direction: "outbound", text: "our reply", status, created_at: c.created_at });
   const delivery = (c: Commenter, status: "sent" | "held") => db.insert(outboundDeliveries)
-    .values({ delivery_key: randomUUID(), workspace_id: c.workspace_id, channel_id: c.channel_id, task_name: "outgoing-comment", status, payload: { commentId: c.author }, created_at: c.created_at });
+    .values({ delivery_key: randomUUID(), workspace_id: c.workspace_id, channel_id: c.channel_id, contact_id: c.contact, task_name: "outgoing-comment", status, payload: { commentId: c.author }, created_at: c.created_at });
   const approval = (c: Commenter, status: "pending" | "approved") => db.insert(pendingApprovals).values({
     workspace_id: c.workspace_id, source: "ai_auto", conversation_id: c.conversation, contact_id: c.contact, channel_id: c.channel_id,
     recipient_platform_id: c.author, proposed_content: { comment: { text: "draft" } }, status, created_at: c.created_at,
@@ -457,5 +462,170 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     expect((await left(c)).logs).toBe(1);
     const row = await db.query.channels.findFirst({ where: eq(channels.id, YT) });
     expect(Date.now() - row!.needs_reauth_at!.getTime()).toBeLessThan(60_000);
+  });
+
+  it("keeps a contact whose only other data is a name typed by the client", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(31, { contact: { display_name: "Client Label" } });
+
+    await sweep();
+
+    expect((await left(c)).identities).toBe(0);
+    expect((await contactRow(c))?.display_name).toBe("Client Label");
+  });
+
+  describe("AI logs of a removed YouTube conversation", () => {
+    const aiLogs = () => db.$count(aiGenerationLogs, eq(aiGenerationLogs.workspace_id, YW));
+
+    it("go together with it when they are younger than the comment", async () => {
+      if (!TEST_DB) return;
+      const c = await commenter(31);
+      await db.update(aiGenerationLogs).set({ created_at: ago(10) }).where(eq(aiGenerationLogs.conversation_id, c.conversation));
+
+      await sweep();
+
+      expect(await conversationRow(c)).toBeUndefined();
+      expect(await aiLogs()).toBe(0);
+    });
+
+    it("go together with it under a shorter workspace retention, while Facebook logs stay", async () => {
+      if (!TEST_DB) return;
+      await db.update(workspaces).set({ message_retention_days: 7 }).where(eq(workspaces.id, YW));
+      const c = await commenter(10);
+      const facebook = await commenter(10, { channel: FB });
+      await db.update(aiGenerationLogs).set({ model: "fb" }).where(eq(aiGenerationLogs.conversation_id, facebook.conversation));
+
+      await sweep();
+
+      expect(await conversationRow(c)).toBeUndefined();
+      expect(await conversationRow(facebook)).toBeUndefined();
+      expect(await db.select({ model: aiGenerationLogs.model }).from(aiGenerationLogs).where(eq(aiGenerationLogs.workspace_id, YW))).toEqual([{ model: "fb" }]);
+    });
+  });
+
+  describe("a reply waiting for the channel to come back", () => {
+    const helpers = { job: { id: "held-reply", attempts: 1, max_attempts: 5 }, logger: { info() {} } } as unknown as JobHelpers;
+
+    /** Park a reply to `c` while the channel is down, run the daily job, reconnect, and replay it. */
+    async function parkSweepAndReplay(c: Commenter, payload: Partial<OutgoingCommentJob>) {
+      const { processOutgoingComment } = await import("@/lib/workers/outgoing-comment-worker");
+      const { markChannelHealthy } = await import("@/lib/channels/health");
+      const { drainChannel } = await import("@/lib/channels/drain");
+      const { YouTubeProvider } = await import("@/lib/platforms/youtube");
+      const send = vi.spyOn(YouTubeProvider.prototype, "sendComment").mockResolvedValue({ platformMessageId: "yt-reply" });
+      const key = payload.idempotencyKey!;
+      const row = () => db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, key) });
+      try {
+        await db.update(channels).set({ status: "needs_reauth", needs_reauth_at: ago(1) }).where(eq(channels.id, YT));
+        await processOutgoingComment({ channelId: YT, contactId: c.contact, commentId: `c-${c.author}`, text: "thanks", ...payload }, helpers);
+        await sweep();
+        const held = { delivery: (await row())?.status, contact: await contactRow(c), conversation: await conversationRow(c) };
+
+        await markChannelHealthy(YT);
+        await drainChannel(YT);
+        const jobs = await db.execute(sql`select payload from graphile_worker._private_jobs where key = ${`drain:${key}`}`);
+        for (const job of jobs.rows) await processOutgoingComment(job.payload as OutgoingCommentJob, helpers);
+        return { held, sends: send.mock.calls.length, delivery: (await row())?.status };
+      } finally {
+        send.mockRestore();
+        await db.execute(sql`delete from graphile_worker._private_jobs where payload->>'channelId' = ${YT}`);
+      }
+    }
+
+    it("goes out once after the approved reply's conversation is gone, and its contact goes 30 days later", async () => {
+      if (!TEST_DB) return;
+      const c = await commenter(31);
+      const [approved] = await approval(c, "approved").returning();
+
+      const result = await parkSweepAndReplay(c, { idempotencyKey: `approval:${approved.id}:comment` });
+
+      expect(result.held).toMatchObject({ delivery: "held", contact: { display_name: null }, conversation: undefined });
+      expect(result).toMatchObject({ sends: 1, delivery: "sent" });
+
+      await db.update(outboundDeliveries).set({ created_at: ago(31) }).where(eq(outboundDeliveries.channel_id, YT));
+      await sweep();
+      expect(await contactRow(c)).toBeUndefined();
+    });
+
+    it("keeps the conversation of a manual reply, which is recorded there once sent", async () => {
+      if (!TEST_DB) return;
+      const c = await commenter(31);
+
+      const result = await parkSweepAndReplay(c, {
+        idempotencyKey: `manual-reply:${c.author}`, workspaceId: YW, conversationId: c.conversation, manualReplyAt: c.created_at.toISOString(),
+      });
+
+      expect(result).toMatchObject({ held: { delivery: "held" }, sends: 1, delivery: "sent" });
+      expect(result.held.conversation?.last_message_preview).toBeNull();
+      expect(await db.query.messages.findFirst({ where: eq(messages.conversation_id, c.conversation) })).toMatchObject({ text: "thanks", status: "sent" });
+    });
+  });
+
+  it("changes nothing for a channel whose run fails halfway, finishes it on the next run, and still handles the others", async () => {
+    if (!TEST_DB) return;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const c = await commenter(31);
+    const neighbour = await commenter(31, { channel: YT_OTHER, workspace: OTHER });
+    const before = await left(c);
+    await db.execute(sql.raw(`
+      create function test_refuse_contact_delete() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$;
+      create trigger test_refuse_contact_delete before delete on contacts for each row when (old.id = '${c.contact}') execute function test_refuse_contact_delete();`));
+    try {
+      await sweep();
+    } finally {
+      await db.execute(sql.raw("drop trigger test_refuse_contact_delete on contacts; drop function test_refuse_contact_delete();"));
+      errors.mockRestore();
+    }
+
+    expect(await left(c)).toEqual(before);
+    expect((await conversationRow(c))?.last_message_preview).toBe("their words");
+    expect((await contactRow(c))?.display_name).toBe("Viewer Name");
+    expect(await left(neighbour)).toEqual(nothing);
+    expect(await contactRow(neighbour)).toBeUndefined();
+
+    await sweep();
+    expect(await left(c)).toEqual(nothing);
+    expect(await contactRow(c)).toBeUndefined();
+  });
+
+  describe("queued jobs that carry comment text", () => {
+    /** Queue an `ai-draft` job; `spent` = no attempts left, `locked` = being run right now. */
+    async function draftJob(label: string, channelId: string, days: number, state: { spent?: boolean; locked?: boolean } = {}) {
+      await db.execute(sql`select graphile_worker.add_job('ai-draft', ${JSON.stringify({ channelId, incomingText: label })}::json, max_attempts => 3)`);
+      await db.execute(sql`update graphile_worker._private_jobs set created_at = ${ago(days).toISOString()}::timestamptz,
+        attempts = ${state.spent ? 3 : 0}, locked_at = ${state.locked ? sql`now()` : sql`null`} where payload->>'incomingText' = ${label}`);
+    }
+    const queued = async () => (await db.execute(sql`select payload->>'incomingText' as label from graphile_worker._private_jobs
+      where payload->>'channelId' in (${YT}, ${YT_OTHER}, ${FB}) order by 1`)).rows.map((row) => row.label);
+    const clear = async () => {
+      if (TEST_DB) await db.execute(sql`delete from graphile_worker._private_jobs where payload->>'channelId' in (${YT}, ${YT_OTHER}, ${FB})`);
+    };
+    beforeEach(clear);
+    afterEach(clear);
+
+    it("are removed after 30 days once out of attempts, and kept while fresh, waiting, or of another platform", async () => {
+      if (!TEST_DB) return;
+      await draftJob("old spent", YT, 31, { spent: true });
+      await draftJob("old waiting", YT, 31);
+      await draftJob("fresh spent", YT, 29, { spent: true });
+      await draftJob("facebook old spent", FB, 31, { spent: true });
+
+      await sweep();
+
+      expect(await queued()).toEqual(["facebook old spent", "fresh spent", "old waiting"]);
+    });
+
+    it("are removed with a removed channel unless running, and kept for another channel", async () => {
+      if (!TEST_DB) return;
+      await db.update(channels).set({ deleted_at: ago(7), status: "disabled" }).where(eq(channels.id, YT));
+      await draftJob("spent", YT, 1, { spent: true });
+      await draftJob("waiting", YT, 1);
+      await draftJob("running", YT, 1, { locked: true });
+      await draftJob("neighbour spent", YT_OTHER, 1, { spent: true });
+
+      await sweep();
+
+      expect(await queued()).toEqual(["neighbour spent", "running"]);
+    });
   });
 });

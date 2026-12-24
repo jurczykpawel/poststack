@@ -146,6 +146,7 @@ export const conversations = pgTable("conversations", {
 	// conversation is parsed into the contact's matching field, then this clears. Null = not armed.
 	awaiting_capture: captureField("awaiting_capture"),
 }, (table) => [
+	index("conversations_contact_id_idx").on(table.contact_id),
 	// One thread per (channel, contact, type, ref). thread_ref is NOT NULL (default '') so DM threads
 	// dedup correctly — a NULL-bearing unique index would treat every DM row as distinct.
 	uniqueIndex("conversations_channel_id_contact_id_thread_key").using("btree", table.channel_id.asc().nullsLast(), table.contact_id.asc().nullsLast(), table.thread_type.asc().nullsLast(), table.thread_ref.asc().nullsLast()),
@@ -573,6 +574,7 @@ export const messageReactions = pgTable("message_reactions", {
 	emoji: text("emoji"),
 	created_at: timestamp("created_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => [
+	index("message_reactions_contact_id_idx").on(table.contact_id),
 	uniqueIndex("message_reactions_channel_contact_mid_key").using("btree", table.channel_id.asc().nullsLast(), table.contact_id.asc().nullsLast(), table.reacted_mid.asc().nullsLast()),
 	index("message_reactions_conversation_id_created_at_idx").using("btree", table.conversation_id.asc().nullsLast(), table.created_at.asc().nullsLast()),
 	index("message_reactions_workspace_id_created_at_idx").using("btree", table.workspace_id.asc().nullsLast(), table.created_at.asc().nullsLast()),
@@ -757,6 +759,7 @@ export const sequenceEnrollments = pgTable("sequence_enrollments", {
 	// Why the most recent step was skipped instead of sent (e.g. outside Meta's 24 h window); null when none was.
 	last_skip_reason: text("last_skip_reason"),
 }, (table) => [
+	index("sequence_enrollments_contact_id_idx").on(table.contact_id),
 	uniqueIndex("sequence_enrollments_sequence_id_contact_id_key").using("btree", table.sequence_id.asc().nullsLast(), table.contact_id.asc().nullsLast()),
 	// Supports the retention husk-prune NOT EXISTS guard, which looks up an active
 	// enrollment by (contact_id, channel_id). Partial on active rows — the only ones the guard
@@ -1039,6 +1042,7 @@ export const outboundDeliveries = pgTable("outbound_deliveries", {
 	// only updated_at column that lacked it, so a future update path can't silently stale it.
 	updated_at: timestamp("updated_at", { precision: 3, mode: 'date' }).defaultNow().$onUpdate(() => new Date()).notNull(),
 }, (table) => [
+	index("outbound_deliveries_contact_id_idx").on(table.contact_id),
 	uniqueIndex("outbound_deliveries_delivery_key_key").using("btree", table.delivery_key.asc().nullsLast()),
 	index("outbound_deliveries_channel_id_status_idx").using("btree", table.channel_id.asc().nullsLast(), table.status.asc().nullsLast()),
 	// Maintenance prunes scan by (status, updated_at) on the busiest table.
@@ -1098,6 +1102,12 @@ export const webhookEvents = pgTable("webhook_events", {
 	index("webhook_events_event_type_idx").using("btree", table.event_type.asc().nullsLast()),
 	index("webhook_events_platform_message_id_idx").using("btree", table.platform_message_id.asc().nullsLast()),
 	index("webhook_events_handling_status_idx").using("btree", table.handling_status.asc().nullsLast()),
+	// Without these, deleting a referenced row scans the whole log for each one.
+	index("webhook_events_contact_id_idx").on(table.contact_id),
+	index("webhook_events_conversation_id_idx").on(table.conversation_id),
+	index("webhook_events_message_id_idx").on(table.message_id),
+	index("webhook_events_comment_log_id_idx").on(table.comment_log_id),
+	index("webhook_events_outbound_delivery_id_idx").on(table.outbound_delivery_id),
 	foreignKey({
 			columns: [table.channel_id],
 			foreignColumns: [channels.id],
@@ -1150,6 +1160,8 @@ export const pendingApprovals = pgTable("pending_approvals", {
 	resolved_at: timestamp("resolved_at", { precision: 3, mode: 'date' }),
 	resolved_by: uuid("resolved_by"),
 }, (table) => [
+	index("pending_approvals_conversation_id_idx").on(table.conversation_id),
+	index("pending_approvals_contact_id_idx").on(table.contact_id),
     index("pending_approvals_inbound_message_id_idx").on(table.inbound_message_id),
     index("pending_approvals_inbound_comment_id_idx").on(table.inbound_comment_id),
     foreignKey({ columns: [table.inbound_message_id], foreignColumns: [messages.id], name: "pending_approvals_inbound_message_id_fkey" }).onDelete("set null"),
@@ -1203,6 +1215,7 @@ export const aiGenerationLogs = pgTable("ai_generation_logs", {
 	created_at: timestamp("created_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => [
 	index("ai_generation_logs_workspace_created_idx").using("btree", table.workspace_id.asc().nullsLast(), table.created_at.desc().nullsLast()),
+	index("ai_generation_logs_conversation_id_idx").on(table.conversation_id),
 	foreignKey({
 			columns: [table.workspace_id],
 			foreignColumns: [workspaces.id],
@@ -1255,6 +1268,7 @@ export const ruleCooldowns = pgTable("rule_cooldowns", {
 	contact_id: uuid("contact_id").notNull(),
 	expires_at: timestamp("expires_at", { precision: 3, mode: 'date' }).notNull(),
 }, (table) => [
+	index("rule_cooldowns_contact_id_idx").on(table.contact_id),
 	index("rule_cooldowns_expires_at_idx").using("btree", table.expires_at.asc().nullsLast()),
 	primaryKey({ columns: [table.rule_id, table.contact_id], name: "rule_cooldowns_pkey"}),
 	foreignKey({
@@ -1274,6 +1288,7 @@ export const ruleSendCounts = pgTable("rule_send_counts", {
 	contact_id: uuid("contact_id").notNull(),
 	count: integer().default(0).notNull(),
 }, (table) => [
+	index("rule_send_counts_contact_id_idx").on(table.contact_id),
 	primaryKey({ columns: [table.rule_id, table.contact_id], name: "rule_send_counts_pkey"}),
 	// Lifetime counters aren't pruned by TTL — without these FKs an erased contact's (or a
 	// deleted rule's) rows would linger forever. Cascade keeps erasure complete.

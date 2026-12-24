@@ -1,5 +1,5 @@
 {
-  "id": "beee35ca-a113-4590-8cf9-ee2b79d7d539",
+  "id": "cf6ce0bc-b431-4e42-b446-5d8c3c26909f",
   "prevId": "44b37b2e-3bed-462b-80d1-38b4d7334efa",
   "version": "7",
   "dialect": "postgresql",
@@ -258,6 +258,21 @@
               "expression": "created_at",
               "isExpression": false,
               "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ai_generation_logs_conversation_id_idx": {
+          "name": "ai_generation_logs_conversation_id_idx",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
               "nulls": "last"
             }
           ],
@@ -2848,6 +2863,21 @@
         }
       },
       "indexes": {
+        "conversations_contact_id_idx": {
+          "name": "conversations_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "conversations_channel_id_contact_id_thread_key": {
           "name": "conversations_channel_id_contact_id_thread_key",
           "columns": [
@@ -4891,6 +4921,21 @@
         }
       },
       "indexes": {
+        "message_reactions_contact_id_idx": {
+          "name": "message_reactions_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "message_reactions_channel_contact_mid_key": {
           "name": "message_reactions_channel_contact_mid_key",
           "columns": [
@@ -5601,6 +5646,21 @@
         }
       },
       "indexes": {
+        "outbound_deliveries_contact_id_idx": {
+          "name": "outbound_deliveries_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "outbound_deliveries_delivery_key_key": {
           "name": "outbound_deliveries_delivery_key_key",
           "columns": [
@@ -5808,6 +5868,36 @@
         }
       },
       "indexes": {
+        "pending_approvals_conversation_id_idx": {
+          "name": "pending_approvals_conversation_id_idx",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pending_approvals_contact_id_idx": {
+          "name": "pending_approvals_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "pending_approvals_inbound_message_id_idx": {
           "name": "pending_approvals_inbound_message_id_idx",
           "columns": [
@@ -7388,6 +7478,21 @@
         }
       },
       "indexes": {
+        "rule_cooldowns_contact_id_idx": {
+          "name": "rule_cooldowns_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "rule_cooldowns_expires_at_idx": {
           "name": "rule_cooldowns_expires_at_idx",
           "columns": [
@@ -7470,7 +7575,23 @@
           "default": 0
         }
       },
-      "indexes": {},
+      "indexes": {
+        "rule_send_counts_contact_id_idx": {
+          "name": "rule_send_counts_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "rule_send_counts_rule_id_fkey": {
           "name": "rule_send_counts_rule_id_fkey",
@@ -7591,6 +7712,21 @@
         }
       },
       "indexes": {
+        "sequence_enrollments_contact_id_idx": {
+          "name": "sequence_enrollments_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "sequence_enrollments_sequence_id_contact_id_key": {
           "name": "sequence_enrollments_sequence_id_contact_id_key",
           "columns": [
@@ -8616,6 +8752,81 @@
           "columns": [
             {
               "expression": "handling_status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_contact_id_idx": {
+          "name": "webhook_events_contact_id_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_conversation_id_idx": {
+          "name": "webhook_events_conversation_id_idx",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_message_id_idx": {
+          "name": "webhook_events_message_id_idx",
+          "columns": [
+            {
+              "expression": "message_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_comment_log_id_idx": {
+          "name": "webhook_events_comment_log_id_idx",
+          "columns": [
+            {
+              "expression": "comment_log_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "webhook_events_outbound_delivery_id_idx": {
+          "name": "webhook_events_outbound_delivery_id_idx",
+          "columns": [
+            {
+              "expression": "outbound_delivery_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

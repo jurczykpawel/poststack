@@ -1,1 +1,15 @@
 ALTER TABLE "channels" ADD COLUMN IF NOT EXISTS "needs_reauth_at" timestamp(3);
+CREATE INDEX IF NOT EXISTS "ai_generation_logs_conversation_id_idx" ON "ai_generation_logs" USING btree ("conversation_id");
+CREATE INDEX IF NOT EXISTS "conversations_contact_id_idx" ON "conversations" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "message_reactions_contact_id_idx" ON "message_reactions" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "outbound_deliveries_contact_id_idx" ON "outbound_deliveries" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "pending_approvals_conversation_id_idx" ON "pending_approvals" USING btree ("conversation_id");
+CREATE INDEX IF NOT EXISTS "pending_approvals_contact_id_idx" ON "pending_approvals" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "rule_cooldowns_contact_id_idx" ON "rule_cooldowns" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "rule_send_counts_contact_id_idx" ON "rule_send_counts" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "sequence_enrollments_contact_id_idx" ON "sequence_enrollments" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "webhook_events_contact_id_idx" ON "webhook_events" USING btree ("contact_id");
+CREATE INDEX IF NOT EXISTS "webhook_events_conversation_id_idx" ON "webhook_events" USING btree ("conversation_id");
+CREATE INDEX IF NOT EXISTS "webhook_events_message_id_idx" ON "webhook_events" USING btree ("message_id");
+CREATE INDEX IF NOT EXISTS "webhook_events_comment_log_id_idx" ON "webhook_events" USING btree ("comment_log_id");
+CREATE INDEX IF NOT EXISTS "webhook_events_outbound_delivery_id_idx" ON "webhook_events" USING btree ("outbound_delivery_id");
