@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError } from "@/lib/platforms/errors";
@@ -21,7 +21,7 @@ const RATE_LIMIT_MAX_REQUEUE = 10;
 const RATE_LIMIT_JITTER_CAP_MS = 30_000;
 
 /** A Drizzle db handle or an open transaction. */
-type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type DeliveryTaskName =
   | "outgoing-message"
@@ -64,17 +64,24 @@ export interface RunDeliveryArgs {
   /** Persist local sent-state in the SAME transaction that marks the delivery `sent` (closes the claim↔persist window). */
   onSent: (tx: Executor, platformMessageId: string | null) => Promise<void>;
   /**
-   * Park local state (e.g. an inbox `held` message row) when the channel is down. Optional.
+   * Park local state (e.g. an inbox `held` message row) when the channel is down, in the
+   * transaction that holds the delivery. Optional.
    * Return the parked message row id so the held ledger payload can point a drain replay back
    * at the same row.
    */
-  onHeld?: () => Promise<{ heldMessageId?: string } | void>;
+  onHeld?: (tx: Executor) => Promise<{ heldMessageId?: string } | void>;
   /** The Inbox destination when an approved private reply originated on a comment thread. */
   dmConversationId?: string;
 }
 
 /** A delivery in one of these states may be (re)attempted; others are terminal. */
-const REATTEMPTABLE: ReadonlySet<string> = new Set(["pending", "failed", "held"]);
+const REATTEMPTABLE = ["pending", "failed", "held"] as const;
+
+/** graphile-worker treats a job locked this long as abandoned, so a claim that old has no running sender. */
+const ABANDONED_CLAIM_MS = 4 * 3_600_000;
+
+/** When a job that found another one sending its delivery looks at the outcome again. */
+const RECHECK_DELAY_MS = 60_000;
 
 function isAmbiguousSendError(error: unknown): error is Error {
   if (!(error instanceof Error)) return false;
@@ -107,27 +114,41 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   // drain can re-dispatch the exact operation later, and run the worker's local park
   // (e.g. an inbox `held` row). The stored payload pins `idempotencyKey` to this delivery key
   // (so the replay reuses this very row) and points back at the parked local row.
-  const markHeld = async (workspaceId: string, lastError: string | null) => {
-    const held = await onHeld?.();
-    const heldPayload = {
-      ...payload,
-      idempotencyKey: deliveryKey,
-      ...(held && held.heldMessageId ? { heldMessageId: held.heldMessageId } : {}),
-    };
-    await db.transaction(async (tx) => {
+  const markHeld = async (workspaceId: string, lastError: string | null): Promise<boolean> => {
+    const heldPayload: Record<string, unknown> = { ...payload, idempotencyKey: deliveryKey };
+    const parked = await db.transaction(async (tx) => {
       const state = { status: "held" as const, payload: heldPayload, last_error: lastError };
-      await tx.insert(outboundDeliveries).values({
+      // Another job's send in progress (or finished) is not ours to park.
+      const [row] = await tx.insert(outboundDeliveries).values({
         ...state, delivery_key: deliveryKey, workspace_id: workspaceId, channel_id: channelId,
         contact_id: contactId, task_name: taskName, attempts: 1,
-      }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { ...state, updated_at: new Date() } });
+      }).onConflictDoUpdate({
+        target: outboundDeliveries.delivery_key, set: { ...state, updated_at: new Date() },
+        setWhere: or(inArray(outboundDeliveries.status, [...REATTEMPTABLE]),
+          and(eq(outboundDeliveries.status, "sending"), sql`${outboundDeliveries.payload}->>'claimJobId' = ${helpers.job?.id ?? null}`)),
+      }).returning({ id: outboundDeliveries.id });
+      if (!row) return false;
+      const held = await onHeld?.(tx);
+      if (held?.heldMessageId) {
+        await tx.update(outboundDeliveries).set({ payload: { ...heldPayload, heldMessageId: held.heldMessageId } }).where(eq(outboundDeliveries.id, row.id));
+      }
       const conversationId = args.dmConversationId ?? payload.conversationId;
       if (approvalId && typeof payload.heldMessageId === "string" && typeof conversationId === "string") {
         await tx.update(messages).set({ status: "held", failure_reason: null })
           .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, conversationId)));
       }
+      return true;
     });
     // The send is parked awaiting a drain — surface it (throttled per channel).
-    await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    if (parked) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    return parked;
+  };
+
+  // The other job may still fail, and the repeated request leaves it no retry of its own.
+  const checkBackLater = async (): Promise<DeliveryResult> => {
+    await addJob(taskName as TaskName, payload as unknown as TaskPayloadMap[TaskName], { jobKey: `recheck:${deliveryKey}`, delayMs: RECHECK_DELAY_MS });
+    helpers.logger.info(`delivery ${deliveryKey} is being sent by another job — checking back later`);
+    return "skipped_duplicate";
   };
 
   // 1. Reconcile any prior delivery for this key before doing any work.
@@ -140,6 +161,10 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       return "skipped_duplicate";
     }
     if (prior.status === "sending") {
+      const claimedBy = (prior.payload as Record<string, unknown> | null)?.claimJobId;
+      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < ABANDONED_CLAIM_MS) {
+        return checkBackLater();
+      }
       // A previous attempt committed `sending` then died before recording the outcome.
       // We cannot tell whether the provider accepted it; re-sending risks a duplicate to a
       // real recipient. Record the ambiguity and stop (at-most-once across the boundary).
@@ -151,10 +176,16 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       return "skipped_unknown";
     }
     const failedApproval = approvalId && prior.status === "failed" && (prior.payload as Record<string, unknown>).failedMessageId;
-    if (!REATTEMPTABLE.has(prior.status) || failedApproval) {
+    if (!(REATTEMPTABLE as readonly string[]).includes(prior.status) || failedApproval) {
       // A failed approval must be returned to pending by an explicit retry.
       helpers.logger.info(`delivery ${deliveryKey} terminal (${prior.status}) — skipping`);
       return "skipped_terminal";
+    }
+    // Continue on the parked inbox row, so the thread keeps one entry whoever sends it.
+    const parkedAs = (prior.payload as Record<string, unknown> | null)?.heldMessageId;
+    if (parkedAs && payload.heldMessageId !== parkedAs) {
+      await addJob(taskName as TaskName, { ...payload, heldMessageId: parkedAs } as unknown as TaskPayloadMap[TaskName], { jobKey: `recheck:${deliveryKey}` });
+      return "skipped_duplicate";
     }
     // pending / failed / held → fall through and (re)attempt.
   }
@@ -197,14 +228,16 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   }
   const blockedByPause = channel.status === "paused" && !allowWhenPaused;
   if (channel.status === "needs_reauth" || blockedByPause) {
-    await markHeld(channel.workspace_id, null);
+    if (!await markHeld(channel.workspace_id, null)) return checkBackLater();
     helpers.logger.info(`channel ${channelId} ${channel.status} — delivery ${deliveryKey} held`);
     return "held";
   }
 
   // 3. Claim the work: commit `sending` BEFORE the provider call so a crash leaves a
-  //    recoverable record (the reconcile in step 1 catches it on retry).
-  await db
+  //    recoverable record (the reconcile in step 1 catches it on retry). The status condition
+  //    makes the claim exclusive: of several jobs for one key only one gets a row back.
+  const claimPayload = { ...payload, claimJobId: helpers.job?.id };
+  const claimed = await db
     .insert(outboundDeliveries)
     .values({
       delivery_key: deliveryKey,
@@ -212,14 +245,20 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       channel_id: channelId,
       contact_id: contactId,
       task_name: taskName,
-      payload,
+      payload: claimPayload,
       status: "sending",
       attempts: 1,
+      updated_at: new Date(), // the claim's age is read against this clock, not the database's
     })
     .onConflictDoUpdate({
       target: outboundDeliveries.delivery_key,
-      set: { status: "sending", attempts: sql`${outboundDeliveries.attempts} + 1`, payload, updated_at: new Date() },
-    });
+      set: { status: "sending", attempts: sql`${outboundDeliveries.attempts} + 1`, payload: claimPayload, updated_at: new Date() },
+      setWhere: inArray(outboundDeliveries.status, [...REATTEMPTABLE]),
+    })
+    .returning({ id: outboundDeliveries.id });
+  if (claimed.length === 0) {
+    return checkBackLater();
+  }
 
   // 4. Send via the provider.
   let platformMessageId: string | null = null;

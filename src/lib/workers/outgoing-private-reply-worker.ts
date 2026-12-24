@@ -8,7 +8,7 @@ import { decryptChannelToken } from "@/lib/channels/tokens";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { getProvider } from "@/lib/platforms/registry";
 import { ensureConversation, DM_THREAD } from "./resolve-contact";
-import { runDelivery, type DeliveryChannel } from "./delivery";
+import { runDelivery, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Send a private reply to a comment (comment-to-DM, addressed by comment_id). Works for
@@ -49,9 +49,9 @@ export async function processOutgoingPrivateReply(
   // record the message there. Falls back to the incoming conversation if resolution isn't possible.
   const dmConversationId = await resolveDmThread(channelId, contactId, conversationId);
 
-  const persistHeld = async () => {
+  const persistHeld = async (tx: Executor) => {
     if (heldMessageId) return { heldMessageId };
-    const [m] = await db
+    const [m] = await tx
       .insert(messages)
       .values({
         conversation_id: dmConversationId,

@@ -10,7 +10,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { runDelivery, type DeliveryChannel } from "./delivery";
+import { runDelivery, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -83,9 +83,9 @@ export async function processOutgoingMessage(
   // Park the outbound as `held` — awaiting drain, NOT `failed`. On drain
   // (heldMessageId set) the row already exists, so re-parking is a no-op; return the
   // existing/created row id so the ledger can point a drain replay back at it.
-  const persistHeld = async () => {
+  const persistHeld = async (tx: Executor) => {
     if (heldMessageId) return { heldMessageId };
-    const [m] = await db
+    const [m] = await tx
       .insert(messages)
       .values({
         conversation_id: conversationId,

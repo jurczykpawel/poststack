@@ -1,6 +1,7 @@
 import recordedWebhook from "../../../tests/fixtures/webhook-consumer.json";
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
+import { createHash } from "crypto";
 
 // Mock the network/crypto boundary; the DB is real.
 const provider = {
@@ -15,7 +16,12 @@ const provider = {
   getUserProfile: vi.fn(async () => ({ name: "Jan Testowy", profilePicture: "https://x/a.jpg" })),
   refreshToken: vi.fn(async (t: unknown) => t),
 };
-vi.mock("@/lib/platforms/registry", () => ({ getProvider: () => provider }));
+vi.mock("@/lib/platforms/registry", async (orig) => {
+  const actual = await orig<typeof import("@/lib/platforms/registry")>();
+  // The API routes ask a provider what its platform can do; that part stays real.
+  const inbound = { inboundCapabilities: () => actual.getProvider("facebook").inboundCapabilities() };
+  return { ...actual, getProvider: () => Object.assign(provider, inbound) };
+});
 // decryptTokens is a vi.fn so a test can make it throw (a corrupt token / rotated key); the
 // channel-token wrapper that the workers use is NOT mocked, so it maps that throw to a re-auth.
 const decryptTokens = vi.fn(() => ({ access_token: "x" }));
@@ -1408,6 +1414,328 @@ describe("outbound delivery state machine", () => {
     );
     expect(provider.sendPrivateReply).not.toHaveBeenCalled();
     expect((await delivery("d-pr"))?.status).toBe("unknown");
+  });
+
+  const reply = (key: string, jobId: string) =>
+    w.processOutgoingMessage(
+      { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, isManual: true, idempotencyKey: key } as never,
+      { logger: { info: () => {} }, job: { id: jobId, attempts: 1, max_attempts: 3 } } as never,
+    );
+  const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
+  // Holds every job between its first ledger read and its claim until all `count` jobs got there.
+  const lineUpBeforeClaim = (count: number) => {
+    const find = db.query.channels.findFirst.bind(db.query.channels);
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    return vi.spyOn(db.query.channels, "findFirst").mockImplementation(((query: never) => {
+      if (++arrived === count) release();
+      return gate.then(() => find(query));
+    }) as never);
+  };
+  // The first provider call stays open until the test settles it.
+  const slowSend = () => {
+    let entered!: () => void;
+    let accept!: () => void;
+    let refuse!: (error: Error) => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    provider.sendMessage.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      accept = () => resolve({ platformMessageId: "PMID-SLOW" });
+      refuse = reject;
+      entered();
+    }));
+    return { started, accept: () => accept(), refuse: (error: Error) => refuse(error) };
+  };
+
+  it("sends once per key when two jobs for each of 80 keys run side by side", async () => {
+    if (!TEST_DB) return;
+    let sends = 0;
+    provider.sendMessage.mockImplementation(async () => ({ platformMessageId: `PAR-${++sends}` }));
+    const spy = lineUpBeforeClaim(160);
+    try {
+      const results = await Promise.allSettled(Array.from({ length: 80 }, (_, i) => [reply(`par-${i}`, `a${i}`), reply(`par-${i}`, `b${i}`)]).flat());
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(provider.sendMessage).toHaveBeenCalledTimes(80);
+    const rows = await db.query.outboundDeliveries.findMany({ where: eq(s.outboundDeliveries.channel_id, CH) });
+    expect(rows.filter((row) => row.status === "sent")).toHaveLength(80);
+    expect(await thread()).toHaveLength(80);
+  });
+
+  it("leaves another job's send in progress alone", async () => {
+    if (!TEST_DB) return;
+    const send = slowSend();
+    const first = reply("slow", "one");
+    await send.started;
+    await reply("slow", "two");
+    expect((await delivery("slow"))?.status).toBe("sending");
+    send.accept();
+    await first;
+    expect((await delivery("slow"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once after a transient error although another job came in meanwhile", async () => {
+    if (!TEST_DB) return;
+    const send = slowSend();
+    const first = reply("blip", "one").catch((e: Error) => e.message);
+    await send.started;
+    await reply("blip", "two");
+    send.refuse(new Error("network blip"));
+    expect(await first).toBe("network blip");
+    await reply("blip", "one");
+    expect((await delivery("blip"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["the job that claimed it comes back", "one", 0],
+    ["another job finds a claim too old to be running", "two", 5 * 3_600_000],
+  ])("marks an interrupted send unknown when %s", async (_case, jobId, age) => {
+    if (!TEST_DB) return;
+    await db.insert(s.outboundDeliveries).values({
+      delivery_key: "dead", workspace_id: WS, channel_id: CH, task_name: "outgoing-message",
+      payload: { claimJobId: "one" }, status: "sending", attempts: 1, updated_at: new Date(Date.now() - age),
+    });
+    await reply("dead", jobId);
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await delivery("dead"))?.status).toBe("unknown");
+  });
+
+  it("releases a held delivery once when two jobs pick it up together", async () => {
+    if (!TEST_DB) return;
+    await seedDelivery("held-twice", "outgoing-message", "held");
+    const spy = lineUpBeforeClaim(2);
+    try {
+      await Promise.all([reply("held-twice", "one"), reply("held-twice", "two")]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await delivery("held-twice"))?.status).toBe("sent");
+    expect(await thread()).toHaveLength(1);
+  });
+
+  // Runs every job that is due, the way the worker process would; `dueNow` first moves delayed jobs up.
+  const runQueue = async (dueNow = false) => {
+    if (dueNow) await db.execute(sql`update graphile_worker._private_jobs set run_at = now() where locked_at is null`);
+    const { runOnce } = await import("graphile-worker");
+    await runOnce({ connectionString: TEST_DB!, taskList: { "outgoing-message": w.processOutgoingMessage as never } });
+  };
+  const recheckDelaySeconds = async (key: string) => {
+    const r = await db.execute(sql`select extract(epoch from run_at - now())::int as s from graphile_worker.jobs where key = ${`recheck:${key}`}`);
+    return (r.rows[0] as { s: number } | undefined)?.s;
+  };
+
+  describe("a repeated request", () => {
+    const RAW = "sk_live_recheck_manual_reply_key_0123456";
+    const post = async () => {
+      const { POST } = await import("@/server/handlers/v1/conversations/[conversationId]/messages/route");
+      const res = await POST(new Request(`http://x/api/v1/conversations/${CONV}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${RAW}`, "content-type": "application/json", "Idempotency-Key": "again" },
+        body: JSON.stringify({ text: "hi" }),
+      }), { params: Promise.resolve({ conversationId: CONV }) });
+      expect(res.status).toBe(201);
+    };
+    const row = async () => (await db.query.outboundDeliveries.findMany({ where: eq(s.outboundDeliveries.channel_id, CH) }))[0];
+
+    beforeEach(async () => {
+      if (!TEST_DB) return;
+      // This file stubs encryption; the licence token has to survive being stored.
+      const stored = vi.spyOn(await import("@/lib/crypto"), "encryptString").mockImplementation((value: string) => value);
+      await (await import("@/lib/license/__fixtures__/license-instance")).licenseInstance();
+      stored.mockRestore();
+      await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+      await db.insert(s.apiKeys).values({ workspace_id: WS, name: "k", key_hash: createHash("sha256").update(RAW).digest("hex"), key_prefix: "sk_live_rech" });
+    });
+    afterEach(async () => {
+      if (TEST_DB) await db.delete(s.instanceLicense);
+    });
+
+    const setChannel = (status: "active" | "needs_reauth" | "paused") => db.update(s.channels).set({ status }).where(eq(s.channels.id, CH));
+
+    it.each([
+      ["active again without a drain", "active"],
+      ["paused, as a person is repeating it", "paused"],
+    ] as const)("sends a parked reply once when the channel is %s", async (_case, status) => {
+      if (!TEST_DB) return;
+      await setChannel("needs_reauth");
+      await post();
+      await runQueue();
+      expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+      await setChannel(status);
+      await post();
+      await runQueue();
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+    });
+
+    // Leaves the first job inside the provider call after a second request has been worked off.
+    const repeatMidSend = async () => {
+      const send = slowSend();
+      await post();
+      const first = runQueue();
+      await send.started;
+      await post();
+      await runQueue();
+      const key = (await row()).delivery_key;
+      expect(await recheckDelaySeconds(key)).toBeGreaterThan(50);
+      return { send, first };
+    };
+
+    it("sends the reply later when the first send fails", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      send.refuse(new Error("network blip"));
+      await first;
+      await runQueue(true);
+      expect((await row()).status).toBe("sent");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+      expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+    });
+
+    it("ends without sending when the first send succeeds", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      send.accept();
+      await first;
+      await runQueue(true);
+      expect((await row()).status).toBe("sent");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      expect(await thread()).toHaveLength(1);
+      expect(await jobCount("outgoing-message")).toBe(0);
+    });
+
+    it("marks the reply unknown, without sending again, when the first send never returns", async () => {
+      if (!TEST_DB) return;
+      const { send, first } = await repeatMidSend();
+      await db.execute(sql`update outbound_deliveries set updated_at = updated_at - interval '5 hours'`);
+      await runQueue(true);
+      expect((await row()).status).toBe("unknown");
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      send.refuse(new Error("test over"));
+      await first;
+    });
+  });
+
+  // A job that read the ledger before the claim and finds the channel down afterwards.
+  it.each([
+    ["is in progress", false, "sending"],
+    ["has finished", true, "sent"],
+  ])("does not park a delivery whose send by another job %s", async (_case, finishFirst, status) => {
+    if (!TEST_DB) return;
+    const find = db.query.channels.findFirst.bind(db.query.channels);
+    let reached!: () => void;
+    let release!: () => void;
+    const atGate = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(db.query.channels, "findFirst").mockImplementationOnce(((query: never) => {
+      reached();
+      return gate.then(() => find(query));
+    }) as never);
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+    const send = slowSend();
+    const late = reply("park", "late");
+    await atGate;
+    const first = reply("park", "one");
+    await send.started;
+    if (finishFirst) {
+      send.accept();
+      await first;
+    }
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    release();
+    await late;
+    spy.mockRestore();
+    expect((await delivery("park"))?.status).toBe(status);
+    expect((await thread()).filter((m) => m.status === "held")).toEqual([]);
+    expect(alerts).not.toHaveBeenCalled();
+    expect(await recheckDelaySeconds("park")).toBeGreaterThan(50);
+
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue(true);
+    send.accept();
+    await first;
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+    alerts.mockRestore();
+  });
+
+  it("parks its own send on a dead token and the drain sends it once", async () => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValueOnce(new TokenInvalidError("dead"));
+    await reply("own-token", "one");
+    expect((await delivery("own-token"))?.status).toBe("held");
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue(true);
+    expect((await delivery("own-token"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+  });
+
+  it("leaves a parked inbox row to the drain when another job finds it", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await reply("parked", "one");
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    await reply("parked", "two");
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+  });
+
+  it("keeps one inbox entry when the drained send fails and another job for the key runs", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await reply("drained", "one");
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue();
+    expect((await delivery("drained"))?.status).toBe("failed");
+    await reply("drained", "two");
+    await runQueue();
+    expect((await delivery("drained"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2); // the refused attempt and one send
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+  });
+
+  it("keeps an automated reply parked, with no job left over, while the channel is paused", async () => {
+    if (!TEST_DB) return;
+    const automated = () => w.processOutgoingMessage(
+      { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: "auto" } as never,
+      helpers,
+    );
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await automated();
+    await db.update(s.channels).set({ status: "paused" }).where(eq(s.channels.id, CH));
+    await automated();
+    await runQueue();
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await delivery("auto"))?.status).toBe("held");
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+    expect(await jobCount("outgoing-message")).toBe(0);
+  });
+
+  // The age of a claim must not depend on the time zone the database runs in.
+  it("treats a fresh claim as fresh when the database runs behind UTC", async () => {
+    if (!TEST_DB) return;
+    await db.execute(sql`alter table outbound_deliveries alter column updated_at set default (now() at time zone 'America/New_York')`);
+    try {
+      const send = slowSend();
+      const first = reply("tz", "one");
+      await send.started;
+      await reply("tz", "two");
+      expect((await delivery("tz"))?.status).toBe("sending");
+      send.accept();
+      await first;
+    } finally {
+      await db.execute(sql`alter table outbound_deliveries alter column updated_at set default now()`);
+    }
   });
 
   // if the token-invalid handler's own park bookkeeping fails, the delivery must NOT
