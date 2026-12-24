@@ -93,13 +93,48 @@ function isAmbiguousSendError(error: unknown): error is Error {
 
 /** Why a delivery never went out, for the inbox entry: the ledger's last_error (recorded for every
  *  failure {@link runDelivery} classifies), else the thrown error (e.g. no ledger write happened). */
-export async function deliveryFailureReason(deliveryKey: string, thrown?: unknown): Promise<string | null> {
+async function deliveryFailureReason(deliveryKey: string, thrown?: unknown): Promise<string | null> {
   const ledger = await db.query.outboundDeliveries.findFirst({
     where: eq(outboundDeliveries.delivery_key, deliveryKey),
     columns: { last_error: true },
   });
   const detail = ledger?.last_error ?? (thrown ? publicErrorText(thrown) : null);
   return detail ? truncateCodePoints(redactSecrets(detail), 500) : null;
+}
+
+/**
+ * A person's reply that never goes out stays in the thread as one `failed` entry. The ledger
+ * remembers that entry, so sending the same key again works on it instead of adding another.
+ */
+export async function recordFailedReply({ deliveryKey, taskName, workspaceId, payload, entry, thrown }: {
+  deliveryKey: string;
+  taskName: DeliveryTaskName;
+  workspaceId: string;
+  payload: { channelId: string; contactId?: string; conversationId?: string; heldMessageId?: string };
+  entry: Pick<typeof messages.$inferInsert, "text" | "attachments" | "sent_by_user_id">;
+  thrown?: unknown;
+}): Promise<void> {
+  const failure = { status: "failed" as const, failure_reason: await deliveryFailureReason(deliveryKey, thrown) };
+  const conversationId = payload.conversationId!;
+  await db.transaction(async (tx) => {
+    const ledger = await tx.query.outboundDeliveries.findFirst({
+      where: eq(outboundDeliveries.delivery_key, deliveryKey),
+      columns: { payload: true },
+    });
+    // The entry may have been parked during this very attempt, so the job does not name it yet.
+    const entryId = payload.heldMessageId ?? (ledger?.payload as { heldMessageId?: string } | null)?.heldMessageId;
+    if (entryId) {
+      await tx.update(messages).set(failure).where(and(eq(messages.id, entryId), eq(messages.conversation_id, conversationId)));
+      return;
+    }
+    const [m] = await tx.insert(messages).values({ ...entry, ...failure, conversation_id: conversationId, direction: "outbound" })
+      .returning({ id: messages.id });
+    const linked = { ...payload, heldMessageId: m.id };
+    await tx.insert(outboundDeliveries).values({
+      delivery_key: deliveryKey, workspace_id: workspaceId, channel_id: payload.channelId, contact_id: payload.contactId,
+      task_name: taskName, status: "failed", payload: linked,
+    }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { payload: linked } });
+  });
 }
 
 /**
