@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Inbox: an approved or automatically sent reply to a comment that is no longer stored, such as an old YouTube comment, now appears in the conversation, and an empty YouTube comment thread no longer suggests starting a direct message.
+- Queue: a scheduled or held post whose channel was removed no longer offers "Publish now"; "Cancel post" stays.
 
 ## [0.27.20] - 2026-12-24
 

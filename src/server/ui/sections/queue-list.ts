@@ -72,7 +72,7 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
   return html`<span class="q-act">
     ${review
       ? html`<span class="q-pn"><a class="btn btn-secondary btn-sm" href="/queue/${r.id}/confirm" hx-boost="false">Review TikTok settings</a></span>`
-      : html`<span class="q-pn">${actionForm(r.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-ghost btn-sm" })}</span>`}
+      : r.channelRemoved ? "" : html`<span class="q-pn">${actionForm(r.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-ghost btn-sm" })}</span>`}
     <details class="q-menu" x-data @click.outside="$el.open = false" @keydown.escape="$el.open = false">
       <summary class="btn-ic" aria-label="More actions" title="More actions">${icon("dots", "ico", 16)}</summary>
       <div class="q-menu-pop">
@@ -187,7 +187,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
         ${editable ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
-          ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
+          ${editable && !channel.deleted_at ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
           ${post.status === "failed" && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
           ${isPending(post.status) || post.status === "failed" || post.status === "unknown" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>
