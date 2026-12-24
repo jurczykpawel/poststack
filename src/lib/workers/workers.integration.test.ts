@@ -1222,6 +1222,72 @@ describe("outgoing-message worker", () => {
     expect(failed.length).toBe(0);
   });
 
+  describe("a manual reply that never goes out", () => {
+    const final = { logger: { info: () => {} }, job: { id: "j", attempts: 8, max_attempts: 8 } } as never;
+    const manual = () => job({ idempotencyKey: "d-again", isManual: true });
+    const run = (payload: object = manual()) => w.processOutgoingMessage(payload as never, final);
+    const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
+    const entries = async () => (await thread()).map((m) => [m.id, m.status, m.failure_reason]);
+    const setChannel = (status: "active" | "needs_reauth" | "disabled") =>
+      db.update(s.channels).set({ status }).where(eq(s.channels.id, CH));
+    /** The same key sent again re-queues itself on the recorded entry; that job is run here. */
+    const again = async () => {
+      await run();
+      const queued = await db.execute(sql`select payload from graphile_worker._private_jobs where key = 'recheck:d-again'`);
+      await db.execute(sql`truncate table graphile_worker._private_jobs cascade`);
+      const [next] = queued.rows as { payload: object }[];
+      if (next) await run(next.payload);
+    };
+    const fail = async () => {
+      provider.sendMessage.mockRejectedValueOnce(new Error("first reason"));
+      await expect(run()).rejects.toThrow("first reason");
+      return (await thread())[0]!.id;
+    };
+
+    it("turns the failed entry into the sent one when sent again", async () => {
+      if (!TEST_DB) return;
+      const id = await fail();
+      await again();
+      expect(await entries()).toEqual([[id, "sent", null]]);
+    });
+
+    it("keeps one failed entry with the new reason when it fails again", async () => {
+      if (!TEST_DB) return;
+      const id = await fail();
+      provider.sendMessage.mockRejectedValueOnce(new Error("second reason"));
+      await expect(again()).rejects.toThrow("second reason");
+      expect(await entries()).toEqual([[id, "failed", "second reason"]]);
+    });
+
+    it("keeps one entry when the channel was disabled before the first attempt", async () => {
+      if (!TEST_DB) return;
+      await setChannel("disabled");
+      await expect(run()).rejects.toThrow("disabled");
+      const [{ id }] = await thread();
+      await expect(again()).rejects.toThrow("disabled");
+      expect((await entries()).map(([entry, status]) => [entry, status])).toEqual([[id, "failed"]]);
+      await setChannel("active");
+      await again();
+      expect(await entries()).toEqual([[id, "sent", null]]);
+    });
+
+    it("shows the failed entry as held when the channel holds the repeated reply", async () => {
+      if (!TEST_DB) return;
+      const id = await fail();
+      await setChannel("needs_reauth");
+      await again();
+      expect(await entries()).toEqual([[id, "held", null]]);
+    });
+
+    it("keeps one failed entry when the channel state cannot be saved after holding", async () => {
+      if (!TEST_DB) return;
+      provider.sendMessage.mockRejectedValueOnce(new TokenInvalidError("dead token"));
+      health.markChannelNeedsReauth.mockRejectedValueOnce(new Error("database down"));
+      await expect(run()).rejects.toThrow("database down");
+      expect((await thread()).map((m) => [m.status, m.failure_reason])).toEqual([["failed", "dead token"]]);
+    });
+  });
+
   it("does not add a failed row for an automated reply dropped by policy", async () => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new MessagingPolicyError("outside the allowed messaging window"));
@@ -1859,6 +1925,19 @@ describe("outgoing-comment worker", () => {
     // the posted comment's id is captured on the delivery ledger (reliably populated).
     const del = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "d-cmt-out") });
     expect(del?.platform_message_id).toBe("CMT-PMID");
+  });
+  it("keeps one failed entry when the channel state cannot be saved after holding", async () => {
+    if (!TEST_DB) return;
+    provider.sendComment.mockRejectedValueOnce(new TokenInvalidError("dead token"));
+    health.markChannelNeedsReauth.mockRejectedValueOnce(new Error("database down"));
+    const job = {
+      workspaceId: WS, channelId: CH, contactId: CONTACT, conversationId: CONV, commentId: "cmt-twice", text: "thanks",
+      manualReplyAt: new Date().toISOString(), idempotencyKey: "d-comment-twice",
+    };
+    const final = { logger: { info: () => {} }, job: { id: "j", attempts: 8, max_attempts: 8 } } as never;
+    await expect(w.processOutgoingComment(job as never, final)).rejects.toThrow("database down");
+    const thread = await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
+    expect(thread.map((m) => [m.status, m.failure_reason])).toEqual([["failed", "dead token"]]);
   });
 });
 

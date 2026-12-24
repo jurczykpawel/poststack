@@ -9,7 +9,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { runDelivery, deliveryFailureReason, type DeliveryChannel, type Executor } from "./delivery";
+import { runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -37,7 +37,7 @@ export async function processOutgoingMessage(
   // inside the window anyway. Read the conversation's window anchor (`last_inbound_at`) at send time.
   const conv = await db.query.conversations.findFirst({
     where: eq(conversations.id, conversationId),
-    columns: { platform: true, thread_type: true, last_inbound_at: true, thread_ref: true, subject: true },
+    columns: { workspace_id: true, platform: true, thread_type: true, last_inbound_at: true, thread_ref: true, subject: true },
   });
   const useHumanAgentTag =
     isHumanReply &&
@@ -79,11 +79,15 @@ export async function processOutgoingMessage(
     }
   }
 
-  // Park the outbound as `held` — awaiting drain, NOT `failed`. On drain
-  // (heldMessageId set) the row already exists, so re-parking is a no-op; return the
-  // existing/created row id so the ledger can point a drain replay back at it.
+  // Park the outbound as `held` — awaiting drain, NOT `failed`. A repeat or a drain
+  // (heldMessageId set) parks the entry it already has; return the existing/created row id so
+  // the ledger can point a drain replay back at it.
   const persistHeld = async (tx: Executor) => {
-    if (heldMessageId) return { heldMessageId };
+    if (heldMessageId) {
+      await tx.update(messages).set({ status: "held", failure_reason: null })
+        .where(and(eq(messages.id, heldMessageId), eq(messages.conversation_id, conversationId)));
+      return { heldMessageId };
+    }
     const [m] = await tx
       .insert(messages)
       .values({
@@ -102,21 +106,10 @@ export async function processOutgoingMessage(
   // as `failed`, so the operator sees it did not reach the contact — and an API client sees why
   // (MSGFAIL1).
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
-  const recordFailed = async (thrown?: unknown) => {
-    const failure_reason = await deliveryFailureReason(deliveryKey, thrown);
-    if (heldMessageId) await db.update(messages).set({ status: "failed", failure_reason }).where(eq(messages.id, heldMessageId));
-    else {
-      await db.insert(messages).values({
-        conversation_id: conversationId,
-        direction: "outbound",
-        text: content.text ?? null,
-        attachments: normalizeOutgoingAttachments(content),
-        status: "failed",
-        failure_reason,
-        sent_by_user_id: sentByUserId ?? null,
-      });
-    }
-  };
+  const recordFailed = (thrown?: unknown) => recordFailedReply({
+    deliveryKey, taskName: "outgoing-message", workspaceId: conv!.workspace_id, payload, thrown,
+    entry: { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null },
+  });
 
   const outcome = await runDelivery({
     deliveryKey,

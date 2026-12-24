@@ -1,12 +1,11 @@
 import type { JobHelpers } from "graphile-worker";
 import type { OutgoingCommentJob } from "@/lib/queue/types";
 import { and, eq, sql } from "drizzle-orm";
-import { commentLogs, conversations, messages, outboundDeliveries } from "@/db/schema";
-import { db } from "@/lib/db";
+import { commentLogs, conversations, messages } from "@/db/schema";
 import { truncateCodePoints } from "@/lib/text";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
-import { runDelivery, deliveryFailureReason, type DeliveryChannel, type Executor } from "./delivery";
+import { runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Post a public reply to a comment via the platform API, through the durable delivery
@@ -22,22 +21,8 @@ export async function processOutgoingComment(
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
   const manual = !!(payload.conversationId && payload.manualReplyAt && payload.workspaceId);
 
-  // A human's reply that never goes out stays in the thread as `failed`. The ledger remembers that
-  // entry, so sending the same key again works on it instead of adding another.
-  const recordFailed = (thrown?: unknown) => db.transaction(async (tx) => {
-    const failure = { status: "failed" as const, failure_reason: await deliveryFailureReason(deliveryKey, thrown) };
-    if (payload.heldMessageId) {
-      await tx.update(messages).set(failure)
-        .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, payload.conversationId!)));
-      return;
-    }
-    const [m] = await tx.insert(messages).values({ ...failure, conversation_id: payload.conversationId!, direction: "outbound", text })
-      .returning({ id: messages.id });
-    const linked = { ...payload, heldMessageId: m.id };
-    await tx.insert(outboundDeliveries).values({
-      delivery_key: deliveryKey, workspace_id: payload.workspaceId!, channel_id: channelId, contact_id: payload.contactId,
-      task_name: "outgoing-comment", status: "failed", payload: linked,
-    }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { payload: linked } });
+  const recordFailed = (thrown?: unknown) => recordFailedReply({
+    deliveryKey, taskName: "outgoing-comment", workspaceId: payload.workspaceId!, payload, entry: { text }, thrown,
   });
 
   // While the channel is down, a human's reply waits in the thread as `held`, on the same entry.
