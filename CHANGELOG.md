@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Content API: an unknown `contentType` is now refused with the list of supported types, instead of being saved.
 - Telegram "Publish to": a channel the bot is not in now tells you to add the bot as an administrator, and a Telegram rate limit tells you when to try again.
 - Contacts API: importing a contact with a NUL character in its text now says "Text must not contain NUL characters." instead of returning the database error.
+- Webhooks: an address with a user name or password in it is now refused (they were never sent); use an `Authorization` header. Passwords in addresses saved earlier are hidden.
 - Sign-in: opening a bookmark or an e-mail link while signed out now takes you to that page after you sign in, instead of the inbox.
 - Registration: creating an account from a link or while connecting an app now takes you on to that page instead of the inbox.
 - Sign-in: if you are already signed in, the sign-in and registration pages take you straight to the panel instead of showing the form again.

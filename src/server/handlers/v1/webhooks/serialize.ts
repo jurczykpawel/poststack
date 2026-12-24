@@ -1,3 +1,4 @@
+import { maskUrlCredentials } from "@/lib/notifications/webhook-url";
 import type { WebhookEndpoint } from "@/lib/webhooks/endpoints";
 
 /**
@@ -8,7 +9,7 @@ import type { WebhookEndpoint } from "@/lib/webhooks/endpoints";
 export function serializeEndpoint(ep: WebhookEndpoint) {
   return {
     id: ep.id,
-    url: ep.url,
+    url: maskUrlCredentials(ep.url),
     event_types: ep.event_types,
     active: ep.active,
     previous_secret_expires_at: ep.secret_secondary ? ep.secret_secondary_expires_at : null,

@@ -25,6 +25,21 @@ export function isSafeAlertWebhookUrl(raw: string): boolean {
   return !isBlockedIpLiteral(host);
 }
 
+/** The address as it may be shown: the password, or a lone user name (often a token), becomes ***. */
+export function maskUrlCredentials(url: string): string {
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  if (!parsed?.username && !parsed?.password) return url;
+  if (parsed.password) parsed.password = "***";
+  else parsed.username = "***";
+  return parsed.toString();
+}
+
+/** True when an edit sends back an earlier-saved address with credentials (masked or not): keep it. */
+export function keepsStoredUrl(submitted: string, stored: string): boolean {
+  const masked = maskUrlCredentials(stored);
+  return masked !== stored && (submitted === masked || submitted === stored);
+}
+
 /** True for an IP-literal host in a private, link-local or reserved range. Loopback and any
  *  non-literal hostname are allowed (return false). */
 function isBlockedIpLiteral(host: string): boolean {

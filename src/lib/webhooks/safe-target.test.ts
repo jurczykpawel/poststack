@@ -89,3 +89,21 @@ describe("webhookUrlError — host name syntax (checked at save time)", () => {
       expect(await webhookUrlError(url)).toBeNull();
     });
 });
+
+describe("credentials in the address", () => {
+  it("refuses a user name or password and says where they belong", async () => {
+    const m = await loadWithFlag(false);
+    for (const url of ["https://user:pw@hooks.example.com/x", "https://token@hooks.example.com/x", "http://:pw@hooks.example.com/x"]) {
+      expect(await m.webhookUrlError(url), url).toBe(m.WEBHOOK_URL_CREDENTIALS);
+    }
+    expect(await m.webhookUrlError("https://hooks.example.com/x?to=a@b.co")).toBeNull();
+  });
+
+  it("masks the password, or a lone user name, and leaves other addresses as typed", async () => {
+    const { maskUrlCredentials } = await import("@/lib/notifications/webhook-url");
+    expect(maskUrlCredentials(Object.assign(new URL("https://hooks.example.com/x?a=1"), { username: "user", password: "pw-secret" }).href)).toBe("https://user:***@hooks.example.com/x?a=1");
+    expect(maskUrlCredentials("https://tok-secret@hooks.example.com/x")).toBe("https://***@hooks.example.com/x");
+    expect(maskUrlCredentials("https://Hooks.example.com")).toBe("https://Hooks.example.com");
+    expect(maskUrlCredentials("not a url")).toBe("not a url");
+  });
+});

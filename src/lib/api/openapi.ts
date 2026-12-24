@@ -514,7 +514,7 @@ export const openApiSpec = {
         type: "object",
         properties: {
           id: { type: "string", format: "uuid" },
-          url: { type: "string", format: "uri" },
+          url: { type: "string", format: "uri", description: "A password (or lone user name) in an address saved earlier is returned as ***; it is not sent with deliveries." },
           event_types: { type: "array", items: { type: "string" }, description: "Empty = subscribe to all event types" },
           active: { type: "boolean" },
           previous_secret_expires_at: { type: ["string", "null"], format: "date-time", description: "When the previous signing secret stops being used. Null outside a rotation grace window." },
@@ -1999,7 +1999,7 @@ export const openApiSpec = {
           "201": { description: "Created (includes the signing secret once)", content: { "application/json": { schema: { type: "object", properties: { data: { $ref: "#/components/schemas/WebhookEndpoint" }, error: { type: "null" } } } } } },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
-          "422": { description: "Validation error: bad URL, unknown event type, or a private, loopback, CGNAT or reserved address the instance does not deliver to (private targets need WEBHOOK_ALLOW_PRIVATE_TARGETS on self-host)" },
+          "422": { description: "Validation error: bad URL, a user name or password in the URL (send credentials in an Authorization header via `headers`), unknown event type, or a private, loopback, CGNAT or reserved address the instance does not deliver to (private targets need WEBHOOK_ALLOW_PRIVATE_TARGETS on self-host)" },
         },
       },
     },
@@ -2027,7 +2027,7 @@ export const openApiSpec = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "404": { $ref: "#/components/responses/NotFound" },
-          "422": { description: "Validation error" },
+          "422": { description: "Validation error, including a new URL with a user name or password (use an Authorization header). Sending the returned masked URL back keeps the stored one." },
         },
       },
       delete: {

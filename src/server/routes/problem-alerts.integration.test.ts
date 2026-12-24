@@ -74,6 +74,27 @@ describe("Problem alerts card: installation fallback", () => {
     expect(await page()).toContain("not set");
   });
 
+  it("refuses credentials in both alert addresses and masks ones saved earlier", async () => {
+    if (!TEST_DB) return;
+    const withPw = Object.assign(new URL("https://hooks.example.com/a"), { username: "user", password: "pw-secret" }).href;
+    const save = async (url: string) => (await app.request("/settings/alert-webhook", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ url, enabled: "true" }) })).text();
+    const fallback = await post({ key: KEY, value: withPw });
+    expect(fallback.status).toBe(422);
+    const refused = await fallback.text();
+    expect(refused).toContain("without a user name or password");
+    expect(refused).not.toContain("pw-secret");
+    expect(await save(withPw)).toContain("Authorization header");
+    const { upsertAlertWebhook, getAlertWebhook } = await import("@/lib/notifications/alert-webhook");
+    await upsertAlertWebhook(WS, { url: withPw });
+    expect(await save("https://user:***@hooks.example.com/a")).toContain("Alert webhook saved.");
+    expect((await getAlertWebhook(WS))!.url).toBe(withPw);
+    const { setConfig } = await import("@/lib/settings/config");
+    await setConfig(KEY, withPw);
+    const body = await page();
+    expect(body).toContain("https://user:***@hooks.example.com/a");
+    expect(body).not.toContain("pw-secret");
+  });
+
   it("shows state, then edits and clears the fallback through the existing credentials route", async () => {
     if (!TEST_DB) return;
     let body = await page();

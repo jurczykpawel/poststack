@@ -37,11 +37,15 @@ function invalidHostName(host: string): boolean {
   return !name || name.length > 253 || name.split(".").some(label => !/^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(label));
 }
 
+export const WEBHOOK_URL_CREDENTIALS = "the address must be without a user name or password";
+
 /** Save-time check for a stored webhook URL: http(s) only, a well-formed host name, and literal IPs and
  *  localhost names get the delivery-time category rules. Other hostnames are not resolved here (offline
  *  save) — delivery re-checks them via safeFetchWebhook. */
 export async function webhookUrlError(url: string): Promise<string | null> {
-  const host = URL.canParse(url) ? new URL(url).hostname : "";
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  if (parsed?.username || parsed?.password) return WEBHOOK_URL_CREDENTIALS;
+  const host = parsed?.hostname ?? "";
   if (host && invalidHostName(host)) return INVALID_WEBHOOK_HOST;
   const offline = (h: string) => /^[\d.]+$|:/.test(h) ? h : /^(.+\.)?localhost\.?$/i.test(h) ? "127.0.0.1" : "93.184.216.34";
   try {
