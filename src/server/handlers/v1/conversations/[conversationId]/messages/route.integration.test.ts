@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { createHash } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 // Mock the queue client so we can drive an enqueue failure; the DB is real.
@@ -411,4 +411,114 @@ it("rejects a reply containing a null character before enqueueing it", async () 
   const res = await POST(postReq("a\u0000b"), ctx);
   expect(res.status).toBe(422);
   expect(addJobTx).not.toHaveBeenCalled();
+});
+
+describe.each(["dm", "comment"] as const)("Idempotency-Key reused (%s)", (kind) => {
+  const KEY = "order-42";
+  const jobKey = `manual-reply:${WS}:${CONV}:${KEY}`;
+  const helpers = (attempts: number) =>
+    ({ job: { id: "490", attempts, max_attempts: 3 }, logger: { info() {}, error() {}, warn() {} } }) as unknown as import("graphile-worker").JobHelpers;
+  const send = (text: string, conversationId = CONV) => {
+    const req = postReq(text);
+    req.headers.set("Idempotency-Key", KEY);
+    return POST(req, { params: Promise.resolve({ conversationId }) });
+  };
+  const queued = async () => {
+    const { rows } = await db.execute(sql`select coalesce(payload#>>'{content,text}', payload->>'text') as text
+      from graphile_worker._private_jobs where key like ${`manual-reply:${WS}:%`} order by id`);
+    return rows.map((r) => r.text);
+  };
+  const clearQueue = () =>
+    db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where key like ${`manual-reply:${WS}:%`}`);
+  const comment = (conversationId: string) =>
+    db.insert(s.commentLogs).values({ workspace_id: WS, channel_id: CH, conversation_id: conversationId, platform_comment_id: `parent-${conversationId}`, author_id: "PSID-M", comment_text: "Question" });
+
+  /** Runs the queued job the way the worker would, then takes it off the queue. */
+  async function deliver(fail: boolean) {
+    const { rows } = await db.execute(sql`select payload from graphile_worker._private_jobs where key = ${jobKey}`);
+    const { FacebookProvider } = await import("@/lib/platforms/facebook");
+    const { YouTubeProvider } = await import("@/lib/platforms/youtube");
+    const spy = kind === "dm" ? vi.spyOn(FacebookProvider.prototype, "sendMessage") : vi.spyOn(YouTubeProvider.prototype, "sendComment");
+    if (fail) spy.mockRejectedValue(new Error("Provider unavailable"));
+    else spy.mockResolvedValue({ platformMessageId: "reused-sent" });
+    try {
+      const run = kind === "dm"
+        ? (await import("@/lib/workers/outgoing-message-worker")).processOutgoingMessage(rows[0].payload as import("@/lib/queue/types").OutgoingMessageJob, helpers(3))
+        : (await import("@/lib/workers/outgoing-comment-worker")).processOutgoingComment(rows[0].payload as import("@/lib/queue/types").OutgoingCommentJob, helpers(3));
+      if (fail) await expect(run).rejects.toThrow("Provider unavailable"); else await run;
+      expect(spy).toHaveBeenCalledOnce();
+    } finally { spy.mockRestore(); }
+    await clearQueue();
+  }
+
+  const expectRefused = async (res: Response) => {
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.code).toBe("idempotency_key_reused");
+  };
+
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    const real = await vi.importActual<typeof import("@/lib/queue/client")>("@/lib/queue/client");
+    addJobTx.mockImplementation(real.addJobTx as typeof addJobTx);
+    await clearQueue();
+    const { encryptTokens } = await import("@/lib/crypto");
+    const platform = kind === "dm" ? "facebook" : "youtube";
+    await db.update(s.channels).set({ platform, token_encrypted: encryptTokens({ access_token: "test" }) }).where(eq(s.channels.id, CH));
+    if (kind === "comment") {
+      await db.update(s.conversations).set({ platform, thread_type: "comment", thread_ref: "video" }).where(eq(s.conversations.id, CONV));
+      await comment(CONV);
+    }
+  });
+  afterEach(async () => {
+    if (!TEST_DB) return;
+    addJobTx.mockImplementation(async () => {});
+    await clearQueue();
+  });
+
+  it.skipIf(!TEST_DB)("refuses other text while the first is queued, and keeps the first", async () => {
+    expect((await send("first")).status).toBe(201);
+    await expectRefused(await send("second"));
+    expect(await queued()).toEqual(["first"]);
+  });
+
+  it.skipIf(!TEST_DB).each([["sent", false], ["failed", true]])("refuses other text after the first was %s", async (_, fail) => {
+    expect((await send("first")).status).toBe(201);
+    await deliver(fail);
+    await expectRefused(await send("second"));
+    expect(await queued()).toEqual([]);
+  });
+
+  it.skipIf(!TEST_DB)("accepts exactly one of two parallel requests with different text", async () => {
+    const results = await Promise.all([send("first"), send("second")]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
+    expect(await queued()).toEqual([results[0].status === 201 ? "first" : "second"]);
+  });
+
+  it.skipIf(!TEST_DB)("repeats the first result for the same text, sending once", async () => {
+    const repeats = await Promise.all([send("first"), send(" first ")]);
+    expect(repeats.map((r) => r.status)).toEqual([201, 201]);
+    expect(await queued()).toEqual(["first"]);
+    await deliver(false);
+    const again = await send("first");
+    expect([again.status, (await again.json()).data]).toEqual([201, { queued: true }]);
+  });
+
+  it.skipIf(!TEST_DB)("retries a failed reply with the same text on one entry", async () => {
+    expect((await send("first")).status).toBe(201);
+    await deliver(true);
+    expect((await send("first")).status).toBe(201);
+    expect(await queued()).toEqual(["first"]);
+  });
+
+  it.skipIf(!TEST_DB)("keeps the key scoped to one conversation", async () => {
+    const other = CONV.slice(0, -1) + "9";
+    await db.insert(s.conversations).values({
+      id: other, workspace_id: WS, channel_id: CH, contact_id: CONTACT, last_inbound_at: new Date(), thread_ref: "other",
+      platform: kind === "dm" ? "facebook" : "youtube", ...(kind === "comment" ? { thread_type: "comment" as const } : {}),
+    });
+    if (kind === "comment") await comment(other);
+    expect((await send("first")).status).toBe(201);
+    expect((await send("second", other)).status).toBe(201);
+    expect(await queued()).toEqual(["first", "second"]);
+  });
 });

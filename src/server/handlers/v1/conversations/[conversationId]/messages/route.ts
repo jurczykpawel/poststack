@@ -1,8 +1,8 @@
 import { randomUUID } from "crypto";
-import { and, eq, lt, desc, type SQL } from "drizzle-orm";
+import { and, eq, lt, desc, sql, type SQL } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { messages, conversations, contactChannels, commentLogs } from "@/db/schema";
+import { messages, conversations, contactChannels, commentLogs, outboundDeliveries } from "@/db/schema";
 import { ok, created, err, ApiErrors } from "@/lib/api/response";
 import { env } from "@/lib/env";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
@@ -150,7 +150,19 @@ export async function POST(
     ? `manual-reply:${auth.workspaceId}:${conversation.id}:${idemHeader}`
     : randomUUID();
 
-  await db.transaction(async (tx) => {
+  const keyReused = await db.transaction(async (tx) => {
+    if (idemHeader) {
+      // Requests sharing a key take turns, so each one sees what the previous one queued.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${replyKey}, 0))`);
+      // One statement, one snapshot: a job that finishes meanwhile is in the ledger or still queued.
+      const text = sql`coalesce(payload#>>'{content,text}', payload->>'text')`;
+      const { rows } = await tx.execute(sql`select coalesce(
+        (select ${text} from ${outboundDeliveries} where delivery_key = ${replyKey} and workspace_id = ${auth.workspaceId}),
+        (select ${text} from graphile_worker._private_jobs where key = ${replyKey})
+      ) as text`);
+      const previous = rows[0]?.text;
+      if (previous != null && previous !== parsed.data.text) return true;
+    }
     const manualReplyAt = (conversation.last_message_at ?? new Date(0)).toISOString();
     if (parent) {
       await addJobTx(tx, "outgoing-comment", {
@@ -176,5 +188,6 @@ export async function POST(
     }, { jobKey: idemHeader ? replyKey : undefined });
   });
 
+  if (keyReused) return err("idempotency_key_reused", "This Idempotency-Key was already used with different text.", 422);
   return created({ queued: true });
 }

@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- API: sending a reply with an `Idempotency-Key` already used in that conversation for different text is now refused with 422 `idempotency_key_reused`, instead of answering that it was queued.
+
 ## [0.27.20] - 2026-12-24
 
 ### Fixed
