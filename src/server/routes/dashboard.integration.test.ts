@@ -814,6 +814,18 @@ describe("dashboard sequence builder", () => {
     expect(steps.map((x) => x.type)).toEqual(["message", "delay", "message"]);
     expect(steps[1].delay_minutes).toBe(120);
   });
+
+  it("creates a sequence from the one-line-per-message text field", async () => {
+    if (!TEST_DB) return;
+    const res = await app.request("/sequences", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Drip-text", steps: "Hi\n\nBye" }),
+    });
+    expect(res.status).toBe(200);
+    const seq = await db.query.sequences.findFirst({ where: eq(s.sequences.name, "Drip-text"), columns: { steps: true } });
+    expect(seq!.steps).toEqual([{ type: "message", content: "Hi" }, { type: "message", content: "Bye" }]);
+  });
 });
 
 describe("dashboard API key scopes", () => {

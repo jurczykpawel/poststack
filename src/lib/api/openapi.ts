@@ -418,11 +418,13 @@ export const openApiSpec = {
         oneOf: [
           {
             type: "object",
+            additionalProperties: false,
             required: ["type", "content"],
             properties: { type: { type: "string", enum: ["message"] }, content: { type: "string", maxLength: 2000 } },
           },
           {
             type: "object",
+            additionalProperties: false,
             required: ["type", "delay_minutes"],
             properties: { type: { type: "string", enum: ["delay"] }, delay_minutes: { type: "integer", minimum: 1, maximum: 20160 } },
           },
@@ -1570,7 +1572,8 @@ export const openApiSpec = {
         ...requiresScope("sequences:write"),
         tags: ["Sequences"],
         summary: "Create a sequence",
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["name", "steps"], properties: { name: { type: "string", maxLength: 100 }, description: { type: "string", maxLength: 500 }, steps: { type: "array", minItems: 1, maxItems: 50, items: { $ref: "#/components/schemas/SequenceStep" } } } } } } },
+        description: STRICT_BODY,
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["name", "steps"], properties: { name: { type: "string", maxLength: 100 }, description: { type: "string", maxLength: 500 }, steps: { type: "array", minItems: 1, maxItems: 50, items: { $ref: "#/components/schemas/SequenceStep" } } } } } } },
         responses: {
           "201": { description: "Created" },
           "401": { $ref: "#/components/responses/Unauthorized" },
@@ -1595,8 +1598,8 @@ export const openApiSpec = {
         ...requiresScope("sequences:write"),
         tags: ["Sequences"],
         summary: "Update a sequence (name, status, steps)",
-        description: "Setting status to active requires the PRO sequences feature; without it a sequence can still be edited or archived.",
-        requestBody: { content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" }, description: { type: "string", nullable: true }, status: { type: "string", enum: ["draft", "active", "archived"] }, steps: { type: "array", items: { $ref: "#/components/schemas/SequenceStep" } } } } } } },
+        description: `${STRICT_BODY} Setting status to active requires the PRO sequences feature; without it a sequence can still be edited or archived.`,
+        requestBody: { content: { "application/json": { schema: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, description: { type: "string", nullable: true }, status: { type: "string", enum: ["draft", "active", "archived"] }, steps: { type: "array", items: { $ref: "#/components/schemas/SequenceStep" } } } } } } },
         responses: {
           "200": { description: "Updated" },
           "401": { $ref: "#/components/responses/Unauthorized" },
@@ -1621,8 +1624,9 @@ export const openApiSpec = {
         ...requiresScope("sequences:write"),
         tags: ["Sequences"],
         summary: "Enroll a contact into a sequence",
+        description: STRICT_BODY,
         parameters: [{ name: "sequenceId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["contact_id", "channel_id"], properties: { contact_id: { type: "string", format: "uuid" }, channel_id: { type: "string", format: "uuid" } } } } } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["contact_id", "channel_id"], properties: { contact_id: { type: "string", format: "uuid" }, channel_id: { type: "string", format: "uuid" } } } } } },
         responses: {
           "201": { description: "Enrolled" },
           "401": { $ref: "#/components/responses/Unauthorized" },

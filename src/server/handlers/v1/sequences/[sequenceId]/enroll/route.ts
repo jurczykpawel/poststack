@@ -2,16 +2,11 @@ import { and, eq } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db, isUniqueViolation } from "@/lib/db";
 import { sequences, sequenceEnrollments, contacts, channels, contactChannels } from "@/db/schema";
-import { created, ApiErrors } from "@/lib/api/response";
+import { created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { enrollContactInSequence } from "@/lib/sequences/enroll";
-import { z } from "zod";
+import { sequenceEnrollBody } from "@/lib/sequences/schema";
 
 export const runtime = "nodejs";
-
-const enrollSchema = z.object({
-  contact_id: z.string().uuid(),
-  channel_id: z.string().uuid(),
-});
 
 // POST /api/v1/sequences/:id/enroll
 export async function POST(
@@ -30,9 +25,9 @@ export async function POST(
   if (sequence.status !== "active") return ApiErrors.conflict("Sequence is not active — activate it before enrolling contacts");
 
   const body = await request.json().catch(() => ({}));
-  const parsed = enrollSchema.safeParse(body);
+  const parsed = sequenceEnrollBody.safeParse(body);
   if (!parsed.success) {
-    return ApiErrors.validationError(parsed.error);
+    return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   }
 
   // Verify contact and channel belong to this workspace

@@ -3,8 +3,8 @@ import { authenticateWithScope } from "@/lib/auth";
 import { proGate } from "@/lib/api/pro-gate";
 import { db } from "@/lib/db";
 import { sequences, sequenceEnrollments } from "@/db/schema";
-import { ok, noContent, ApiErrors } from "@/lib/api/response";
-import { z } from "zod";
+import { ok, noContent, ApiErrors, strictBodyDetails } from "@/lib/api/response";
+import { sequencePatchBody, sequenceFieldHints } from "@/lib/sequences/schema";
 
 export const runtime = "nodejs";
 
@@ -26,22 +26,6 @@ export async function GET(
   return ok({ ...sequence, _count: { enrollments } });
 }
 
-const patchSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
-  description: z.string().max(500).nullable().optional(),
-  status: z.enum(["draft", "active", "archived"]).optional(),
-  steps: z
-    .array(
-      z.union([
-        z.object({ type: z.literal("message"), content: z.string().min(1).max(2000) }),
-        z.object({ type: z.literal("delay"), delay_minutes: z.number().int().min(1).max(20160) }),
-      ])
-    )
-    .min(1)
-    .max(50)
-    .optional(),
-});
-
 // PATCH /api/v1/sequences/:id
 export async function PATCH(
   request: Request,
@@ -58,9 +42,9 @@ export async function PATCH(
   if (!existing) return ApiErrors.notFound();
 
   const body = await request.json().catch(() => ({}));
-  const parsed = patchSchema.safeParse(body);
+  const parsed = sequencePatchBody.safeParse(body);
   if (!parsed.success) {
-    return ApiErrors.validationError(parsed.error);
+    return ApiErrors.validationError(strictBodyDetails(parsed.error, sequenceFieldHints));
   }
   // An empty body would reach `.set({})` → Drizzle "No values to set" → 500; return a 422 validation
   // error instead (consistent with this endpoint's other bad-body responses).

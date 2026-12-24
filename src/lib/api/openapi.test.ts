@@ -372,8 +372,10 @@ describe("strict request bodies", () => {
   it.each([
     ["/posts", "post", "postCreateBody"], ["/posts/{postId}", "patch", "postPatchBody"],
     ["/content", "post", "contentCreateBody"], ["/content/{contentId}", "patch", "contentPatchBody"],
+    ["/sequences", "post", "sequenceCreateBody"], ["/sequences/{sequenceId}", "patch", "sequencePatchBody"],
+    ["/sequences/{sequenceId}/enroll", "post", "sequenceEnrollBody"],
   ] as const)("%s %s documents exactly the accepted fields and no others", async (path, method, name) => {
-    const schema = (await import("@/lib/content/schemas"))[name];
+    const schema = { ...(await import("@/lib/content/schemas")), ...(await import("@/lib/sequences/schema")) }[name];
     type Operation = { description?: string; requestBody: { content: { "application/json": { schema: { additionalProperties?: boolean; properties: object } } } } };
     const operation = (openApiSpec.paths as unknown as Record<string, Record<string, Operation>>)[path]![method]!;
     const body = operation.requestBody.content["application/json"].schema;
