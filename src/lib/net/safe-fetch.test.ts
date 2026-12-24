@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { assertSafeUrl, safeFetch, SsrfError } from "./safe-fetch";
+import { assertSafeUrl, pinnedConnect, safeFetch, SsrfError, type Connector } from "./safe-fetch";
 const PUBLIC = new Set(["public"] as const);
 const WITH_PRIVATE = new Set(["public", "loopback", "private", "cgnat"] as const);
 const LOOPBACK = new Set(["loopback"] as const);
@@ -370,4 +370,104 @@ describe("pinnedConnect STREAMING mode (stream:true, local server)", () => {
     ).rejects.toBeInstanceOf(SsrfError);
     expect(called).toBe(false);
   }, 20000);
+});
+
+describe("safeFetch with several resolved addresses", () => {
+  const BOTH = ["::1", "127.0.0.1"];
+  /** The real connector, recording which addresses were tried. */
+  const recording = (tried: string[], delayMs = 0): Connector => async (a) => {
+    tried.push(a.pinnedIp);
+    try {
+      return await pinnedConnect(a);
+    } catch (e) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      throw e;
+    }
+  };
+  /** A name, not an IP literal, so the pinned address decides where the socket goes. */
+  const named = (url: string) => url.replace("127.0.0.1", "localhost");
+  async function closedUrl(): Promise<string> {
+    let closed = "";
+    await withServer(() => {}, async (url) => { closed = named(url); });
+    return closed;
+  }
+
+  it.each([false, true])("uses the next address when the first refuses the connection (stream: %s)", async (stream) => {
+    const bodies: string[] = [];
+    await withServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => { bodies.push(body); res.end("ok"); });
+    }, async (url) => {
+      const tried: string[] = [];
+      const res = await safeFetch(named(url), { method: "POST", body: "{}" }, { allow: LOOPBACK, resolve: r(BOTH), connect: recording(tried), stream });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("ok");
+      expect(tried).toEqual(BOTH);
+      expect(bodies).toEqual(["{}"]);
+    });
+  });
+
+  it("returns the last connection error when every address refuses", async () => {
+    const tried: string[] = [];
+    await expect(
+      safeFetch(await closedUrl(), {}, { allow: LOOPBACK, resolve: r(BOTH), connect: recording(tried) }),
+    ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    expect(tried).toEqual(BOTH);
+  });
+
+  it("asks the resolver once and connects nowhere when one address is refused by policy", async () => {
+    const resolve = vi.fn(r(["8.8.8.8", "10.0.0.1"]));
+    const tried: string[] = [];
+    await expect(safeFetch("http://x/y", {}, { allow: PUBLIC, resolve, connect: recording(tried) })).rejects.toBeInstanceOf(SsrfError);
+    expect(tried).toEqual([]);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["drop", "ETIMEDOUT"])("sends a POST once when it fails after connecting (%s)", async (failure) => {
+    let hits = 0;
+    let sent: http.ClientRequest | undefined;
+    const original = http.request;
+    const spy = vi.spyOn(http, "request").mockImplementation(((...args: Parameters<typeof http.request>) => (sent = original(...args))) as typeof http.request);
+    const server = http.createServer((req) => {
+      hits++;
+      req.resume();
+      req.on("end", () => {
+        if (failure === "drop") req.socket.destroy();
+        else sent!.destroy(Object.assign(new Error("timed out"), { code: failure }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    try {
+      const tried: string[] = [];
+      const url = `http://localhost:${(server.address() as AddressInfo).port}/`;
+      await expect(
+        safeFetch(url, { method: "POST", body: "{}" }, { allow: LOOPBACK, resolve: r(["127.0.0.1", "::1"]), connect: recording(tried) }),
+      ).rejects.toMatchObject({ code: failure === "drop" ? "ECONNRESET" : failure });
+      expect(tried).toEqual(["127.0.0.1"]);
+      expect(hits).toBe(1);
+    } finally {
+      spy.mockRestore();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it.each([false, true])("does not start another attempt once the time limit is used up (stream: %s)", async (stream) => {
+    const tried: string[] = [];
+    await expect(
+      safeFetch(await closedUrl(), {}, { allow: LOOPBACK, resolve: r(BOTH), connect: recording(tried, 60), stream, deadlineMs: stream ? undefined : 40, idleTimeoutMs: stream ? 40 : undefined }),
+    ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    expect(tried).toEqual(["::1"]);
+  });
+
+  it("gives a later attempt only the time that is left", async () => {
+    const deadlines: number[] = [];
+    const delayed = recording([], 60);
+    await expect(
+      safeFetch(await closedUrl(), {}, { allow: LOOPBACK, resolve: r(BOTH), connect: (a) => { deadlines.push(a.deadlineMs!); return delayed(a); }, deadlineMs: 5_000 }),
+    ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    expect(deadlines).toHaveLength(2);
+    expect(deadlines[1]).toBeLessThanOrEqual(4_950);
+  });
 });

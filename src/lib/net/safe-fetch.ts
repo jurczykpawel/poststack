@@ -15,22 +15,34 @@ export async function assertSafeUrl(
   rawUrl: string,
   opts: { allow: ReadonlySet<IpCategory>; resolve?: Resolver },
 ): Promise<{ hostname: string; pinnedIp: string }> {
+  const { hostname, ips } = await resolveSafeUrl(rawUrl, opts);
+  return { hostname, pinnedIp: ips[0]! };
+}
+
+/** Resolves once and checks every address against the policy. */
+async function resolveSafeUrl(
+  rawUrl: string,
+  opts: { allow: ReadonlySet<IpCategory>; resolve?: Resolver },
+): Promise<{ hostname: string; ips: string[] }> {
   let u: URL;
   try { u = new URL(rawUrl); } catch { throw new SsrfError("invalid URL"); }
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new SsrfError("unsupported protocol");
   const host = u.hostname.replace(/^\[/, "").replace(/\]$/, "");
   const ips = await (opts.resolve ?? defaultResolver)(host);
   if (ips.length === 0) throw new SsrfError("could not resolve host");
-  let pinned: string | null = null;
   for (const ip of ips) {
     const cat = classifyIp(ip);
     if (NEVER_ALLOWED.has(cat) || !opts.allow.has(cat)) {
       throw new SsrfError(`refused ${cat} address: ${ip}`); // reject if ANY resolved IP violates
     }
-    if (pinned === null) pinned = ip;
   }
-  return { hostname: host, pinnedIp: pinned! };
+  return { hostname: host, ips: [...new Set(ips)] };
 }
+
+/** Errors after which another address may be tried, if no connection was made. */
+const CONNECT_ERRORS: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ETIMEDOUT"]);
+/** Errors raised before the request had a connection, so nothing was sent. */
+const notConnected = new WeakSet<object>();
 
 /** Connects a single request. Injectable so unit tests assert pinning without real sockets. */
 export type Connector = (a: {
@@ -206,7 +218,13 @@ export const pinnedConnect: Connector = ({ url, pinnedIp, hostname, init, deadli
         settleReject(new SsrfError("request deadline exceeded"));
       }, deadlineMs ?? DEFAULT_DEADLINE_MS);
     }
-    req.on("error", (e) => settleReject(e));
+    let connected = false;
+    req.on("socket", (socket) => socket.once("connect", () => { connected = true; }));
+    req.on("error", (e: NodeJS.ErrnoException) => {
+      // A reused socket is already connected and emits no "connect".
+      if (!connected && !req.reusedSocket && CONNECT_ERRORS.has(e.code ?? "")) notConnected.add(e);
+      settleReject(e);
+    });
 
     const body = init.body;
     if (body != null) {
@@ -219,8 +237,9 @@ export const pinnedConnect: Connector = ({ url, pinnedIp, hostname, init, deadli
 
 /**
  * SSRF-safe fetch. Validates the URL against the policy FIRST (so a violation throws BEFORE any
- * connection is attempted), then connects pinned to the validated IP. `connect` is injectable for
- * tests; the default is the rebinding-safe `pinnedConnect`.
+ * connection is attempted), then connects pinned to a validated IP, moving to the next one only when
+ * no connection was made. The time limit (deadline, or idle timeout when streaming) is shared: no
+ * attempt starts after it. `connect` is injectable for tests; the default is `pinnedConnect`.
  */
 export async function safeFetch(
   rawUrl: string,
@@ -235,15 +254,24 @@ export async function safeFetch(
     stream?: boolean;
   },
 ): Promise<Response> {
-  const { hostname, pinnedIp } = await assertSafeUrl(rawUrl, opts);
-  return (opts.connect ?? pinnedConnect)({
-    url: rawUrl,
-    pinnedIp,
-    hostname,
-    init,
-    deadlineMs: opts.deadlineMs,
-    idleTimeoutMs: opts.idleTimeoutMs,
-    maxResponseBytes: opts.maxResponseBytes,
-    stream: opts.stream,
-  });
+  const { hostname, ips } = await resolveSafeUrl(rawUrl, opts);
+  const connect = opts.connect ?? pinnedConnect;
+  const limit = opts.stream ? (opts.idleTimeoutMs ?? DEFAULT_TIMEOUT_MS) : (opts.deadlineMs ?? DEFAULT_DEADLINE_MS);
+  const end = Date.now() + limit;
+  for (let i = 0; ; i++) {
+    try {
+      return await connect({
+        url: rawUrl,
+        pinnedIp: ips[i]!,
+        hostname,
+        init,
+        deadlineMs: end - Date.now(),
+        idleTimeoutMs: opts.idleTimeoutMs,
+        maxResponseBytes: opts.maxResponseBytes,
+        stream: opts.stream,
+      });
+    } catch (e) {
+      if (i + 1 >= ips.length || !notConnected.has(e as object) || Date.now() >= end) throw e;
+    }
+  }
 }
