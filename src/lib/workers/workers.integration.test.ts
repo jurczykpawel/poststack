@@ -138,6 +138,48 @@ describe("incoming-message worker (real Postgres)", () => {
     expect(msgs[0].direction).toBe("inbound");
   });
 
+  const inbound = (mid: string, timestamp: number) =>
+    ({ platform: "facebook", pageId: PAGE, senderId: PSID, recipientId: PAGE, mid, text: mid, timestamp });
+  const thread = () => db.select().from(s.messages).where(eq(s.messages.conversation_id, CONV)).orderBy(s.messages.created_at);
+
+  it("records a message processed late at the time it was sent; a redelivery keeps it", async () => {
+    if (!TEST_DB) return;
+    const sent = ts() - 45;
+    await w.processIncomingMessage(inbound("late", sent), helpers);
+    await w.processIncomingMessage(inbound("late", sent), helpers);
+    const rows = await thread();
+    expect(rows.map((m) => m.created_at.getTime())).toEqual([sent * 1000]);
+    const conv = await db.query.conversations.findFirst({ where: eq(s.conversations.id, CONV), columns: { last_inbound_at: true } });
+    expect(conv?.last_inbound_at?.getTime()).toBe(sent * 1000);
+  });
+
+  it("records a promptly processed message at the database time, so a quick reply follows it", async () => {
+    if (!TEST_DB) return;
+    const sent = ts() - 2;
+    await w.processIncomingMessage(inbound("prompt", sent), helpers);
+    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "reply" });
+    const rows = await thread();
+    expect(rows.map((m) => m.text)).toEqual(["prompt", "reply"]);
+    expect(rows[0]!.created_at.getTime()).toBeGreaterThan(sent * 1000 + 1000);
+  });
+
+  it("records a message with an implausible timestamp at the database time", async () => {
+    if (!TEST_DB) return;
+    await w.processIncomingMessage(inbound("absurd", 1), helpers);
+    const [row] = await thread();
+    expect(Math.abs(row!.created_at.getTime() - Date.now())).toBeLessThan(30_000);
+  });
+
+  it("gives late messages from the same second distinct, ascending times", async () => {
+    if (!TEST_DB) return;
+    const sent = ts() - 45;
+    for (const mid of ["one", "two", "three"]) await w.processIncomingMessage(inbound(mid, sent), helpers);
+    await Promise.all(["four", "five"].map((mid) => w.processIncomingMessage(inbound(mid, sent), helpers)));
+    const rows = await thread();
+    expect(rows.slice(0, 3).map((m) => m.text)).toEqual(["one", "two", "three"]);
+    expect(rows.map((m) => m.created_at.getTime() - sent * 1000)).toEqual([0, 1, 2, 3, 4]);
+  });
+
   // a new inbound message's counters (unread_count, last_inbound_at, status:open) now commit
   // ATOMICALLY with the message insert, so a crash between can't permanently skip them. Here we verify
   // they're applied for a new DM (last_inbound_at is the drain's 24h-window anchor) and that a

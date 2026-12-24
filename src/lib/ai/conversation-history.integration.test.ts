@@ -78,6 +78,15 @@ describe.skipIf(!TEST_DB)("resolveConversationHistory — DM", () => {
     expect(history).toBe("Recent conversation:\nCustomer: Do you ship to Poland?\nYou: Yes, we do!");
   });
 
+  it("excludes the triggering message even when a reply already follows it in the thread", async () => {
+    await seedMessages([
+      { direction: "inbound", text: "Do you ship to Poland?", offsetMs: 0 },
+      { direction: "inbound", text: "And the price?", offsetMs: 1000 }, // sent before the reply, processed after it
+      { direction: "outbound", text: "Yes, we do!", offsetMs: 2000 },
+    ]);
+    expect(await resolveConversationHistory(CONV_DM, false)).toBe("Recent conversation:\nCustomer: Do you ship to Poland?\nYou: Yes, we do!");
+  });
+
   it("caps the number of turns returned", async () => {
     await seedMessages(Array.from({ length: 8 }, (_, i) => ({ direction: "inbound" as const, text: `msg ${i}`, offsetMs: i * 1000 })));
     const history = await resolveConversationHistory(CONV_DM, false, 2);

@@ -173,6 +173,30 @@ describe("conversations handlers (real Postgres)", () => {
     expect(res.status).toBe(422);
   });
 
+  it("shows late messages at their sent time and pages through every one of the same second", async () => {
+    if (!TEST_DB) return;
+    await db.delete(s.messages).where(eq(s.messages.conversation_id, CONV));
+    const { processIncomingMessage } = await import("@/lib/workers/incoming-message-worker");
+    const sent = Math.floor(Date.now() / 1000) - 45;
+    for (const mid of ["one", "two", "three"]) {
+      await processIncomingMessage(
+        { platform: "facebook", pageId: "PG-CV", senderId: "PSID-CV", recipientId: "PG-CV", mid, text: mid, timestamp: sent },
+        { logger: { info: () => {} }, job: { id: "job-cv" } } as never,
+      );
+    }
+    const seen: string[] = [];
+    let cursor = "";
+    do {
+      const { data, meta } = await (await msgs.GET(req(`/${CONV}/messages?limit=1${cursor}`), ctx)).json();
+      for (const m of data) {
+        seen.push(m.text);
+        expect(Math.floor(Date.parse(m.created_at) / 1000)).toBe(sent);
+      }
+      cursor = meta.next_cursor ? `&cursor=${meta.next_cursor}` : "";
+    } while (cursor);
+    expect(seen).toEqual(["three", "two", "one"]);
+  });
+
   it("lists messages chronologically", async () => {
     if (!TEST_DB) return;
     const { data } = await (await msgs.GET(req(`/${CONV}/messages`), ctx)).json();

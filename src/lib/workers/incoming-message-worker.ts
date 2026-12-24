@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
 import { truncateCodePoints } from "@/lib/text";
 import type { IncomingMessageJob } from "@/lib/queue/types";
 import { db } from "@/lib/db";
@@ -15,6 +15,10 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitMessageReceived } from "@/lib/webhooks/inbound-events";
 import { publicErrorText } from "@/lib/redact";
+
+/** Platforms report whole seconds, so only a clearly late message takes its sent time: a prompt one
+ *  keeps the database time and stays above a quick reply. */
+const LATE_INBOUND_MS = 30_000;
 
 /**
  * Process an incoming DM from Facebook/Instagram.
@@ -107,6 +111,17 @@ export async function processIncomingMessage(
   //      unique on (conversation_id, platform_message_id) dedups a redelivery and a concurrent race.
   let messageId: string | null = null;
   const isNewMessage = await db.transaction(async (tx) => {
+    let createdAt: Date | undefined;
+    if (now - messageDate.getTime() >= LATE_INBOUND_MS) {
+      // Threads and API cursors order by created_at: late messages sharing a second must not tie.
+      await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversation.id)).for("no key update");
+      const [previous] = await tx.select({ at: max(messages.created_at) }).from(messages).where(and(
+        eq(messages.conversation_id, conversation.id),
+        gte(messages.created_at, messageDate),
+        lt(messages.created_at, new Date(messageDate.getTime() + 1000)),
+      ));
+      createdAt = previous?.at ? new Date(previous.at.getTime() + 1) : messageDate;
+    }
     const [inserted] = await tx
       .insert(messages)
       .values({
@@ -116,6 +131,7 @@ export async function processIncomingMessage(
         quick_reply_payload: quickReplyPayload ?? null,
         postback_payload: postbackPayload ?? null,
         platform_message_id: mid,
+        created_at: createdAt,
       })
       .onConflictDoNothing({ target: [messages.conversation_id, messages.platform_message_id] })
       .returning({ id: messages.id, created_at: messages.created_at });
