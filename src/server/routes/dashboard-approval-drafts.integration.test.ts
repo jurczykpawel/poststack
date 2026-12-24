@@ -494,6 +494,7 @@ it("sends a failed public reply on retry and updates its Inbox message", async (
   send.mockRejectedValueOnce(new Error("Comment unavailable"));
   await expect(processOutgoingComment(await approvalJob<OutgoingCommentJob>(`approval-${id}-comment`), attempt(3))).rejects.toThrow();
   expect(await (await get(`/inbox/${CONV_COMMENT}`)).text()).toContain("Not delivered — Comment unavailable");
+  expect(await db.query.messages.findMany({ where: and(eq(s.messages.conversation_id, CONV_COMMENT), eq(s.messages.direction, "outbound")) })).toHaveLength(1);
   await post(`/approvals/${id}/retry`);
   send.mockResolvedValueOnce({ platformMessageId: "public-retried" });
   await processOutgoingComment(await approvalJob<OutgoingCommentJob>(`retry:approval:${id}:comment`), attempt(1));

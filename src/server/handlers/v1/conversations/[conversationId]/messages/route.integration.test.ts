@@ -5,7 +5,9 @@ import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 // Mock the queue client so we can drive an enqueue failure; the DB is real.
 const addJobTx = vi.fn(async (..._args: unknown[]): Promise<void> => {});
+const addJob = vi.fn(async (..._args: unknown[]): Promise<void> => {});
 vi.mock("@/lib/queue/client", () => ({
+  addJob: (...a: unknown[]) => addJob(...a),
   addJobTx: (...a: unknown[]) => addJobTx(...a),
   closeQueue: async () => {},
 }));
@@ -227,6 +229,91 @@ it.each(["sent", "failed", "new inbound"])("keeps attention aligned with a publi
     const sent = await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
     expect(sent).toHaveLength(outcome === "failed" ? 0 : 1);
   } finally { send.mockRestore(); }
+});
+
+describe("public reply that never goes out", () => {
+  const secretError = () => new Error("Comment is gone: access_token=hush-123 rejected");
+  const run = async (job: unknown, attempts: number) => {
+    const { processOutgoingComment } = await import("@/lib/workers/outgoing-comment-worker");
+    const helpers = { job: { id: "483", attempts, max_attempts: 3 }, logger: { info() {}, error() {}, warn() {} } };
+    return processOutgoingComment(job as import("@/lib/queue/types").OutgoingCommentJob, helpers as unknown as import("graphile-worker").JobHelpers);
+  };
+  const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
+  async function setup() {
+    const { encryptTokens } = await import("@/lib/crypto");
+    const { YouTubeProvider } = await import("@/lib/platforms/youtube");
+    await db.update(s.channels).set({ platform: "youtube", token_encrypted: encryptTokens({ access_token: "test" }) }).where(eq(s.channels.id, CH));
+    await db.update(s.conversations).set({ platform: "youtube", thread_type: "comment", thread_ref: "video" }).where(eq(s.conversations.id, CONV));
+    await db.insert(s.commentLogs).values({ workspace_id: WS, channel_id: CH, conversation_id: CONV, platform_comment_id: "refused-parent", author_id: "PSID-M", comment_text: "Question" });
+    expect((await POST(postReq(), ctx)).status).toBe(201);
+    return { job: addJobTx.mock.calls[0][2] as object, send: vi.spyOn(YouTubeProvider.prototype, "sendComment").mockReset() };
+  }
+  /** The same key sent again runs first as `job`, which re-queues itself on the recorded entry. */
+  const again = async (job: object, attempts: number) => {
+    addJob.mockClear();
+    await run(job, 1);
+    return run(addJob.mock.calls[0][1], attempts);
+  };
+
+  it.skipIf(!TEST_DB)("stays in the thread as one failed message, then turns into the sent one", async () => {
+    const { job, send } = await setup();
+    send.mockRejectedValue(secretError());
+    for (const n of [1, 2]) await expect(run(job, n)).rejects.toThrow("Comment is gone");
+    expect(await thread()).toHaveLength(0);
+    await expect(run(job, 3)).rejects.toThrow("Comment is gone");
+
+    const [failed, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect(failed).toMatchObject({ direction: "outbound", status: "failed", text: "thanks!", failure_reason: "Comment is gone: access_token=[REDACTED] rejected" });
+    expect(await flag()).toBe(true);
+    const listed = await (await GET(new Request(`http://x/api/v1/conversations/${CONV}/messages`, { headers: { authorization: `Bearer ${RAW_KEY}` } }), ctx)).json();
+    expect(listed.data).toEqual([expect.objectContaining({ id: failed.id, status: "failed", failure_reason: failed.failure_reason })]);
+
+    await expect(again(job, 3)).rejects.toThrow("Comment is gone");
+    expect((await thread()).map((m) => [m.id, m.status])).toEqual([[failed.id, "failed"]]);
+
+    send.mockResolvedValue({ platformMessageId: "public-late" });
+    await again(job, 1);
+    expect((await thread()).map((m) => [m.id, m.status, m.platform_message_id, m.failure_reason])).toEqual([[failed.id, "sent", "public-late", null]]);
+    expect(await flag()).toBe(false);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("records a platform policy refusal once", async () => {
+    const { MessagingPolicyError } = await import("@/lib/platforms/errors");
+    const { job, send } = await setup();
+    send.mockRejectedValue(new MessagingPolicyError("Replies are closed"));
+    await run(job, 1);
+    await run(job, 1);
+    expect(await thread()).toEqual([expect.objectContaining({ status: "failed", failure_reason: "Replies are closed" })]);
+    expect(await flag()).toBe(true);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("keeps one entry when the channel is disabled for every try", async () => {
+    const { job, send } = await setup();
+    await db.update(s.channels).set({ status: "disabled" }).where(eq(s.channels.id, CH));
+    await expect(run(job, 3)).rejects.toThrow("disabled");
+    await expect(again(job, 3)).rejects.toThrow("disabled");
+    expect((await thread()).map((m) => m.status)).toEqual(["failed"]);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("adds one sent message when the first try goes out", async () => {
+    const { job, send } = await setup();
+    send.mockResolvedValue({ platformMessageId: "public-first" });
+    await run(job, 1);
+    expect((await thread()).map((m) => [m.status, m.platform_message_id])).toEqual([["sent", "public-first"]]);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("adds nothing for a failed rule reply", async () => {
+    const { send } = await setup();
+    send.mockRejectedValue(secretError());
+    await expect(run({ channelId: CH, contactId: CONTACT, conversationId: CONV, workspaceId: WS, commentId: "refused-parent", text: "auto", idempotencyKey: "rule-reply" }, 3)).rejects.toThrow("Comment is gone");
+    expect(await thread()).toHaveLength(0);
+    send.mockRestore();
+  });
 });
 
 it.each([false, true])("clears delivered DM attention only without newer activity (newer=%s)", async (newer) => {

@@ -3,14 +3,13 @@ import type { OutgoingMessageJob } from "@/lib/queue/types";
 import { truncateCodePoints } from "@/lib/text";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { messages, conversations, contacts, outboundDeliveries } from "@/db/schema";
-import { redactSecrets, publicErrorText } from "@/lib/redact";
+import { messages, conversations, contacts } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { runDelivery, type DeliveryChannel, type Executor } from "./delivery";
+import { runDelivery, deliveryFailureReason, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -101,16 +100,10 @@ export async function processOutgoingMessage(
 
   // A human's reply that never goes out (refused for good, or every retry failed) stays in the thread
   // as `failed`, so the operator sees it did not reach the contact — and an API client sees why
-  // (MSGFAIL1): the ledger's last_error, which runDelivery records for every failure it classifies,
-  // else the thrown error (e.g. the channel vanished before any ledger write).
+  // (MSGFAIL1).
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
   const recordFailed = async (thrown?: unknown) => {
-    const ledger = await db.query.outboundDeliveries.findFirst({
-      where: eq(outboundDeliveries.delivery_key, deliveryKey),
-      columns: { last_error: true },
-    });
-    const detail = ledger?.last_error ?? (thrown ? publicErrorText(thrown) : null);
-    const failure_reason = detail ? truncateCodePoints(redactSecrets(detail), 500) : null;
+    const failure_reason = await deliveryFailureReason(deliveryKey, thrown);
     if (heldMessageId) await db.update(messages).set({ status: "failed", failure_reason }).where(eq(messages.id, heldMessageId));
     else {
       await db.insert(messages).values({
