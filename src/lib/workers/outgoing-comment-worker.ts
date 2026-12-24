@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { truncateCodePoints } from "@/lib/text";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
-import { runDelivery, deliveryFailureReason, type DeliveryChannel } from "./delivery";
+import { runDelivery, deliveryFailureReason, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Post a public reply to a comment via the platform API, through the durable delivery
@@ -40,6 +40,20 @@ export async function processOutgoingComment(
     }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { payload: linked } });
   });
 
+  // While the channel is down, a human's reply waits in the thread as `held`, on the same entry.
+  const persistHeld = async (tx: Executor) => {
+    if (!manual) return;
+    const held = { status: "held" as const, failure_reason: null };
+    if (payload.heldMessageId) {
+      await tx.update(messages).set(held)
+        .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, payload.conversationId!)));
+      return { heldMessageId: payload.heldMessageId };
+    }
+    const [m] = await tx.insert(messages).values({ ...held, conversation_id: payload.conversationId!, direction: "outbound", text })
+      .returning({ id: messages.id });
+    return { heldMessageId: m.id };
+  };
+
   const outcome = await runDelivery({
     deliveryKey,
     channelId,
@@ -47,6 +61,7 @@ export async function processOutgoingComment(
     payload: payload as unknown as Record<string, unknown>,
     helpers,
     allowWhenPaused: !!payload.manualReplyAt,
+    onHeld: persistHeld,
     send: async (channel: DeliveryChannel) => {
       const tokens = decryptChannelToken(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
       const provider = getProvider(channel.platform);

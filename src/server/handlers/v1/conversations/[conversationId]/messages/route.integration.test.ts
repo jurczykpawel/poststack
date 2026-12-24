@@ -307,6 +307,78 @@ describe("public reply that never goes out", () => {
     send.mockRestore();
   });
 
+  const entries = async () => (await thread()).map((m) => [m.id, m.status, m.platform_message_id, m.failure_reason]);
+  const channelStatus = (status: "needs_reauth" | "active") => db.update(s.channels).set({ status }).where(eq(s.channels.id, CH));
+  /** Reconnects the channel and runs what the drain queued. */
+  const resume = async (attempts = 1) => {
+    const { drainChannel } = await import("@/lib/channels/drain");
+    await channelStatus("active");
+    addJob.mockClear();
+    expect((await drainChannel(CH)).enqueued).toBe(1);
+    return run(addJob.mock.calls[0][1], attempts);
+  };
+  const hold = async () => {
+    const context = await setup();
+    await channelStatus("needs_reauth");
+    await run(context.job, 1);
+    const [held, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect(held).toMatchObject({ direction: "outbound", status: "held", text: "thanks!", failure_reason: null });
+    expect(context.send).not.toHaveBeenCalled();
+    expect(await flag()).toBe(true);
+    return { ...context, id: held.id };
+  };
+
+  it.skipIf(!TEST_DB)("shows a reply to a channel awaiting reconnection as held, then sent on that entry", async () => {
+    const { job, send, id } = await hold();
+    await run(job, 1);
+    expect(await entries()).toEqual([[id, "held", null, null]]);
+    send.mockResolvedValue({ platformMessageId: "public-resumed" });
+    await resume();
+    expect(await entries()).toEqual([[id, "sent", "public-resumed", null]]);
+    expect(await flag()).toBe(false);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("turns the held entry into the failed one when the platform refuses it", async () => {
+    const { MessagingPolicyError } = await import("@/lib/platforms/errors");
+    const { send, id } = await hold();
+    send.mockRejectedValue(new MessagingPolicyError("Replies are closed"));
+    await resume();
+    expect(await entries()).toEqual([[id, "failed", null, "Replies are closed"]]);
+    expect(await flag()).toBe(true);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("holds the reply when the token stops working during the send, keeping a failed entry", async () => {
+    const { TokenInvalidError } = await import("@/lib/platforms/errors");
+    const { job, send } = await setup();
+    send.mockRejectedValue(new TokenInvalidError("Reconnect the channel"));
+    await run(job, 1);
+    const [held, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect(held).toMatchObject({ status: "held", text: "thanks!" });
+    expect(await flag()).toBe(true);
+
+    await channelStatus("active");
+    send.mockRejectedValue(secretError());
+    await expect(resume(3)).rejects.toThrow("Comment is gone");
+    expect((await entries()).map(([id, status]) => [id, status])).toEqual([[held.id, "failed"]]);
+
+    await channelStatus("needs_reauth");
+    await again(job, 1);
+    expect(await entries()).toEqual([[held.id, "held", null, null]]);
+    send.mockRestore();
+  });
+
+  it.skipIf(!TEST_DB)("adds nothing for a held rule reply", async () => {
+    const { send } = await setup();
+    await channelStatus("needs_reauth");
+    await run({ channelId: CH, contactId: CONTACT, conversationId: CONV, workspaceId: WS, commentId: "refused-parent", text: "auto", idempotencyKey: "rule-held" }, 1);
+    expect(await thread()).toHaveLength(0);
+    send.mockRestore();
+  });
+
   it.skipIf(!TEST_DB)("adds nothing for a failed rule reply", async () => {
     const { send } = await setup();
     send.mockRejectedValue(secretError());

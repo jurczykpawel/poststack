@@ -20,6 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
 - Command palette: every Settings page, such as API keys or License, can be found by its name.
 - Inbox: a manual public reply to a comment that could not be sent now stays in the conversation as failed, with the reason.
+- Inbox: a manual public reply to a comment waiting for a channel to be reconnected now shows in the conversation as held.
 - Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
 - Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
 
