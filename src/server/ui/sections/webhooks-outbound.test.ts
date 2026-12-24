@@ -153,7 +153,7 @@ describe("renderOutboundWebhooks — credentials saved earlier", () => {
   it("masks the password and says it is not sent", () => {
     const out = s(renderOutboundWebhooks([ep({ url: Object.assign(new URL("https://hooks.example.com/x"), { username: "user", password: "pw-secret" }).href })], base));
     expect(out).not.toContain("pw-secret");
-    expect(out).toContain('value="https://user:***@hooks.example.com/x"');
+    expect(out).toContain('value="https://***:***@hooks.example.com/x"');
     expect(out).toContain("are not sent");
     expect(s(renderOutboundWebhooks([ep({})], base))).not.toContain("are not sent");
   });

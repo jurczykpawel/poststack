@@ -99,11 +99,21 @@ describe("credentials in the address", () => {
     expect(await m.webhookUrlError("https://hooks.example.com/x?to=a@b.co")).toBeNull();
   });
 
-  it("masks the password, or a lone user name, and leaves other addresses as typed", async () => {
+  it("masks user name and password, and leaves other addresses as typed", async () => {
     const { maskUrlCredentials } = await import("@/lib/notifications/webhook-url");
-    expect(maskUrlCredentials(Object.assign(new URL("https://hooks.example.com/x?a=1"), { username: "user", password: "pw-secret" }).href)).toBe("https://user:***@hooks.example.com/x?a=1");
+    expect(maskUrlCredentials(Object.assign(new URL("https://hooks.example.com/x?a=1"), { username: "user", password: "pw-secret" }).href)).toBe("https://***:***@hooks.example.com/x?a=1");
     expect(maskUrlCredentials("https://tok-secret@hooks.example.com/x")).toBe("https://***@hooks.example.com/x");
     expect(maskUrlCredentials("https://Hooks.example.com")).toBe("https://Hooks.example.com");
     expect(maskUrlCredentials("not a url")).toBe("not a url");
+  });
+
+  it("masks credentials in a saved address that no longer parses, and keeps it on re-submit", async () => {
+    const { maskUrlCredentials, keepsStoredUrl } = await import("@/lib/notifications/webhook-url");
+    for (const [rest, shown] of [["pa/ss@h.example/x", "https://***@h.example/x"], ["p@w@h.example:99999/x", "https://***@h.example:99999/x"]]) {
+      const stored = `https://${["user", rest].join(":")}`;
+      expect(maskUrlCredentials(stored)).toBe(shown);
+      expect(keepsStoredUrl(shown, stored)).toBe(true);
+    }
+    expect(maskUrlCredentials("https://h.example:99999/x")).toBe("https://h.example:99999/x");
   });
 });

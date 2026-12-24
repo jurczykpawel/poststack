@@ -86,12 +86,12 @@ describe("Problem alerts card: installation fallback", () => {
     expect(await save(withPw)).toContain("Authorization header");
     const { upsertAlertWebhook, getAlertWebhook } = await import("@/lib/notifications/alert-webhook");
     await upsertAlertWebhook(WS, { url: withPw });
-    expect(await save("https://user:***@hooks.example.com/a")).toContain("Alert webhook saved.");
+    expect(await save("https://***:***@hooks.example.com/a")).toContain("Alert webhook saved.");
     expect((await getAlertWebhook(WS))!.url).toBe(withPw);
     const { setConfig } = await import("@/lib/settings/config");
     await setConfig(KEY, withPw);
     const body = await page();
-    expect(body).toContain("https://user:***@hooks.example.com/a");
+    expect(body).toContain("https://***:***@hooks.example.com/a");
     expect(body).not.toContain("pw-secret");
   });
 

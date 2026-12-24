@@ -51,13 +51,13 @@ describe.skipIf(!TEST_DB)("webhook endpoint service", () => {
     await expect(svc.updateEndpoint(WS, ep.id, { url: withPw })).rejects.toMatchObject(refusal);
     // Saved before the rule: written straight to the row (legacy plaintext is still readable).
     await db.update(s.webhookEndpoints).set({ url: withPw }).where(eq(s.webhookEndpoints.id, ep.id));
-    for (const url of ["https://user:***@hook.example.com/ps", withPw]) {
+    for (const url of ["https://***:***@hook.example.com/ps", withPw]) {
       const updated = await svc.updateEndpoint(WS, ep.id, { url, active: false });
       expect(updated).toMatchObject({ url: withPw, active: false });
     }
-    await expect(svc.updateEndpoint(WS, ep.id, { url: "https://user:***@other.example.com/ps" })).rejects.toMatchObject(refusal);
+    await expect(svc.updateEndpoint(WS, ep.id, { url: "https://***:***@other.example.com/ps" })).rejects.toMatchObject(refusal);
     const { serializeEndpoint } = await import("@/server/handlers/v1/webhooks/serialize");
-    expect(serializeEndpoint((await svc.getEndpoint(WS, ep.id))!).url).toBe("https://user:***@hook.example.com/ps");
+    expect(serializeEndpoint((await svc.getEndpoint(WS, ep.id))!).url).toBe("https://***:***@hook.example.com/ps");
   });
 
   it("createEndpoint mints a signing secret, is active, persists url + event types, scoped to the workspace", async () => {

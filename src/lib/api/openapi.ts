@@ -514,7 +514,7 @@ export const openApiSpec = {
         type: "object",
         properties: {
           id: { type: "string", format: "uuid" },
-          url: { type: "string", format: "uri", description: "A password (or lone user name) in an address saved earlier is returned as ***; it is not sent with deliveries." },
+          url: { type: "string", format: "uri", description: "A user name and password in an address saved earlier are returned as ***; they are not sent with deliveries." },
           event_types: { type: "array", items: { type: "string" }, description: "Empty = subscribe to all event types" },
           active: { type: "boolean" },
           previous_secret_expires_at: { type: ["string", "null"], format: "date-time", description: "When the previous signing secret stops being used. Null outside a rotation grace window." },

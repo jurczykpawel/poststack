@@ -25,12 +25,14 @@ export function isSafeAlertWebhookUrl(raw: string): boolean {
   return !isBlockedIpLiteral(host);
 }
 
-/** The address as it may be shown: the password, or a lone user name (often a token), becomes ***. */
+/** The address as it may be shown: user name (often a token) and password become ***. In an address
+ *  that does not parse, everything from :// to the last @ is masked. */
 export function maskUrlCredentials(url: string): string {
-  const parsed = URL.canParse(url) ? new URL(url) : null;
-  if (!parsed?.username && !parsed?.password) return url;
+  if (!URL.canParse(url)) return url.replace(/:\/\/.*@/, "://***@");
+  const parsed = new URL(url);
+  if (!parsed.username && !parsed.password) return url;
+  if (parsed.username) parsed.username = "***";
   if (parsed.password) parsed.password = "***";
-  else parsed.username = "***";
   return parsed.toString();
 }
 
