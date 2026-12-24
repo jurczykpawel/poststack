@@ -15,6 +15,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Licenses are always verified with the official seller. The `LICENSE_JWKS_URL`, `LICENSE_REVOCATION_URL` and `SELLF_JWKS_FALLBACK` settings are no longer used, and you can remove them from `.env`.
 
 ### Fixed
+- Content: when several channels of a brand match a platform, the message now says so and asks you to pick one in Brands.
+- Command palette: every Settings page, such as API keys or License, can be found by its name.
 - Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
 - Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
 

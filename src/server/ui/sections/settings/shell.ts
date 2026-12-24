@@ -6,6 +6,7 @@ import { isInstanceOperator } from "@/lib/auth/instance-operator";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { t } from "@/lib/i18n";
 import { dashboardDoc } from "../../layout";
+import { SETTINGS_TABS } from "../../shell/nav";
 
 export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -13,18 +14,7 @@ export async function settingsAuth(c: Context): Promise<AuthContext | null> {
   return authenticateDashboard(c.req.raw).catch(() => null);
 }
 
-/** UXFLOW1 stage 7: each Settings tab is its own address. The first four belong to this workspace,
- *  the last two to the whole installation and are shown only to the instance operator. */
-const TABS = [
-  { path: "/settings/account", label: "Account", operator: false },
-  { path: "/settings/api-keys", label: "API keys", operator: false },
-  { path: "/settings/ai", label: "AI", operator: false },
-  { path: "/settings/data", label: "Data", operator: false },
-  { path: "/settings/integrations", label: "Integrations", operator: true },
-  { path: "/settings/license", label: "License", operator: true },
-] as const;
-
-export type SettingsTab = (typeof TABS)[number]["path"];
+export type SettingsTab = (typeof SETTINGS_TABS)[number]["path"];
 
 // Old one-page tabs were `/settings#<tab>`. `/settings` redirects without a fragment, so the browser
 // keeps the old fragment on the new address; this maps it to the page that holds that content now.
@@ -38,7 +28,7 @@ const legacyScript = raw(`<script>(function(){var m=${JSON.stringify(LEGACY_HASH
 /** The Settings frame: title, the top tabs (links, current one marked) and the page body. */
 export async function settingsPage(c: Context, a: AuthContext, tab: SettingsTab, body: Html): Promise<Response> {
   const [license, operator] = await Promise.all([getInstanceLicense(), isInstanceOperator(a)]);
-  const tabs = TABS.filter((x) => operator || !x.operator || x.path === tab);
+  const tabs = SETTINGS_TABS.filter((x) => operator || !x.operator || x.path === tab);
   return c.html(dashboardDoc(
     t("title.suffix", { section: "Settings" }),
     "/settings",

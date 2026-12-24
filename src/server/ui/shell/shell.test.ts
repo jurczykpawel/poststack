@@ -89,6 +89,13 @@ describe("renderPage shell", () => {
     expect(out).toMatch(/"label":"New post"/);
     expect(out).not.toMatch(/"href":"#"/);
   });
+
+  it("lists every Settings page in the palette by its name", async () => {
+    const out = s(await renderPage({ title: "Overview", nav: "overview", body: html`<p>x</p>`, products: ALL_AREAS }));
+    for (const [label, path] of [["Account", "account"], ["API keys", "api-keys"], ["AI", "ai"], ["Data", "data"], ["Integrations", "integrations"], ["License", "license"]]) {
+      expect(out).toContain(`{"label":"${label}","href":"/settings/${path}","hint":"Settings"}`);
+    }
+  });
 });
 
 describe("UXFLOW1 stage 1 menu", () => {

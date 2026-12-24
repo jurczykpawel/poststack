@@ -50,10 +50,12 @@ export async function resolveChannelForBrandPlatform(
   return { id: c.id, label: c.display_name ?? c.platform_id };
 }
 
-/** Why a brand has no channel for a platform, in the names people see. */
+/** Why a brand has no channel to post to on a platform, in the names people see. */
 export async function unmappedChannelReason(workspaceId: string, brandKey: string, platform: string): Promise<string> {
   const brand = await getBrand(workspaceId, brandKey);
   const label = EDITORIAL_PLATFORM_LABELS[platform as EditorialPlatform] ?? platform;
+  const matching = (await liveChannelsOfBrand(workspaceId, brandKey)).filter((c) => channelMatchesPlatform(platform, c));
+  if (matching.length > 1) return `Several ${label} channels match ${brand?.name ?? brandKey}. Pick the one to post to in Brands.`;
   return `No ${label} channel is mapped for ${brand?.name ?? brandKey}. Map one in Brands.`;
 }
 

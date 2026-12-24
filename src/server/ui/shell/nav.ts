@@ -63,6 +63,17 @@ export const COUNT_KEYS = ["inbox", "approvals", "channels"] as const;
 /** The settings foot link (always shown, never gated). */
 export const SETTINGS_ITEM: NavItem = { key: "settings", label: "Settings", href: "/settings", icon: "settings", area: "core" };
 
+/** Settings pages: the tabs on the Settings screen and entries in the palette. The `operator` ones
+ *  belong to the whole installation, so their tabs are shown only to the instance operator. */
+export const SETTINGS_TABS = [
+  { path: "/settings/account", label: "Account", operator: false },
+  { path: "/settings/api-keys", label: "API keys", operator: false },
+  { path: "/settings/ai", label: "AI", operator: false },
+  { path: "/settings/data", label: "Data", operator: false },
+  { path: "/settings/integrations", label: "Integrations", operator: true },
+  { path: "/settings/license", label: "License", operator: true },
+] as const;
+
 /** All nav items flattened (sections + settings foot). */
 export function allNavItems(): NavItem[] {
   return [...NAV_SECTIONS.flatMap((s) => s.items), NEW_POST_ITEM, SETTINGS_ITEM];
