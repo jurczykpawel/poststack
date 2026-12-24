@@ -9,14 +9,24 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.18] - 2026-12-24
+
 ### Changed
 - API: creating or updating posts and content now answers 422 to unknown or read-only fields and names each one, instead of ignoring them. Check integrations that send extra fields.
 - YouTube: when many channels are connected, channels without a comment in the last 7 days are checked for new comments less often (as rarely as every 4 hours), to stay within the daily API quota. Channels with recent comments are still checked every 15 minutes.
 - Webhooks: custom headers now belong to one server. Changing the protocol, host or port of an endpoint or the alert webhook asks for the headers again (API: 422 on `headers`; `{}` clears them). Changing only the path keeps them. Both forms can also remove saved headers.
+- API: a message that PostStack processes late now has the time it was sent in `created_at`, not the time it was processed. The conversation shows the same time.
+- Posts: when a channel is removed before a scheduled post goes out, the post now shows `failed` and sends the `post.failed` webhook, like any other failed publish. Before, it stayed `scheduled`.
 
 ### Fixed
 - Inbox on the free plan: Done, Reopen and the auto-replies switch now show that they need PRO before you click, and the hint in the reply box is fully visible on phones.
 - Webhooks: on phones each connected account shows as a card, so Fix and Re-apply stay on screen.
+- Replies: two requests with the same Idempotency-Key at the same moment now send one message. Before, both could be sent.
+- Sequences: on a phone, each sequence is shown as a card with all its buttons on screen.
+- Media from a URL: when the first address of a site cannot be reached, the next one is tried.
+- Brands: a missing channel is described with the platform and brand names you see in the panel, and says where to map one.
+- Contacts: on a phone the e-mail is shown once.
+- Connecting an app: the consent screen names the workspace also when you have only one.
 
 ## [0.27.17] - 2026-12-24
 
