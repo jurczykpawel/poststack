@@ -33,6 +33,8 @@ describe("components", () => {
     expect(s(dot("bad"))).toContain("tone-bad");
   });
   it("btn icon branch includes the sprite use element", () => {
-    expect(s(btn({ label: "Go", icon: "plus" }))).toContain('href="#i-plus"');
+    const out = s(btn({ label: "Go", icon: "plus" }));
+    expect(out).toContain('href="#i-plus"');
+    expect(out, "btn-ic is the boxed icon-only button").not.toContain("btn-ic");
   });
 });

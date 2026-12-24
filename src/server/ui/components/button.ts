@@ -1,5 +1,5 @@
 import { html, raw } from "hono/html";
-import type { IconName } from "./icons";
+import { icon, type IconName } from "./icons";
 type Html = ReturnType<typeof html>;
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 export interface BtnOpts {
@@ -15,7 +15,7 @@ export interface BtnOpts {
 
 export function btn(o: BtnOpts): Html {
   const cls = `btn btn-${o.variant ?? "secondary"} btn-${o.size ?? "md"}`;
-  const inner = html`${o.icon ? raw(`<svg class="btn-ic" width="14" height="14" aria-hidden="true"><use href="#i-${o.icon}"/></svg>`) : ""}${o.label}`;
+  const inner = html`${o.icon ? icon(o.icon, "ico", 14) : ""}${o.label}`;
   return o.href
     ? html`<a class="${cls}" href="${o.href}" ${raw(o.attrs ?? "")}>${inner}</a>`
     : html`<button class="${cls}" ${raw(o.attrs ?? "")}>${inner}</button>`;
