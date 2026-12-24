@@ -79,7 +79,7 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
   });
   await db
     .update(channels)
-    .set({ token_encrypted: encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp }) })
+    .set({ token_encrypted: encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp }), needs_reauth_at: null })
     .where(and(eq(channels.id, channel.id), isNull(channels.deleted_at)));
   return accessToken;
 }

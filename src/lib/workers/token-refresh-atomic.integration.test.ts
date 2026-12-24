@@ -53,7 +53,7 @@ beforeEach(async () => {
   await db.insert(s.channels).values({
     id: CH, workspace_id: WS, platform: "facebook", platform_id: "PG-TR",
     token_encrypted: crypto.encryptTokens({ access_token: "old", expires_at: Math.floor(Date.now() / 1000) + 10 }),
-    webhook_secret: "s", status: "needs_reauth", connection_mode: "oauth",
+    webhook_secret: "s", status: "needs_reauth", connection_mode: "oauth", needs_reauth_at: new Date(0),
   });
 });
 
@@ -84,6 +84,8 @@ describe("token refresh is atomic with the health flip", () => {
     if (!TEST_DB) return;
     await processTokenRefresh({ channelId: CH }, helpers);
     expect(await storedToken()).toEqual({ access_token: "new", status: "active" });
+    const dated = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { needs_reauth_at: true } });
+    expect(dated!.needs_reauth_at).toBeNull();
     // The surfaced token_expires_at must track the refreshed token (refreshToken returned now+5_000_000s),
     // not stay frozen at the connect-time value (now+10s) — otherwise the UI/scan see a stale expiry.
     const c = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { token_expires_at: true } });

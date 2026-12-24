@@ -104,7 +104,7 @@ export async function processTokenRefresh(
     const merged = mergeFbTokenFields(row.token_encrypted, refreshedTokens, context);
     await tx
       .update(channels)
-      .set({ token_encrypted: encryptTokens(merged), token_expires_at: refreshedExpiresAt })
+      .set({ token_encrypted: encryptTokens(merged), token_expires_at: refreshedExpiresAt, needs_reauth_at: null })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
     await markChannelHealthy(channelId, new Date(), tx);
   });

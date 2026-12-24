@@ -72,6 +72,7 @@ export async function processTokenRefresh(
     .set({
       token_encrypted: encryptTokens(mergeRefreshedBlob(currentBlob, merged)),
       token_expires_at: merged.expiresAt ? new Date(merged.expiresAt) : null,
+      needs_reauth_at: null,
       updated_at: new Date(),
     })
     .where(and(eq(channels.id, payload.channelId), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at)));

@@ -23,6 +23,7 @@ export async function refreshIfNearExpiry(
     await db
       .update(channels)
       .set({
+        needs_reauth_at: null,
         token_encrypted: encryptTokens(fresh),
         token_expires_at:
           typeof fresh.expires_at === "number" && fresh.expires_at > 0 ? new Date(fresh.expires_at * 1000) : null,

@@ -24,19 +24,20 @@ type Channel = typeof channels.$inferSelect;
 export async function pruneYouTubeData(now: Date = new Date()): Promise<void> {
   await db.update(channels).set({ needs_reauth_at: now })
     .where(and(eq(channels.platform, "youtube"), eq(channels.status, "needs_reauth"), isNull(channels.needs_reauth_at), isNull(channels.deleted_at)));
-  const limit = new Date(now.getTime() - ACCESS_GONE_DAYS * DAY_MS);
+  // An hour of slack: a run starting seconds earlier than the one that set the date must not wait a day.
+  const limit = new Date(now.getTime() - ACCESS_GONE_DAYS * DAY_MS + 3_600_000);
   const cutoff = new Date(now.getTime() - YOUTUBE_DATA_DAYS * DAY_MS);
   const rows = await db.select().from(channels).where(eq(channels.platform, "youtube"));
   for (const channel of rows) {
     try {
-      await dateLostAccess(channel, now);
+      const access = await dateLostAccess(channel, now);
       const lost = lostSince(channel, limit);
-      const gone = lost === "removed" || (lost === "revoked" && await checkAccess(channel) === "revoked");
+      const gone = lost === "removed" || (lost === "revoked" && access === "revoked");
       // All or nothing: the identities erased first are the only list of contacts to erase last.
       await db.transaction(async (tx) => {
         // Locked and re-read: the channel may have been connected again meanwhile.
         const [current] = await tx.select().from(channels).where(eq(channels.id, channel.id)).for("update");
-        if (current) await eraseChannelData(tx, current, gone && lostSince(current, limit) ? null : cutoff);
+        if (current) await eraseChannelData(tx, current, gone && current.token_encrypted === channel.token_encrypted && lostSince(current, limit) ? null : cutoff);
       });
     } catch (err) {
       console.error(`[youtube-retention] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
@@ -44,15 +45,16 @@ export async function pruneYouTubeData(now: Date = new Date()): Promise<void> {
   }
 }
 
-/** A paused or disabled channel is not polled, so ask Google here. A dated active one was switched on
- *  again without proof that its token works. The status stays as the client set it. */
-async function dateLostAccess(channel: Channel, now: Date): Promise<void> {
-  if (channel.deleted_at || channel.status === "needs_reauth" || (channel.status === "active" && !channel.needs_reauth_at)) return;
+/** Ask Google about every channel that may have lost access: a paused or disabled one is not polled, a
+ *  dated one has no proof either way. The status stays as it is. */
+async function dateLostAccess(channel: Channel, now: Date): Promise<Awaited<ReturnType<typeof checkAccess>> | undefined> {
+  if (channel.deleted_at || (channel.status === "active" && !channel.needs_reauth_at)) return;
   const access = await checkAccess(channel);
-  if (access === "unknown") return;
+  if (access === "unknown") return access;
   // Same token only: the channel may have been connected again while Google was answering.
   await db.update(channels).set({ needs_reauth_at: access === "works" ? null : sql`coalesce(${channels.needs_reauth_at}, ${now.toISOString()}::timestamp)` })
     .where(and(eq(channels.id, channel.id), eq(channels.token_encrypted, channel.token_encrypted)));
+  return access;
 }
 
 function lostSince(channel: Channel, limit: Date): "removed" | "revoked" | null {
