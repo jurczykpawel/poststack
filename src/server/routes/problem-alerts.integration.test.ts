@@ -95,6 +95,17 @@ describe("Problem alerts card: installation fallback", () => {
     expect(body).not.toContain("pw-secret");
   });
 
+  it("#147: shows every refusal in an announced error box, and success in the green one", async () => {
+    if (!TEST_DB) return;
+    const url = "https://hooks.example.com/a";
+    const save = async (body: object) => (await app.request("/settings/alert-webhook", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) })).text();
+    const withUser = Object.assign(new URL(url), { username: "user" }).href;
+    for (const body of [{ url: "not a url" }, { url: "http://10.0.0.5/hook" }, { url: withUser }, { url, extra: "{" }, { url, headers: "no colon here" }]) {
+      expect(await save(body), JSON.stringify(body)).toMatch(/<div class="notice notice-err" role="alert">[^<]*nothing saved\./);
+    }
+    expect(await save({ url })).toContain('<div class="notice notice-ok">Alert webhook saved.');
+  });
+
   it("shows state, then edits and clears the fallback through the existing credentials route", async () => {
     if (!TEST_DB) return;
     let body = await page();

@@ -1653,13 +1653,13 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     const keepsStored = keepsStoredUrl(url, existing?.url ?? "");
     if (keepsStored) url = existing!.url;
     if (!/^https?:\/\//.test(url)) {
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Enter a valid http(s) URL — nothing saved."));
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Enter a valid http(s) URL — nothing saved.", true));
     }
     const problem = keepsStored ? null : await webhookUrlError(url);
     if (problem) {
       const why = problem === WEBHOOK_URL_CREDENTIALS ? "Remove the user name and password from the URL and send them in an Authorization header (under Advanced)"
         : problem === INVALID_WEBHOOK_HOST ? "That URL's host name is not valid" : "That URL points at a private, local or reserved address, which this instance does not deliver to";
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${why} — nothing saved.`));
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${why} — nothing saved.`, true));
     }
     let extraFields: Record<string, unknown> = {};
     if (typeof form.extra === "string" && form.extra.trim()) {
@@ -1667,7 +1667,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
         const parsed = JSON.parse(form.extra);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) extraFields = parsed as Record<string, unknown>;
       } catch {
-        return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Extra fields must be valid JSON — nothing saved."));
+        return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Extra fields must be valid JSON — nothing saved.", true));
       }
     }
     let headerLines: Record<string, string> = {};
@@ -1676,7 +1676,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       toastHeader(c, "bad", err.message);
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${err.message} — nothing saved.`), 422);
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${err.message} — nothing saved.`, true), 422);
     }
     const selection = typeof form.selection === "string" && form.selection.trim()
       ? form.selection.split(",").map((s) => s.trim()).filter(Boolean)

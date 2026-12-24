@@ -13,8 +13,8 @@ type Html = ReturnType<typeof html>;
  * header VALUES are never echoed back — only their names. Headers are `Key: Value` lines; extra
  * payload fields a JSON object with {{placeholder}} tokens; field selection a comma list (blank = all).
  */
-export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure: boolean, upgradeUrl: string, msg?: string): Html {
-  const notice = msg ? html`<div class="notice notice-ok">${msg}</div>` : html``;
+export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure: boolean, upgradeUrl: string, msg?: string, refused = false): Html {
+  const notice = !msg ? html`` : refused ? html`<div class="notice notice-err" role="alert">${msg}</div>` : html`<div class="notice notice-ok">${msg}</div>`;
   if (!canConfigure) {
     return html`${notice}<div class="callout">${icon("lock", "ico", 15)}<div>Configuring problem alerts is ${proLink(upgradeUrl, "PRO")}.</div></div>`;
   }
