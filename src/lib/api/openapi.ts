@@ -11,9 +11,8 @@ import { BRAND } from "@/lib/brand";
 import { API_SCOPES, type ApiScope } from "@/lib/auth/scopes";
 import { platform as platformEnum } from "@/db/schema";
 import { z } from "zod";
-import { contentCreate, contentPatch, postPatch } from "@/lib/content/schemas";
+import { contentCreateBody, contentPatchBody, postCreateBody, postPatchBody } from "@/lib/content/schemas";
 import { brandCreate, brandPatch } from "@/lib/brands/validation";
-import { EDITORIAL_PLATFORMS } from "@/lib/brands/platforms";
 
 /** Machine-readable permission metadata for API docs and generated clients. */
 const requiresScope = <T extends ApiScope>(scope: T): { "x-required-scope": T } => ({
@@ -21,10 +20,12 @@ const requiresScope = <T extends ApiScope>(scope: T): { "x-required-scope": T } 
 });
 
 /** JSON request body generated from the route's own zod validator (one schema, no hand-written copy). */
-const zodBody = (schema: z.ZodType) => {
+const zodBody = (schema: z.ZodType, documented?: Record<string, z.core.JSONSchema.JSONSchema>) => {
   const { $schema: _dialect, ...jsonSchema } = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+  if (documented) jsonSchema.properties = { ...jsonSchema.properties, ...documented };
   return { required: true, content: { "application/json": { schema: jsonSchema } } };
 };
+const STRICT_BODY = "Read-only and unknown fields are refused with 422 naming each one.";
 const pathParam = (name: string, format?: "uuid") => ({ name, in: "path", required: true, schema: { type: "string", ...(format ? { format } : {}) } });
 
 const cursorParameters = (defaultLimit: number, description = "Opaque cursor from the previous response") => [
@@ -574,7 +575,8 @@ export const openApiSpec = {
         ...requiresScope("content:write"),
         tags: ["Publishing"],
         summary: "Create editorial content",
-        requestBody: zodBody(contentCreate),
+        description: STRICT_BODY,
+        requestBody: zodBody(contentCreateBody),
         responses: { "201": { description: "Created" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error, including a profile that names no brand of this workspace" } },
       },
     },
@@ -591,7 +593,8 @@ export const openApiSpec = {
         ...requiresScope("content:write"),
         tags: ["Publishing"],
         summary: "Update content",
-        requestBody: zodBody(contentPatch),
+        description: STRICT_BODY,
+        requestBody: zodBody(contentPatchBody),
         responses: { "200": { description: "Updated" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" }, "422": { description: "Validation error, including a profile that names no brand of this workspace" } },
       },
       delete: {
@@ -614,13 +617,13 @@ export const openApiSpec = {
         ...requiresScope("posts:write"),
         tags: ["Publishing"],
         summary: "Create an editorial post",
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["platform"], properties: {
+        requestBody: zodBody(postCreateBody, {
           autoStoryMode: { type: ["string", "null"], enum: ["card", "media", null], description: "null inherits the channel default; applies only when auto-Story is enabled (PRO)." },
-          platform: { type: "string", enum: [...EDITORIAL_PLATFORMS], description: "Case-insensitive; twitter is accepted as x." }, title: { type: "string", maxLength: 200 },
           articleUrl: { type: "string", format: "uri", description: "LinkedIn article source URL; http/https without credentials. Required to publish an article." },
-          description: { type: "string" }, mediaUrl: { type: "string", format: "uri", description: "Optional article thumbnail; one image." },
-        } } } } },
+          mediaUrl: { type: ["string", "null"], description: "Optional article thumbnail; one image." },
+        }),
         description:
+          `${STRICT_BODY} ` +
           "LinkedIn articles: set articleUrl and title (max 200); optional description and one thumbnail mediaUrl. " +
           "For Instagram and Facebook, mediaUrls with 2–10 URLs publishes every item in order as a carousel. Threads supports 2–20 images, videos or a mix. TikTok publishes 1–35 images as a photo post (WebP/JPEG, ≤20 MB each); every URL must be in TIKTOK_PULL_URL_PREFIX, otherwise 422 before any TikTok call. Photo title is limited to 90 UTF-16 units and description to 4000 (video caption: 2200). Photo Direct Post uses tiktokPrivacyLevel/tiktokDisableComment and the commercial toggles; Duet/Stitch apply to video only. " +
           "Instagram accepts images and videos; Facebook video requires channel.video_carousel=available. The list takes precedence over mediaUrl/videoUrl. " +
@@ -648,8 +651,8 @@ export const openApiSpec = {
         ...requiresScope("posts:write"),
         tags: ["Publishing"],
         summary: "Update a post",
-        requestBody: zodBody(postPatch),
-        description: `Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Returns 409 if the delivery is already publishing or no longer pending. Text, firstComment and media edits also update the pending payload atomically; sending deliveries return 409.`,
+        requestBody: zodBody(postPatchBody),
+        description: `${STRICT_BODY} Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Returns 409 if the delivery is already publishing or no longer pending. Text, firstComment and media edits also update the pending payload atomically; sending deliveries return 409.`,
 
         responses: { "200": { description: "Updated" }, "409": { description: "Delivery no longer pending" }, "422": { description: "Invalid schedule" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
       },

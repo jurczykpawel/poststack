@@ -35,7 +35,7 @@ export function zodDetails(e: ZodError): Detail[] {
 /** `zodDetails` for a strict request body: one entry per unknown field, with a hint on what to send instead. */
 export function strictBodyDetails(e: ZodError, hints: Record<string, string>): Detail[] {
   return e.issues.flatMap((i) => i.code !== "unrecognized_keys" ? zodDetails(new ZodError([i])) : i.keys.map((key) => ({
-    path: key,
+    path: [...i.path, key].join("."),
     message: `Unknown field "${key}". ${Object.hasOwn(hints, key) ? hints[key] : "Remove it; /api/docs lists the accepted fields."}`,
   })));
 }

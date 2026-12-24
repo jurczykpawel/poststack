@@ -249,3 +249,18 @@ describe.skipIf(!TEST_DB)("content type must be supported [#145]", () => {
     expect((await call("PATCH", `/content/${old.id}`, { contentType: "foo" })).status).toBe(422);
   });
 });
+
+describe.skipIf(!TEST_DB)("unknown content fields", () => {
+  it("refuses them on create and update, names them and stores nothing", async () => {
+    const created = await call("POST", "/content", { title: "x", titel: "y" });
+    expect(created.status).toBe(422);
+    expect((await created.json()).error.details).toEqual([{ path: "titel", message: expect.stringContaining('"titel"') }]);
+    expect(await db.select().from(s.content).where(eq(s.content.workspace_id, WS))).toHaveLength(0);
+
+    const { json } = await createOne();
+    const patched = await call("PATCH", `/content/${json.data.id}`, { title: "Renamed", titel: "y" });
+    expect(patched.status).toBe(422);
+    expect((await patched.json()).error.details.map((d: { path: string }) => d.path)).toEqual(["titel"]);
+    expect((await (await call("GET", `/content/${json.data.id}`)).json()).data.title).toBe("My idea");
+  });
+});

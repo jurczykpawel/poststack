@@ -1,9 +1,9 @@
 import { authenticateWithScope } from "@/lib/auth";
-import { ok, noContent, ApiErrors, zodDetails } from "@/lib/api/response";
+import { ok, noContent, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { camelizeKeys } from "@/lib/api/serialize";
 import { getPost, patchPost, deletePost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
-import { postPatch } from "@/lib/content/schemas";
+import { postPatchBody } from "@/lib/content/schemas";
 
 export const runtime = "nodejs";
 
@@ -23,8 +23,8 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   if (!auth) return ApiErrors.unauthorized();
   const { postId } = await ctx.params;
   const body = await request.json().catch(() => ({}));
-  const parsed = postPatch.safeParse(body);
-  if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  const parsed = postPatchBody.safeParse(body);
+  if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   const row = await patchPost(postId, auth.workspaceId, parsed.data);
   if (!row) return ApiErrors.notFound("Post");
   return ok(camelizeKeys(row));

@@ -367,3 +367,18 @@ it("documents what deleting content does to scheduled posts and deliveries", () 
   expect(operation.description).toMatch(/scheduled deliveries remain scheduled/i);
   expect(operation.description).toContain("POST /deliveries/{deliveryId}/cancel");
 });
+
+describe("strict request bodies", () => {
+  it.each([
+    ["/posts", "post", "postCreateBody"], ["/posts/{postId}", "patch", "postPatchBody"],
+    ["/content", "post", "contentCreateBody"], ["/content/{contentId}", "patch", "contentPatchBody"],
+  ] as const)("%s %s documents exactly the accepted fields and no others", async (path, method, name) => {
+    const schema = (await import("@/lib/content/schemas"))[name];
+    type Operation = { description?: string; requestBody: { content: { "application/json": { schema: { additionalProperties?: boolean; properties: object } } } } };
+    const operation = (openApiSpec.paths as unknown as Record<string, Record<string, Operation>>)[path]![method]!;
+    const body = operation.requestBody.content["application/json"].schema;
+    expect(body.additionalProperties).toBe(false);
+    expect(Object.keys(body.properties).sort()).toEqual(Object.keys(schema.shape).sort());
+    expect(operation.description).toContain("unknown fields are refused with 422");
+  });
+});
