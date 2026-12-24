@@ -50,6 +50,13 @@
       "when": 1785512942587,
       "tag": "0006_youtube_options_and_ai_disclosure",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798120889897,
+      "tag": "0007_channel_needs_reauth_at",
+      "breakpoints": true
     }
   ]
 }

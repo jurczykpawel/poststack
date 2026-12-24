@@ -6,6 +6,7 @@ import { ok, noContent, ApiErrors } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { emitEvent } from "@/lib/events";
+import { deleteYouTubeAiLogs } from "@/lib/retention";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -214,6 +215,7 @@ export async function DELETE(
     if (evtPairs.length > 0) {
       await tx.delete(webhookEvents).where(or(...evtPairs));
     }
+    await deleteYouTubeAiLogs(tx, and(eq(conversations.contact_id, contactId), eq(conversations.workspace_id, auth.workspaceId)));
     // Cascade removes ContactChannel, Conversations + Messages, enrollments, pending
     // approvals, broadcast recipients and outbound_deliveries (via foreign keys).
     // workspace_id alongside the PK keeps the erase tenant-scoped.

@@ -13,6 +13,9 @@ const WS = "11110000-0000-0000-0000-0000000000a1";
 const CH = "11110000-0000-0000-0000-0000000000a2";
 const YT_CHANNEL_ID = "UCmychannel";
 const realFetch = globalThis.fetch;
+/** `days` ago, at a whole second. */
+const daysAgo = (days: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - days * 86_400_000).toISOString();
+commentThreads.response.items[0].snippet.topLevelComment.snippet.publishedAt = daysAgo(3);
 
 function ytThread(id: string, publishedAt: string, author = `UCviewer-${id}`) {
   return {
@@ -100,7 +103,7 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     // A different comment in the same already open thread is activity, with no state transition.
     const next = structuredClone(commentThreads.response);
     next.items[0].snippet.topLevelComment.id = "example-comment-next";
-    next.items[0].snippet.topLevelComment.snippet.publishedAt = "2026-10-28T18:44:03.971Z";
+    next.items[0].snippet.topLevelComment.snippet.publishedAt = daysAgo(2);
     await poll.pollYouTubeChannel(CH, { fetchImpl: vi.fn(async () => Response.json(next)) as typeof fetch });
     expect(await events()).toHaveLength(1);
   });
@@ -126,7 +129,8 @@ describe("pollYouTubeChannel (real Postgres)", () => {
   it("ingests new comments into per-video comment threads + logs + persists the cursor", async () => {
     if (!TEST_DB) return;
     mockFetch();
-    setThreads([ytThread("c2", "2026-06-02T00:00:00Z"), ytThread("c1", "2026-06-01T00:00:00Z")], 'W/"page2"');
+    const newest = daysAgo(4);
+    setThreads([ytThread("c2", newest), ytThread("c1", daysAgo(5))], 'W/"page2"');
     const r = await poll.pollYouTubeChannel(CH);
     expect(r.ingested).toBe(2);
     expect(r.quotaSpent).toBe(1);
@@ -141,16 +145,16 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { last_comment_cursor: true } });
     const cursor = JSON.parse(ch!.last_comment_cursor!);
     expect(cursor.etag).toBe('W/"page2"');
-    expect(cursor.sincePublishedAt).toBe("2026-06-02T00:00:00Z"); // newest
+    expect(cursor.sincePublishedAt).toBe(newest);
   });
 
   it("dedups on re-poll (unique platform_comment_id) — no duplicate logs", async () => {
     if (!TEST_DB) return;
     mockFetch();
-    setThreads([ytThread("c1", "2026-06-01T00:00:00Z")]);
+    setThreads([ytThread("c1", daysAgo(5))]);
     await poll.pollYouTubeChannel(CH);
     // same comment returned again (e.g. cursor over-fetch)
-    setThreads([ytThread("c1", "2026-06-01T00:00:00Z")]);
+    setThreads([ytThread("c1", daysAgo(5))]);
     const r2 = await poll.pollYouTubeChannel(CH);
     expect(r2.ingested).toBe(0);
     const logs = await db.query.commentLogs.findMany({ where: eq(s.commentLogs.channel_id, CH) });
@@ -169,7 +173,7 @@ describe("pollYouTubeChannel (real Postgres)", () => {
   it("skips the channel's own comments (self-loop guard)", async () => {
     if (!TEST_DB) return;
     mockFetch();
-    setThreads([ytThread("own", "2026-06-05T00:00:00Z", YT_CHANNEL_ID), ytThread("viewer", "2026-06-04T00:00:00Z")]);
+    setThreads([ytThread("own", daysAgo(1), YT_CHANNEL_ID), ytThread("viewer", daysAgo(2))]);
     const r = await poll.pollYouTubeChannel(CH);
     expect(r.ingested).toBe(1); // only the viewer's comment
     const logs = await db.query.commentLogs.findMany({ where: eq(s.commentLogs.channel_id, CH) });
@@ -196,9 +200,9 @@ describe("freshYouTubeAccessToken", () => {
 it.each(["link", "preview", "source"])("keeps YouTube comment %s", async (check) => {
   await db.insert(s.autoReplyRules).values({ workspace_id: WS, channel_id: CH, name: "Review comments", trigger_type: "comment_keyword", trigger_config: { keywords: [{ value: "hello", match_type: "contains" }] }, response_type: "text", response_config: { text: "Thanks", reply_mode: "public" }, requires_approval: true, cooldown_seconds: 0 });
   mockFetch();
-  setThreads([ytThread("source-first", "2026-06-01T00:00:00Z", "UCviewer")]);
+  setThreads([ytThread("source-first", daysAgo(5), "UCviewer")]);
   await poll.pollYouTubeChannel(CH);
-  setThreads([ytThread("source-latest", "2026-06-02T00:00:00Z", "UCviewer")]);
+  setThreads([ytThread("source-latest", daysAgo(4), "UCviewer")]);
   await poll.pollYouTubeChannel(CH);
   const logs = await db.select().from(s.commentLogs).where(eq(s.commentLogs.channel_id, CH));
   if (check === "link") expect(logs.map(l => l.post_url)).toEqual(["https://www.youtube.com/watch?v=VIDx", "https://www.youtube.com/watch?v=VIDx"]);
@@ -344,5 +348,74 @@ describe("sweepYouTubeChannels (real Postgres)", () => {
     const second = await poll.sweepYouTubeChannels();
     expect(first.quotaSpent + second.quotaSpent).toBe(100);
     expect(new Set(polled).size).toBe(100);
+  });
+});
+
+describe("old comments are not acted on", () => {
+  const rule = () => db.insert(s.autoReplyRules).values({ workspace_id: WS, channel_id: CH, name: "Reply", trigger_type: "comment_keyword", trigger_config: { keywords: [{ value: "hello", match_type: "contains" }] }, response_type: "text", response_config: { text: "Thanks", reply_mode: "public" }, cooldown_seconds: 0 });
+  const replies = async () => (await db.execute(sql`select j.id from graphile_worker._private_jobs j join graphile_worker._private_tasks t on t.id = j.task_id where t.identifier = ${"outgoing-comment"}`)).rowCount;
+  const logs = () => db.$count(s.commentLogs, eq(s.commentLogs.channel_id, CH));
+
+  it("skips a comment published more than 30 days ago on a first poll after reconnecting", async () => {
+    if (!TEST_DB) return;
+    await rule();
+    mockFetch();
+    setThreads([ytThread("young", daysAgo(29)), ytThread("ancient", daysAgo(40))]);
+    expect((await poll.pollYouTubeChannel(CH)).ingested).toBe(1);
+    expect(await logs()).toBe(1);
+    expect(await replies()).toBe(1);
+  });
+
+  /** Poll one matching comment and send the queued reply, as the worker would. */
+  async function answer(published: string) {
+    await rule();
+    const sends = vi.fn();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/commentThreads")) return nextResponse();
+      sends();
+      return Response.json({ id: "our-reply" });
+    }) as typeof fetch;
+    setThreads([ytThread("answered", published)]);
+    await poll.pollYouTubeChannel(CH);
+    const { rows } = await db.execute(sql`select j.payload from graphile_worker._private_jobs j join graphile_worker._private_tasks t on t.id = j.task_id where t.identifier = ${"outgoing-comment"}`);
+    const { processOutgoingComment } = await import("@/lib/workers/outgoing-comment-worker");
+    await processOutgoingComment(rows[0].payload as never, { job: { id: "1", attempts: 1, max_attempts: 5 }, logger: { info: () => {}, warn: () => {}, error: () => {} } } as never);
+    await db.execute(sql`truncate table graphile_worker._private_jobs cascade`);
+    expect(sends).toHaveBeenCalledTimes(1);
+    expect(await deliveries()).toBe(1);
+    return sends;
+  }
+  const deliveries = () => db.$count(s.outboundDeliveries, eq(s.outboundDeliveries.channel_id, CH));
+  const sweep = async () => (await import("@/lib/workers/cron")).cronTaskList["prune-old-messages"]();
+  const again = async (published: string) => {
+    expect(await logs()).toBe(0);
+    expect(await deliveries()).toBe(0);
+    setThreads([ytThread("answered", published)], 'W/"e2"');
+    await poll.pollYouTubeChannel(CH);
+    expect(await replies()).toBe(0);
+  };
+
+  it("does not answer a comment again after its 31-day-old send record was removed", async () => {
+    if (!TEST_DB) return;
+    const sends = await answer(daysAgo(29));
+    const old = new Date(Date.now() - 31 * 86_400_000);
+    await db.update(s.commentLogs).set({ created_at: old }).where(eq(s.commentLogs.channel_id, CH));
+    await db.update(s.outboundDeliveries).set({ created_at: old }).where(eq(s.outboundDeliveries.channel_id, CH));
+    await sweep();
+    // Even with an empty cursor, the comment is now too old to be handled.
+    await db.update(s.channels).set({ last_comment_cursor: null }).where(eq(s.channels.id, CH));
+    await again(daysAgo(31));
+    expect(sends).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not answer a comment again after the channel was removed, erased and reconnected", async () => {
+    if (!TEST_DB) return;
+    const published = daysAgo(10);
+    const sends = await answer(published);
+    await db.update(s.channels).set({ deleted_at: new Date(Date.now() - 7 * 86_400_000), status: "disabled" }).where(eq(s.channels.id, CH));
+    await sweep();
+    await db.update(s.channels).set({ deleted_at: null, status: "active" }).where(eq(s.channels.id, CH));
+    await again(published);
+    expect(sends).toHaveBeenCalledTimes(1);
   });
 });

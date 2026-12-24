@@ -23,7 +23,7 @@ export async function markChannelNeedsReauth(
 ): Promise<void> {
   const channel = await db.query.channels.findFirst({
     where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
-    columns: { status: true, workspace_id: true, platform: true, display_name: true },
+    columns: { status: true, needs_reauth_at: true, workspace_id: true, platform: true, display_name: true },
   });
   if (!channel) return;
 
@@ -40,6 +40,8 @@ export async function markChannelNeedsReauth(
       // operator (last_error is the diagnostic log). Previously left null here, so every reauth path
       // fell back to a generic "Token needs reauthorization" in the UI.
       needs_reauth_reason: reason,
+      // The date of entering this state: later failures must not move it.
+      needs_reauth_at: channel.status === "needs_reauth" ? (channel.needs_reauth_at ?? now) : now,
       last_health_at: now,
     })
     .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))

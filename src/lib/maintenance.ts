@@ -20,7 +20,7 @@ const utcCutoff = (d: Date) => sql`${d.toISOString()}::timestamp`;
 const TERMINAL_LEDGER_TTL_MS = 90 * 86_400_000;
 
 /** Delivery states that are done (no further work). `held`/`pending`/`sending` are live. */
-const TERMINAL_DELIVERY_STATUSES = ["sent", "failed", "expired", "unknown"] as const;
+export const TERMINAL_DELIVERY_STATUSES = ["sent", "failed", "expired", "unknown"] as const;
 
 /** A `sending` row is normally transient — the next job attempt reconciles it to `unknown`. But if
  *  the job both crashed after committing `sending` AND exhausted its retries before the reconcile
