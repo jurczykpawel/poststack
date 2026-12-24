@@ -1,8 +1,10 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 import { db, isNulInputError, NUL_INPUT_MESSAGE } from "@/lib/db";
 import { contacts, contactChannels, channels } from "@/db/schema";
 import { applyTagsByName } from "@/lib/contacts/tags";
 import { emitEvent } from "@/lib/events";
+import { errorText, publicErrorText } from "@/lib/redact";
 
 export interface ImportContactInput {
   channel_id: string;
@@ -166,7 +168,8 @@ export async function upsertImportedContacts(rows: ImportContactInput[], workspa
       if (res.status === "created") created++;
       else updated++;
     } catch (err) {
-      const message = isNulInputError(err) ? NUL_INPUT_MESSAGE : err instanceof Error ? err.message : "import failed";
+      console.error(`[contacts-import] row ${i}: ${sanitizeForLog(errorText(err))}`);
+      const message = isNulInputError(err) ? NUL_INPUT_MESSAGE : publicErrorText(err, "import failed");
       results.push({ index: i, status: "error", error: message });
       failed++;
     }

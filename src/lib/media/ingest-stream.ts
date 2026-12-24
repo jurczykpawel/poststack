@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 import { createReadStream } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,14 +7,16 @@ import { join } from "node:path";
 import { ApiError } from "@/lib/api/response";
 import type { Storage } from "@/lib/storage/types";
 import { mediaMaxBytes } from "./read-capped";
+import { errorText, isDbError, publicErrorText } from "@/lib/redact";
 
 class IngestError extends ApiError {}
 
 export async function ingestStage<T>(stage: string, action: () => Promise<T>): Promise<T> {
   try { return await action(); } catch (cause) {
     if (cause instanceof IngestError) throw cause;
+    if (isDbError(cause)) console.error(`[media-ingest] ${stage}: ${sanitizeForLog(errorText(cause))}`);
     const error = new IngestError(cause instanceof ApiError ? cause.code : "ingest_failed",
-      `${stage}: ${cause instanceof Error ? cause.message : "Media ingest failed"}`, cause instanceof ApiError ? cause.status : 400);
+      `${stage}: ${publicErrorText(cause, "Media ingest failed")}`, cause instanceof ApiError ? cause.status : 400);
     error.cause = cause;
     throw error;
   }

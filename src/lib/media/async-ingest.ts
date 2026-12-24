@@ -7,7 +7,7 @@ import { addJobTx } from "@/lib/queue/client";
 import { getStorage } from "@/lib/storage";
 import { defaultProbe } from "./probe";
 import { getMedia, registerByUrl } from "./service";
-import { errorText } from "@/lib/redact";
+import { errorText, publicErrorText } from "@/lib/redact";
 
 export async function enqueueIngest(url: string, workspaceId: string) {
   return db.transaction(async tx => {
@@ -32,7 +32,7 @@ export async function processMediaIngest({ id, workspaceId }: { id: string; work
   try {
     await registerByUrl(row.source_url, { storage: getStorage(), probe: defaultProbe, handleId: id }, workspaceId);
   } catch (e) {
-    const reason = (e instanceof Error ? e.message : "Media ingest failed").slice(0, 1000);
+    const reason = publicErrorText(e, "Media ingest failed").slice(0, 1000);
     await db.update(media).set({ status: "failed", error: reason })
       .where(and(eq(media.id, id), eq(media.workspace_id, workspaceId), eq(media.status, "ingesting")));
     console.error(`[media-ingest] ${id}: ${sanitizeForLog(errorText(e instanceof Error ? e : reason))}`);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { redactSecrets } from "./redact";
-import { errorText, loggable } from "./redact";
+import { errorText, loggable, publicErrorText, DB_ERROR_TEXT } from "./redact";
 import pg from "pg";
 import { DrizzleQueryError } from "drizzle-orm";
 
@@ -73,5 +73,36 @@ describe("database errors in logs", () => {
     expect(errorText("plain")).toBe("plain");
     expect(loggable(err)).toBe(err);
     expect(loggable(queryError())).toBe(errorText(queryError()));
+  });
+});
+
+describe("database errors in texts that leave the log", () => {
+  const MARK = "marker-value-123";
+  const dbError = () => new DrizzleQueryError("select $1", [MARK], new Error("boom"));
+
+  it("uses one general sentence for a database error, also when wrapped", () => {
+    expect(publicErrorText(dbError())).toBe(DB_ERROR_TEXT);
+    expect(publicErrorText(new Error(`save failed: ${MARK}`, { cause: dbError() }))).toBe(DB_ERROR_TEXT);
+  });
+
+  it("keeps the text of every other error", () => {
+    expect(publicErrorText(new Error("rate limited (429)"))).toBe("rate limited (429)");
+    expect(publicErrorText("plain")).toBe("plain");
+    expect(publicErrorText(undefined, "import failed")).toBe("import failed");
+  });
+
+  it("names table, column and constraint only when they are strings", () => {
+    const err = Object.assign(new pg.DatabaseError("duplicate key", 0, "error"), { severity: "ERROR", code: "23505", line: 12, column: 37 });
+    expect(errorText(err)).toBe("SQLSTATE 23505 duplicate key");
+  });
+
+  it("describes database errors held by an AggregateError without values", () => {
+    const err = new AggregateError([dbError(), new Error("socket closed")], "2 writes failed");
+    for (const text of [errorText(err), String(loggable(err)), errorText(new Error("job", { cause: err }))]) {
+      expect(text).toContain("select $1");
+      expect(text).toContain("socket closed");
+      expect(text).not.toContain(MARK);
+    }
+    expect(publicErrorText(err)).toBe(DB_ERROR_TEXT);
   });
 });

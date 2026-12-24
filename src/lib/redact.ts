@@ -20,7 +20,7 @@ export function redactSecrets(s: string): string {
 // what an operator needs (SQL with placeholders, SQLSTATE, table/column/constraint, cause) instead.
 type DbError = Error & {
   query?: unknown; params?: unknown; severity?: unknown; code?: unknown;
-  table?: string; column?: string; constraint?: string;
+  table?: unknown; column?: unknown; constraint?: unknown;
 };
 
 const isQueryError = (e: DbError) => typeof e.query === "string" && Array.isArray(e.params);
@@ -36,7 +36,8 @@ function chain(err: unknown): unknown[] {
 }
 
 export function isDbError(err: unknown): boolean {
-  return chain(err).some((e) => e instanceof Error && (isQueryError(e) || isPgError(e)));
+  return chain(err).some((e) => e instanceof Error &&
+    (isQueryError(e) || isPgError(e) || (e instanceof AggregateError && e.errors.some(isDbError))));
 }
 
 /** The same params tail when the message already travels as a string (copied, stored, re-thrown). */
@@ -46,8 +47,13 @@ function describeLink(e: unknown): string {
   if (!(e instanceof Error)) return stripParams(String(e));
   const db = e as DbError;
   if (isQueryError(db)) return `Failed query: ${String(db.query)}`;
+  if (e instanceof AggregateError) {
+    // Its message may copy the held errors' messages, values included — each one is described anyway.
+    const own = e.errors.reduce<string>((text, inner) => inner instanceof Error && inner.message ? text.replace(inner.message, "") : text, e.message);
+    return `${stripParams(own)} [${e.errors.map(errorText).join("; ")}]`;
+  }
   if (!isPgError(db)) return stripParams(db.message);
-  const fields = (["table", "column", "constraint"] as const).flatMap((k) => (db[k] ? [`${k}=${db[k]}`] : []));
+  const fields = (["table", "column", "constraint"] as const).flatMap((k) => (typeof db[k] === "string" && db[k] ? [`${k}=${db[k]}`] : []));
   const message = String(db.code).startsWith("22") ? "invalid data value" : db.message;
   return [`SQLSTATE ${db.code}`, ...fields, message].join(" ");
 }
@@ -65,6 +71,14 @@ export function errorText(err: unknown): string {
     return text;
   });
   return parts.filter(Boolean).join(" | cause: ").replace(/[\r\n]+/g, " ");
+}
+
+export const DB_ERROR_TEXT = "A database error occurred. Try again; details are in the server log.";
+
+/** Text that leaves the server log (API, panel, webhook, stored column). Other errors keep their message. */
+export function publicErrorText(err: unknown, nonError = String(err)): string {
+  if (isDbError(err)) return DB_ERROR_TEXT;
+  return err instanceof Error ? err.message : nonError;
 }
 
 /** For `console.error("…", loggable(err))`: other errors pass through whole, stack included. */
