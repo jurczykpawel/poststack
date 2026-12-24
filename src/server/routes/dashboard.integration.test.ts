@@ -1426,6 +1426,14 @@ describe("dashboard inbox thread (MQA13 B02/B04/B07)", () => {
     expect(body).toContain("messaging window");
   });
 
+  it("shows a reply that waited too long for a reconnected channel as not delivered", async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "expired hello", status: "expired" });
+    const row = (await thread()).split("expired hello")[1].split("</span></span>")[0];
+    expect(row).toContain("Not delivered — the channel was reconnected too late to send it");
+    expect(row).not.toContain(" Sent");
+  });
+
   it("shows the stored failure_reason (escaped) instead of the generic text", async () => {
     if (!TEST_DB) return;
     await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "reason hello", status: "failed", failure_reason: "(#100) bad <b>recipient</b>" });
