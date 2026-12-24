@@ -57,20 +57,24 @@ export async function processOutgoingComment(
       return { platformMessageId: sent.platformMessageId };
     },
     onSent: async (tx, platformMessageId) => {
+      const logged = await tx
+        .update(commentLogs)
+        .set({ reply_sent: true, reply_text: text, matched_rule_id: sentByRuleId ?? null })
+        .where(and(eq(commentLogs.platform_comment_id, commentId), eq(commentLogs.channel_id, channelId)))
+        .returning({ id: commentLogs.id });
+      // Without a stored comment, an automation reply is kept in its thread like a manual one.
+      const repliedAt = payload.manualReplyAt ?? (logged.length ? undefined : payload.threadReplyAt);
+      const thread = and(eq(conversations.id, payload.conversationId!), eq(conversations.channel_id, channelId), eq(conversations.workspace_id, payload.workspaceId!));
       if (payload.heldMessageId && payload.conversationId) {
         await tx.update(messages).set({ status: "sent", platform_message_id: platformMessageId, failure_reason: null })
           .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, payload.conversationId)));
-      } else if (manual) {
+      } else if (manual || (repliedAt && (await tx.select({ id: conversations.id }).from(conversations).where(thread).for("update")).length)) {
         await tx.insert(messages).values({ conversation_id: payload.conversationId!, direction: "outbound", text, status: "sent", platform_message_id: platformMessageId });
       }
-      if (manual) {
+      if (manual || repliedAt) {
         await tx.update(conversations).set({ needs_manual_reply: false, last_message_at: new Date(), last_message_preview: truncateCodePoints(text, 255) })
-          .where(and(eq(conversations.id, payload.conversationId!), eq(conversations.channel_id, channelId), eq(conversations.workspace_id, payload.workspaceId!), sql`(${conversations.last_message_at} IS NULL OR date_trunc('milliseconds', ${conversations.last_message_at}) <= ${payload.manualReplyAt}::timestamptz)`));
+          .where(and(thread, sql`(${conversations.last_message_at} IS NULL OR date_trunc('milliseconds', ${conversations.last_message_at}) <= ${repliedAt}::timestamptz)`));
       }
-      await tx
-        .update(commentLogs)
-        .set({ reply_sent: true, reply_text: text, matched_rule_id: sentByRuleId ?? null })
-        .where(and(eq(commentLogs.platform_comment_id, commentId), eq(commentLogs.channel_id, channelId)));
     },
   }).catch(async (err) => {
     const job: { attempts: number; max_attempts: number } | undefined = helpers.job;

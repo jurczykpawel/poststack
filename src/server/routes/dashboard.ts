@@ -432,7 +432,7 @@ function renderMessageBody(it: Extract<ThreadItem, { kind: "message" }>): Html {
 export function renderMessages(items: ThreadItem[], threadType: ConversationThreadType = "dm", ctx?: ThreadContext): Html {
   if (items.length === 0) {
     return html`<p class="muted">${threadType === "comment"
-      ? "This comment thread has no messages yet — reply below to start a DM."
+      ? ctx?.youtubeChannel != null ? "Older comments are no longer stored." : "This comment thread has no messages yet — reply below to start a DM."
       : threadType === "email"
         ? "No emails yet — replies will appear here."
         : "No messages yet — say hello below."}</p>`;

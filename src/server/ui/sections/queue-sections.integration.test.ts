@@ -460,6 +460,28 @@ describe("retry needs a channel", () => {
   });
 });
 
+describe("publish now needs a channel", () => {
+  it("is offered for pending posts on a live channel and nowhere once the channel is removed", async () => {
+    if (!TEST_DB) return;
+    const gone = await addChannel(workspaceId, "Removed page");
+    await db.update(channels).set({ deleted_at: new Date(), status: "disabled" }).where(eq(channels.id, gone));
+    const at = new Date(Date.now() + HOUR);
+    for (const status of ["scheduled", "held"] as const) {
+      const live = await seed({ status, at });
+      const orphan = await seed({ status, at, channel: gone });
+      const lists = status === "held" ? ["/queue?status=attention"] : ["/queue", "/queue?status=scheduled"];
+      for (const path of [...lists, `/queue?open=${live}`]) {
+        expect(await page(path), `${status} ${path}`).toContain(`/queue/${live}/publish-now`);
+      }
+      for (const path of [...lists, `/queue?open=${orphan}`, `/queue/${orphan}`]) {
+        const out = await page(path);
+        expect(out, `${status} ${path}`).not.toContain(`/queue/${orphan}/publish-now`);
+        expect(out, `${status} ${path}`).toContain(`/queue/${orphan}/cancel`);
+      }
+    }
+  });
+});
+
 describe("queue actions keep the list in place", () => {
   it("publish now, cancel, retry and reschedule return the list for the address the viewer is on", async () => {
     if (!TEST_DB) return;

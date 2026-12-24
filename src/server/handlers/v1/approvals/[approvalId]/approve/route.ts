@@ -91,6 +91,7 @@ export async function POST(
       if (hasComment) {
         await enqueueCommentReply(tx, {
           channelId: row.channel_id,
+          conversationId: row.conversation_id,
           contactId: row.contact_id,
           comment: { text: comment!.text!, commentId: comment!.commentId! },
           sentByRuleId: row.rule_id ?? undefined,

@@ -1,4 +1,5 @@
-import { type SQL } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
+import { conversations } from "@/db/schema";
 import { addJobTx } from "@/lib/queue/client";
 import { TASK_MAX_ATTEMPTS } from "@/lib/queue/spec";
 import type { MessageContent } from "@/lib/platforms/base";
@@ -7,6 +8,7 @@ import type {
   OutgoingMessageJob,
   OutgoingPrivateReplyJob,
 } from "@/lib/queue/types";
+import type { Executor } from "@/lib/workers/delivery";
 
 /** Anything that can run `.execute` — a Drizzle db or an open transaction (mirrors addJobTx). */
 type TxExecutor = { execute: (query: SQL) => Promise<unknown> };
@@ -30,16 +32,24 @@ interface SendKeys {
  * send/job shape lives in ONE place.
  */
 export async function enqueueCommentReply(
-  tx: TxExecutor,
+  tx: Executor,
   args: {
     channelId: string;
+    conversationId: string;
     contactId: string;
     comment: { text: string; commentId: string };
     sentByRuleId?: string;
     keys: SendKeys;
   },
 ): Promise<void> {
+  const thread = await tx.query.conversations.findFirst({
+    where: eq(conversations.id, args.conversationId),
+    columns: { workspace_id: true, last_message_at: true },
+  });
   const job: OutgoingCommentJob = {
+    workspaceId: thread?.workspace_id,
+    conversationId: args.conversationId,
+    threadReplyAt: (thread?.last_message_at ?? new Date(0)).toISOString(),
     channelId: args.channelId,
     contactId: args.contactId,
     commentId: args.comment.commentId,

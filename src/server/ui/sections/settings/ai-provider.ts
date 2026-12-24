@@ -64,7 +64,7 @@ function modelList(models: AiModel[], list: { fetched_at: string; filtered_out: 
   const ids = JSON.stringify({ ids: models.map((m) => m.id) });
   return html`<div x-data="${ids}"><div x-show="open" x-cloak><div class="ai-list" id="ai-model-list" role="listbox" aria-label="Models">
     ${models.map((m) => html`<button type="button" class="ai-opt" role="option" data-id="${m.id}" data-s="${`${m.id} ${m.name ?? ""}`.toLowerCase()}"
-      x-show="!model || $el.dataset.s.includes(model.toLowerCase())" @mousedown.prevent="model = $el.dataset.id; open = false" @click="model = $el.dataset.id; open = false">
+      x-show="!model || $el.dataset.s.includes(model.toLowerCase())" @mousedown.prevent="model = $el.dataset.id; open = false" @click="model = $el.dataset.id; $el.form.model.focus(); open = false">
       <span><span class="ai-id">${m.id}</span>${m.name ? html`<br /><span class="muted">${m.name}</span>` : ""}</span>
       <span class="ai-meta">${[ctx(m.context), m.price_in !== undefined ? `$${m.price_in}/1M in` : ""].filter(Boolean).join(" · ")}</span></button>`)}
     <div class="ai-opt ai-custom" x-show="model && !ids.includes(model)">Use custom name: <span class="ai-id" x-text="model"></span> <span class="muted">(not on the provider's list; checked when you test)</span></div>

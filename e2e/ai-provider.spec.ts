@@ -280,6 +280,22 @@ for (const width of [1440, 390]) test(`AI model list: buttons take a held press 
     await expect(list).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(model).toHaveValue(id);
+    await expect(model).toBeFocused(); await expect(list).not.toBeVisible();
+
+    // Choosing with Enter or Space returns to the field; a later reload leaves the list closed.
+    const idle = () => expect(page.locator("#ai-models")).not.toHaveClass(/htmx-(request|swapping|settling)/);
+    for (const key of ["Enter", "Space"]) {
+      await openModelList(page);
+      await idle();
+      await model.press("Tab");
+      await page.route("**/providers/models", async (route) => { await new Promise((r) => setTimeout(r, 500)); await route.continue(); });
+      const reload = page.waitForResponse("**/providers/models");
+      await page.keyboard.press(key);
+      await expect(model).toBeFocused(); await expect(model).toHaveValue(id);
+      await reload; await idle();
+      await expect(list).not.toBeVisible(); await expect(page.getByRole("dialog", { name: "Edit AI provider", exact: true })).toBeVisible();
+      await page.unrouteAll({ behavior: "wait" });
+    }
     await openModelList(page);
     await page.getByRole("checkbox", { name: "Show all" }).focus(); await page.keyboard.press("Tab");
     await expect(button("Test connection")).toBeFocused(); await expect(list).not.toBeVisible();

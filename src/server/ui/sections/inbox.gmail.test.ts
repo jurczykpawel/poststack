@@ -100,6 +100,12 @@ describe("renderMessages — email empty state", () => {
     expect(out).toContain("comment thread");
     expect(out).not.toContain("No emails yet");
   });
+
+  it("does not offer a direct message on an empty YouTube comment thread", async () => {
+    const out = s(await renderMessages([], "comment", { name: "Ann", handle: "@ann", youtubeChannel: "My channel" }));
+    expect(out).toContain("Older comments are no longer stored.");
+    expect(out).not.toContain("DM");
+  });
 });
 
 
