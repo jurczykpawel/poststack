@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The import chain reaches db.ts and env.ts, which need these at load time.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ||= "postgres://x:y@localhost:5432/z";
+  process.env.JWT_SECRET ||= "test-secret-at-least-32-characters-long";
+  process.env.ENCRYPTION_KEY ||= "0".repeat(64);
+  process.env.APP_URL ||= "http://localhost:3000";
+  process.env.CRON_SECRET ||= "test-cron-secret-at-least-32-characters-long";
+});
 import { composeSchema } from "./compose";
 const issues = (platforms: string[], baseDescription = "Hello", mode = "now") => composeSchema.safeParse({
   brand: "b", title: "t", contentType: "text", mediaUrl: "", baseDescription,
