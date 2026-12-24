@@ -181,8 +181,12 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       helpers.logger.info(`delivery ${deliveryKey} terminal (${prior.status}) — skipping`);
       return "skipped_terminal";
     }
-    const parkedAs = prior.status === "held" && (prior.payload as Record<string, unknown>).heldMessageId;
-    if (parkedAs && payload.heldMessageId !== parkedAs) return "skipped_duplicate"; // the drain replays the parked row
+    // Continue on the parked inbox row, so the thread keeps one entry whoever sends it.
+    const parkedAs = (prior.payload as Record<string, unknown> | null)?.heldMessageId;
+    if (parkedAs && payload.heldMessageId !== parkedAs) {
+      await addJob(taskName as TaskName, { ...payload, heldMessageId: parkedAs } as unknown as TaskPayloadMap[TaskName], { jobKey: `recheck:${deliveryKey}` });
+      return "skipped_duplicate";
+    }
     // pending / failed / held → fall through and (re)attempt.
   }
 

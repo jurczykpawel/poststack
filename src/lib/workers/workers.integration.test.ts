@@ -1487,7 +1487,7 @@ describe("outbound delivery state machine", () => {
     return (r.rows[0] as { s: number } | undefined)?.s;
   };
 
-  describe("a repeated request while the first send is in progress", () => {
+  describe("a repeated request", () => {
     const RAW = "sk_live_recheck_manual_reply_key_0123456";
     const post = async () => {
       const { POST } = await import("@/server/handlers/v1/conversations/[conversationId]/messages/route");
@@ -1511,6 +1511,24 @@ describe("outbound delivery state machine", () => {
     });
     afterEach(async () => {
       if (TEST_DB) await db.delete(s.instanceLicense);
+    });
+
+    const setChannel = (status: "active" | "needs_reauth" | "paused") => db.update(s.channels).set({ status }).where(eq(s.channels.id, CH));
+
+    it.each([
+      ["active again without a drain", "active"],
+      ["paused, as a person is repeating it", "paused"],
+    ] as const)("sends a parked reply once when the channel is %s", async (_case, status) => {
+      if (!TEST_DB) return;
+      await setChannel("needs_reauth");
+      await post();
+      await runQueue();
+      expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+      await setChannel(status);
+      await post();
+      await runQueue();
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
     });
 
     // Leaves the first job inside the provider call after a second request has been worked off.
@@ -1626,6 +1644,39 @@ describe("outbound delivery state machine", () => {
     await reply("parked", "two");
     expect(provider.sendMessage).not.toHaveBeenCalled();
     expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+  });
+
+  it("keeps one inbox entry when the drained send fails and another job for the key runs", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await reply("drained", "one");
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue();
+    expect((await delivery("drained"))?.status).toBe("failed");
+    await reply("drained", "two");
+    await runQueue();
+    expect((await delivery("drained"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2); // the refused attempt and one send
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+  });
+
+  it("keeps an automated reply parked, with no job left over, while the channel is paused", async () => {
+    if (!TEST_DB) return;
+    const automated = () => w.processOutgoingMessage(
+      { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: "auto" } as never,
+      helpers,
+    );
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await automated();
+    await db.update(s.channels).set({ status: "paused" }).where(eq(s.channels.id, CH));
+    await automated();
+    await runQueue();
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await delivery("auto"))?.status).toBe("held");
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+    expect(await jobCount("outgoing-message")).toBe(0);
   });
 
   // The age of a claim must not depend on the time zone the database runs in.
