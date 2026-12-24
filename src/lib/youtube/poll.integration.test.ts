@@ -157,13 +157,13 @@ describe("pollYouTubeChannel (real Postgres)", () => {
     expect(logs).toHaveLength(1);
   });
 
-  it("returns notModified (zero quota) on a 304", async () => {
+  it("returns notModified and counts 1 quota unit on a 304", async () => {
     if (!TEST_DB) return;
     globalThis.fetch = vi.fn(async () => new Response(null, { status: 304 })) as typeof fetch;
     const r = await poll.pollYouTubeChannel(CH);
     expect(r.notModified).toBe(true);
     expect(r.ingested).toBe(0);
-    expect(r.quotaSpent).toBe(0);
+    expect(r.quotaSpent).toBe(1);
   });
 
   it("skips the channel's own comments (self-loop guard)", async () => {
@@ -275,5 +275,74 @@ describe("YouTube @handle backfill (real Postgres)", () => {
     await poll.pollYouTubeChannel(CH, { fetchImpl });
     expect(channelCalls(fetchImpl)).toBe(2);
     expect((await meta()).handle_checked_at).toBeUndefined();
+  });
+});
+
+describe("channelsDueForPoll", () => {
+  const NOW = Date.parse("2026-06-10T00:00:00Z");
+  const SLOT = 15 * 60_000;
+  const daysAgo = (d: number) => JSON.stringify({ etag: null, sincePublishedAt: new Date(NOW - d * 86400_000).toISOString() });
+  const rows = (active: number, quiet: number): { id: string; last_comment_cursor: string | null }[] =>
+    Array.from({ length: active + quiet }, (_, i) => ({ id: `channel-${i}`, last_comment_cursor: daysAgo(i < active ? 1 : 30) }));
+  /** Polls per channel id over `runs` consecutive 15-minute runs. */
+  const tally = (list: ReturnType<typeof rows>, runs: number) => {
+    const seen = new Map<string, number>(list.map((r) => [r.id, 0]));
+    for (let run = 0; run < runs; run++) {
+      for (const r of poll.channelsDueForPoll(list, NOW + run * SLOT)) seen.set(r.id, seen.get(r.id)! + 1);
+    }
+    return [...seen.values()];
+  };
+
+  it.each([10, 62])("polls all %i quiet channels on every run", (n) => {
+    if (!TEST_DB) return;
+    expect(tally(rows(0, n), 4)).toEqual(Array(n).fill(4));
+  });
+
+  it("100 channels, 10 active: quiet ones every 2nd run, within the daily budget", () => {
+    if (!TEST_DB) return;
+    const list = rows(10, 90);
+    expect(tally(list, 2)).toEqual([...Array(10).fill(2), ...Array(90).fill(1)]);
+    expect(tally(list, 96).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(6000);
+  });
+
+  it.each([[400, 40], [200, 60]])("%i channels, %i active: quiet ones once in 16 runs", (total, active) => {
+    if (!TEST_DB) return;
+    expect(tally(rows(active, total - active), 16)).toEqual([...Array(active).fill(16), ...Array(total - active).fill(1)]);
+  });
+
+  it("treats a comment from 6 days ago or a missing cursor as active, 8 days ago as quiet", () => {
+    if (!TEST_DB) return;
+    const probes = [{ id: "six", last_comment_cursor: daysAgo(6) }, { id: "eight", last_comment_cursor: daysAgo(8) }, { id: "new", last_comment_cursor: null }];
+    const seen = tally([...probes, ...rows(0, 800)], 16);
+    expect(seen.slice(0, 3)).toEqual([16, 1, 16]);
+  });
+});
+
+describe("sweepYouTubeChannels (real Postgres)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("splits many quiet channels across consecutive runs", async () => {
+    if (!TEST_DB) return;
+    const quiet = JSON.stringify({ etag: 'W/"q"', sincePublishedAt: "2020-01-01T00:00:00Z" });
+    await db.delete(s.channels).where(eq(s.channels.id, CH));
+    await db.insert(s.channels).values(Array.from({ length: 100 }, (_, i) => ({
+      id: `11110000-0000-0000-0001-${String(i).padStart(12, "0")}`, workspace_id: WS, platform: "youtube" as const,
+      platform_id: `UCquiet${i}`, display_name: `Quiet ${i}`, username: `@q${i}`, webhook_secret: "s", status: "active" as const,
+      token_encrypted: encryptTokens({ access_token: "at", refresh_token: "rt", expires_at: Math.floor(Date.now() / 1000) + 3600 }),
+      last_comment_cursor: quiet,
+    })));
+    const polled: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      polled.push(new URL(String(input)).searchParams.get("allThreadsRelatedToChannelId")!);
+      return new Response(null, { status: 304 });
+    }) as typeof fetch;
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const first = await poll.sweepYouTubeChannels();
+    expect(first.quotaSpent).toBeLessThan(100);
+    vi.setSystemTime(start + 15 * 60_000);
+    const second = await poll.sweepYouTubeChannels();
+    expect(first.quotaSpent + second.quotaSpent).toBe(100);
+    expect(new Set(polled).size).toBe(100);
   });
 });
