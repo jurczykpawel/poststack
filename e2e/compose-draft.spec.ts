@@ -46,3 +46,27 @@ test("a draft saved without a channel shows its caption and is continued in Comp
     await client.end();
   }
 });
+
+test("a continued text draft turns on only the channels that take text posts", async ({ page }) => {
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  try {
+    const { rows: [ws] } = await client.query("select workspace_id from brands where key='e2e-brand' limit 1");
+    await client.query(
+      `insert into channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status, connection_mode, brand_key, publish_target)
+       values ($1, 'telegram', 'e2e-tg-draft', 'E2E draft Telegram', 'x', 'wh', 'active', 'manual_token', 'e2e-brand', '@acme_news')`, [ws.workspace_id]);
+    const { rows: [draft] } = await client.query(
+      `insert into content (workspace_id, title, content_type, profile, base_description, status)
+       values ($1, 'Text draft to continue', 'text', 'e2e-brand', 'Hello', 'draft') returning id`, [ws.workspace_id]);
+
+    await page.goto(`/compose?draft=${draft.id}`);
+    await expect(page.locator(".target").filter({ hasText: "Instagram" })).toBeVisible();
+    await expect(page.locator(".target.on")).toHaveCount(1);
+    await expect(page.locator(".target.on")).toContainText("Telegram");
+    await expect(page.locator("form.compose-form button[type='submit']")).toBeEnabled();
+  } finally {
+    await client.query("delete from content where title='Text draft to continue'");
+    await client.query("delete from channels where platform_id='e2e-tg-draft'");
+    await client.end();
+  }
+});
