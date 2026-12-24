@@ -18,6 +18,8 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { ProRequiredError, LimitExceededError } from "@/lib/license/gate";
 import { authenticateDashboard } from "@/lib/auth";
 import { env } from "@/lib/env";
+import { isNulInputError, NUL_INPUT_MESSAGE } from "@/lib/db";
+import { errorText } from "@/lib/redact";
 
 const corsMiddleware = cors({
   origin: "*",
@@ -25,15 +27,6 @@ const corsMiddleware = cors({
   // Idempotency-Key lets a client safely retry a manual reply without double-sending.
   allowHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
 });
-
-/** Postgres "invalid byte sequence" (22021) / "unsupported Unicode escape" (22P05), anywhere in the cause chain. */
-function isNulInputError(e: unknown): boolean {
-  for (let cur = e, i = 0; cur && typeof cur === "object" && i < 5; cur = (cur as { cause?: unknown }).cause, i++) {
-    const code = (cur as { code?: unknown }).code;
-    if (code === "22021" || code === "22P05") return true;
-  }
-  return false;
-}
 
 export function buildApp(): Hono {
   const app = new Hono();
@@ -59,10 +52,9 @@ export function buildApp(): Hono {
     // A NUL character in any text field: Postgres rejects it (22021 text, 22P05 jsonb). One mapping
     // here instead of per-route validation — the input is the caller's mistake, not a server fault.
     if (isNulInputError(e)) {
-      const msg = "Text must not contain NUL (\\u0000) characters.";
-      if (c.req.path.startsWith("/api/")) return err("validation_error", msg, 422);
-      toastHeader(c, "bad", msg);
-      return c.text(msg, 422);
+      if (c.req.path.startsWith("/api/")) return err("validation_error", NUL_INPUT_MESSAGE, 422);
+      toastHeader(c, "bad", NUL_INPUT_MESSAGE);
+      return c.text(NUL_INPUT_MESSAGE, 422);
     }
     if (c.req.path.startsWith("/api/")) {
       // A feature gated behind a PRO license surfaces as 402, not a 500.
@@ -77,11 +69,11 @@ export function buildApp(): Hono {
       if (e instanceof ApiError) {
         return apiErrorResponse(e);
       }
-      console.error(`Unhandled API error on ${c.req.method} ${sanitizeForLog(c.req.path)}: ${sanitizeForLog(e instanceof Error ? e.message : String(e))}`);
+      console.error(`Unhandled API error on ${c.req.method} ${sanitizeForLog(c.req.path)}: ${sanitizeForLog(errorText(e))}`);
       return ApiErrors.internal();
     }
     if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return c.text(e.message, e.status);
-    console.error(`Unhandled error: ${sanitizeForLog(e instanceof Error ? e.message : String(e))}`);
+    console.error(`Unhandled error: ${sanitizeForLog(errorText(e))}`);
     return c.html(errorPage(500), 500);
   });
 

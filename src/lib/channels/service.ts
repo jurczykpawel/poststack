@@ -15,7 +15,7 @@ import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
-import { ProviderError } from "@/lib/providers/errors";
+import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
 import { threadsTokenDead } from "@/lib/channels/health-sweep";
@@ -24,6 +24,7 @@ import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig
 import { recordGrantedScopes } from "./granted-scopes";
 import { ApiError } from "@/lib/api/response";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { errorText } from "@/lib/redact";
 
 const META_HEALTH_PLATFORMS = new Set(["facebook", "instagram"]);
 
@@ -332,6 +333,10 @@ export async function resolveChannelPublishTarget(workspaceId: string, id: strin
   const blob = decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]);
   try { return await resolvePublishTarget(blob.access_token, input); }
   catch (err) {
+    if (err instanceof RateLimitedError) {
+      const wait = `${err.retryAfterSeconds} second${err.retryAfterSeconds === 1 ? "" : "s"}`;
+      throw new ApiError("validation_error", `Telegram is limiting requests. Try again in ${wait}.`, 422);
+    }
     if (err instanceof ProviderError && err.kind !== "transient") throw new ApiError("validation_error", err.message, 422);
     throw new ApiError("upstream_unavailable", "Telegram could not be reached — try again", 502);
   }
@@ -409,7 +414,7 @@ export async function applyGmailQuery(workspaceId: string, id: string, query: st
       try {
         await pollEmailChannel(id);
       } catch (err) {
-        console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+        console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${sanitizeForLog(errorText(err))}`);
         throw new ApiError("bad_gateway", "Gmail did not answer; the filter was not changed. Try again.", 502);
       }
     }
@@ -469,7 +474,7 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
     }
     await provider.deleteWebhook(token);
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).replaceAll(token || "\0", "[token]");
+    const message = errorText(error).replaceAll(token || "\0", "[token]");
     console.warn(`Could not remove the Telegram webhook of removed channel ${id}: ${message}`);
   }
 }

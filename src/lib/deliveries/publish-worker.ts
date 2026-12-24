@@ -18,7 +18,7 @@ import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
 import type { PublishRequest } from "@/lib/providers/types";
 import { MediaIngestingError, resolveMediaDetails } from "./resolve-media";
-import { redactSecrets } from "@/lib/redact";
+import { redactSecrets, loggable, errorText, publicErrorText } from "@/lib/redact";
 import { disclosureForPlatform } from "@/lib/ai-disclosure/mapping";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { getTikTokCreatorInfo } from "@/lib/channels/tiktok-creator-info";
@@ -102,7 +102,7 @@ async function buildAiDisclosureSent(
       at: new Date().toISOString(),
     };
   } catch (err) {
-    console.error("[publish-worker] failed to build ai_disclosure_sent audit trail for", deliveryId, err);
+    console.error("[publish-worker] failed to build ai_disclosure_sent audit trail for", deliveryId, loggable(err));
     return undefined;
   }
 }
@@ -275,7 +275,8 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
       await db.update(deliveries).set({ last_error: null, updated_at: new Date() })
         .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, "processing")));
     } catch (err) {
-      await db.update(deliveries).set({ last_error: redactSecrets(err instanceof Error ? err.message : String(err)), updated_at: new Date() })
+      helpers.logger.error(redactSecrets(`publish status check failed for post ${postId}: ${errorText(err)}`));
+      await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
         .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, "processing")));
       if (err instanceof TokenInvalidError) await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
       if (err instanceof RateLimitedError) pollDelayMs = err.retryAfterSeconds * 1000;
@@ -404,7 +405,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
       await failDelivery(postId, ws, err.message);
       return;
     }
-    await setStatus(postId, ws, "scheduled", { last_error: err instanceof Error ? err.message : String(err) });
+    await setStatus(postId, ws, "scheduled", { last_error: publicErrorText(err) });
     throw err;
   }
 
@@ -423,7 +424,8 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     // published clip is saved on the delivery so a retry continues with the next one.
     if (request.format === "story" && channel.platform === "instagram" && mediaKinds[0] === "video" && !((mediaDurationsSec[0] ?? Infinity) <= STORY_CLIP_SEC) && provider.publishStory) {
       const clips = await fetchInstagramStoryClips(mediaUrls[0]!, `stories/${postId}`).catch((err: unknown) => {
-        throw new PermanentError(`Story video could not be split into clips: ${err instanceof Error ? err.message : String(err)}`);
+        helpers.logger.error(redactSecrets(`story clips failed for post ${postId}: ${errorText(err)}`));
+        throw new PermanentError(`Story video could not be split into clips: ${publicErrorText(err)}`);
       });
       if (clips.length > 1) {
         const publishStory = provider.publishStory.bind(provider);
@@ -497,8 +499,8 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     // PSA2: anything else may have partially/fully landed on a multi-step provider. Leave `sending`
     // and rethrow — the retry is forced through the reconcile/unknown path, which never re-sends
     // without proof.
-    await setStatus(postId, ws, "sending", { last_error: err instanceof Error ? err.message : String(err) });
-    helpers.logger.error(redactSecrets(`publish error for post ${postId} (left sending for reconcile): ${String(err)}`));
+    await setStatus(postId, ws, "sending", { last_error: publicErrorText(err) });
+    helpers.logger.error(redactSecrets(`publish error for post ${postId} (left sending for reconcile): ${String(loggable(err))}`));
     throw err;
   }
 }

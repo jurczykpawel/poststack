@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 import { db } from "@/lib/db";
 import { channels, type Platform } from "@/db/schema";
 import { decryptChannelToken } from "./tokens";
@@ -12,6 +13,7 @@ import { markChannelHealthy } from "./health";
 import { getProvider } from "@/lib/platforms/registry";
 import { GRAPH_API_BASE, IG_GRAPH_BASE } from "@/lib/platforms/constants";
 import { diffFields, diffSubscribedFields, expectedPageFields, instagramLoginFields } from "@/lib/platforms/webhook-fields";
+import { errorText, publicErrorText, redactSecrets } from "@/lib/redact";
 
 /**
  * WEBHOOKSUB1: per-channel webhook subscription health. Lets a self-hosted PRO instance SEE which
@@ -88,6 +90,12 @@ async function fetchIgLoginSubscribedFields(
   return j.data?.[0]?.subscribed_fields ?? [];
 }
 
+/** Log a failed status check and give the text the panel may show. */
+function failureText(e: unknown): string {
+  console.error(`[subscription-status] ${sanitizeForLog(redactSecrets(errorText(e)))}`);
+  return publicErrorText(e);
+}
+
 /** SUBDUAL1: compute a DUAL channel's IG-Login per-account sub-result (active/missing vs
  *  instagramLoginFields). Never throws — a Graph/token error becomes a sub-result with all fields
  *  missing + the error message, so it can't break the page status it's attached to. */
@@ -101,7 +109,7 @@ async function igLoginSubResult(
     const { active, missing } = diffFields(instagramLoginFields(), current);
     return { active, missing, ok: missing.length === 0 };
   } catch (e) {
-    return { active: [], missing: [...instagramLoginFields()], ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { active: [], missing: [...instagramLoginFields()], ok: false, error: failureText(e) };
   }
 }
 
@@ -124,7 +132,7 @@ export async function channelSubscriptionStatus(
         const { active, missing } = diffFields(instagramLoginFields(), current);
         return { ...base, kind: "instagram_login", pageId: null, active, missing, ok: missing.length === 0 };
       } catch (e) {
-        return { ...base, kind: "instagram_login", pageId: null, active: [], missing: igExpected, ok: false, error: e instanceof Error ? e.message : String(e) };
+        return { ...base, kind: "instagram_login", pageId: null, active: [], missing: igExpected, ok: false, error: failureText(e) };
       }
     }
     const allExpected = [...expectedPageFields(wfPlatform)];
@@ -150,7 +158,7 @@ export async function channelSubscriptionStatus(
       ...(igLogin ? { igLogin } : {}),
     };
   } catch (e) {
-    return { ...base, kind: "page", pageId: null, active: [], missing: [...expectedPageFields(wfPlatform)], ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ...base, kind: "page", pageId: null, active: [], missing: [...expectedPageFields(wfPlatform)], ok: false, error: failureText(e) };
   }
 }
 

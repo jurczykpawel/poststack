@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { events, webhookEndpoints, webhookDeliveries } from "@/db/schema";
 import { addJobTx } from "@/lib/queue/client";
 import { safeFetchWebhook } from "./safe-target";
-import { redactSecrets } from "@/lib/redact";
+import { redactSecrets, publicErrorText } from "@/lib/redact";
 import { getEndpoint } from "./endpoints";
 import { isTransportManagedHeader } from "./header-map";
 import { signWebhook } from "./signature";
@@ -141,7 +141,7 @@ export async function processWebhookDelivery(payload: WebhookDeliveryJob, helper
       .set({ status: "delivered", http_status: httpStatus, last_error: null, updated_at: new Date() })
       .where(eq(webhookDeliveries.id, delivery.id));
   } catch (err) {
-    const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+    const msg = redactSecrets(publicErrorText(err));
     const lastAttempt = (helpers.job?.attempts ?? 1) >= (helpers.job?.max_attempts ?? 8);
     await db
       .update(webhookDeliveries)

@@ -14,6 +14,7 @@ import { resolveContactConversation } from "./resolve-contact";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
+import { errorText, publicErrorText } from "@/lib/redact";
 
 /** Shown in the inbox for a comment that carries no text (image, GIF, sticker). */
 export const ATTACHMENT_ONLY_PLACEHOLDER = "[image]";
@@ -44,7 +45,7 @@ async function resolvePostUrl(
   try {
     return await provider.getPostUrl(decryptTokens(channel.token_encrypted, channel.workspace_id && channel.platform && channel.platform_id ? [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id] : undefined), postId);
   } catch (err) {
-    helpers.logger.info(`post-url resolve failed post=${sanitizeForLog(postId)}: ${err instanceof Error ? err.message : String(err)}`);
+    helpers.logger.info(`post-url resolve failed post=${sanitizeForLog(postId)}: ${errorText(err)}`);
     return null;
   }
 }
@@ -220,7 +221,7 @@ export async function processIncomingComment(
     // On the final attempt the reply is permanently lost — record the event as `error` (with the
     // reason) before rethrowing, so the failure is visible in the log rather than silent.
     const final = await markEventOnTerminalFailure(helpers, eventKey, err, { contact_id: contactId, conversation_id: conversationId, comment_log_id: loggedId });
-    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: err instanceof Error ? err.message : String(err) });
+    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: publicErrorText(err) });
     throw err;
   }
   // Attach the comment-log row to the now-claimed event (the executor records contact/conversation

@@ -21,7 +21,7 @@ function telegram(chat: unknown, member: unknown) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const method = String(url).split("/").pop();
     const body = method === "getMe" ? docs.me : method === "getChat" ? chat : member;
-    return new Response(JSON.stringify(body), { status: (body as { ok: boolean }).ok ? 200 : 400 });
+    return new Response(JSON.stringify(body), { status: (body as { error_code?: number }).error_code ?? 200 });
   }));
 }
 const patch = (id: string, body: unknown) =>
@@ -78,6 +78,13 @@ describe("PATCH /channels/:id publish_target (Telegram, real Postgres)", () => {
     telegram(docs.chatChannel, docs.memberAdminNoPost);
     await expect(patch(TG, { publish_target: "@acme_news" })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("Add the bot as an administrator") });
     expect((await row())?.publish_target).toBe("@old_channel");
+  });
+
+  it("says when to try again if Telegram limits requests", async () => {
+    if (!TEST_DB) return;
+    telegram(docs.errRetry, docs.memberAdminCanPost);
+    await expect(patch(TG, { publish_target: "@acme_news" })).rejects.toMatchObject({ status: 422, message: "Telegram is limiting requests. Try again in 17 seconds." });
+    expect((await row())?.publish_target).toBeNull();
   });
 
   it("an empty value clears the target without calling Telegram", async () => {

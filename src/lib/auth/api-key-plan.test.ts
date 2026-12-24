@@ -6,6 +6,7 @@ vi.mock("@/lib/license/gate", async (original) => ({
   hasFeature: vi.fn(async () => licensed.value),
 }));
 vi.mock("@/lib/db", () => ({
+  isNulInputError: () => false,
   db: {
     query: { apiKeys: { findFirst: (...a: unknown[]) => findFirst(...a) } },
     update: () => ({ set: () => ({ where: () => ({ catch: () => {} }) }) }),

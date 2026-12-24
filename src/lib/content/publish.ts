@@ -1,4 +1,5 @@
 import { parseScheduledAt } from "@/lib/deliveries/schedule";
+import { IMAGE_TYPES, VIDEO_TYPES } from "./schemas";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts, content as contentTable, channels, deliveries, brands, media } from "@/db/schema";
@@ -8,7 +9,7 @@ import { channelMatchesPlatform } from "@/lib/channels/platform-match";
 import { enqueueIngest } from "@/lib/media/async-ingest";
 import { getMedia } from "@/lib/media/service";
 import type { PublishRequest } from "@/lib/providers/types";
-import { getProviderForPlatform } from "@/lib/providers";
+import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
 import { resolveDisclosure, type ResolvedDisclosure } from "@/lib/ai-disclosure/resolve";
@@ -41,7 +42,6 @@ export function prependDisclosureNote(caption: string | undefined, note: string 
 }
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
-const VIDEO_TYPES = new Set(["video", "reel", "short"]);
 
 /** Delivery format: explicit override > content_type > inferred from the media URL. */
 export function deriveFormat(opts: { contentType?: string | null; override?: string; mediaUrl: string }): string {
@@ -54,7 +54,7 @@ export function deriveFormat(opts: { contentType?: string | null; override?: str
 /** Is the asset a video or an image — from the content type, falling back to the media URL. */
 export function mediaKind(contentType: string | null | undefined, mediaUrl: string): "video" | "image" {
   const ct = (contentType ?? "").trim().toLowerCase();
-  if (ct === "image" || ct === "photo" || ct === "post" || ct === "feed_post" || ct === "carousel") return "image";
+  if (IMAGE_TYPES.has(ct)) return "image";
   if (VIDEO_TYPES.has(ct)) return "video";
   return VIDEO_RE.test(mediaUrl) ? "video" : "image";
 }
@@ -345,10 +345,7 @@ export async function preparePublishRequest(
     // LIPUB1: no media file. Allowed only when the target provider advertises a text format that needs
     // no media (LinkedIn / X / Threads); media-only platforms (IG/FB/YouTube/TikTok) still 422 here.
     // The rest of the capability rules (incl. "caption required") are enforced downstream by validate().
-    const supportsText = getProviderForPlatform(post.platform)
-      .capabilities()
-      .some((c) => c.format === "text" && c.media.min === 0);
-    if (!supportsText) throw new ApiError("invalid_request", "Post has no media to publish", 422);
+    if (!supportsTextOnly(post.platform)) throw new ApiError("invalid_request", "Post has no media to publish", 422);
     request = {
       format: format ?? "text",
       media: [],

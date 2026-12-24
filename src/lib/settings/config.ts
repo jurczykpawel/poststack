@@ -10,6 +10,7 @@ import { inArray } from "drizzle-orm";
 import { instanceSettings } from "@/db/schema";
 import { encryptString, decryptString } from "@/lib/crypto";
 import { CONFIG_KEYS, CONFIG_FIELDS, configField, type ConfigKey } from "./registry";
+import { maskUrlCredentials } from "@/lib/notifications/webhook-url";
 
 /** A key plus its legacy aliases, in read-priority order (canonical first). */
 function keyWithAliases(key: string): string[] {
@@ -157,7 +158,7 @@ export async function configStatus(): Promise<ConfigStatus[]> {
     const source: ConfigSource = hasDb ? "db" : envv ? "env" : "unset";
     const resolved = hasDb ? dbv! : envv;
     let preview = "";
-    if (source !== "unset") preview = f.secret ? "•••••• (set)" : resolved;
+    if (source !== "unset") preview = f.secret ? "•••••• (set)" : f.key === "CHANNEL_ALERT_WEBHOOK_URL" ? maskUrlCredentials(resolved) : resolved;
     return { key: f.key, group: f.group, label: f.label, secret: f.secret, help: f.help, source, preview };
   });
 }

@@ -48,7 +48,8 @@ import { t } from "@/lib/i18n";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { configStatus } from "@/lib/settings/config";
 import { getAlertWebhook, upsertAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
-import { INVALID_WEBHOOK_HOST, webhookUrlError } from "@/lib/webhooks/safe-target";
+import { INVALID_WEBHOOK_HOST, WEBHOOK_URL_CREDENTIALS, webhookUrlError } from "@/lib/webhooks/safe-target";
+import { keepsStoredUrl } from "@/lib/notifications/webhook-url";
 import { parseHeaderLines } from "@/lib/webhooks/header-map";
 import { buildDraftContext } from "@/lib/ai/draft-context";
 import type { Feature } from "@/lib/license/features";
@@ -1647,14 +1648,18 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     if (!canAlerts) return c.html(renderAlertWebhook(null, false, license.upgradeUrl));
 
     const form = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const url = typeof form.url === "string" ? form.url.trim() : "";
+    let url = typeof form.url === "string" ? form.url.trim() : "";
+    const existing = await getAlertWebhook(a.workspaceId);
+    const keepsStored = keepsStoredUrl(url, existing?.url ?? "");
+    if (keepsStored) url = existing!.url;
     if (!/^https?:\/\//.test(url)) {
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Enter a valid http(s) URL — nothing saved."));
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Enter a valid http(s) URL — nothing saved.", true));
     }
-    const problem = await webhookUrlError(url);
+    const problem = keepsStored ? null : await webhookUrlError(url);
     if (problem) {
-      const why = problem === INVALID_WEBHOOK_HOST ? "That URL's host name is not valid" : "That URL points at a private, local or reserved address, which this instance does not deliver to";
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${why} — nothing saved.`));
+      const why = problem === WEBHOOK_URL_CREDENTIALS ? "Remove the user name and password from the URL and send them in an Authorization header (under Advanced)"
+        : problem === INVALID_WEBHOOK_HOST ? "That URL's host name is not valid" : "That URL points at a private, local or reserved address, which this instance does not deliver to";
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${why} — nothing saved.`, true));
     }
     let extraFields: Record<string, unknown> = {};
     if (typeof form.extra === "string" && form.extra.trim()) {
@@ -1662,7 +1667,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
         const parsed = JSON.parse(form.extra);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) extraFields = parsed as Record<string, unknown>;
       } catch {
-        return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Extra fields must be valid JSON — nothing saved."));
+        return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, "Extra fields must be valid JSON — nothing saved.", true));
       }
     }
     let headerLines: Record<string, string> = {};
@@ -1671,13 +1676,12 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       toastHeader(c, "bad", err.message);
-      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${err.message} — nothing saved.`), 422);
+      return c.html(renderAlertWebhook(await getAlertWebhook(a.workspaceId), true, license.upgradeUrl, `${err.message} — nothing saved.`, true), 422);
     }
     const selection = typeof form.selection === "string" && form.selection.trim()
       ? form.selection.split(",").map((s) => s.trim()).filter(Boolean)
       : null;
     // Preserve previously-saved headers when the textarea is left blank (values are never echoed back).
-    const existing = await getAlertWebhook(a.workspaceId);
     const headers = Object.keys(headerLines).length ? headerLines : existing?.headers;
 
     await upsertAlertWebhook(a.workspaceId, {
@@ -2322,7 +2326,7 @@ function proLockMain(title: string, body: Html, upgradeUrl: string): Html {
     <h1>${title} <span class="badge">PRO</span></h1>
     <div class="card" style="max-width:38rem">
       <p>${body}</p>
-      <p class="muted" style="font-size:.85rem">Your automations keep running on the free plan — the bot answers everyone, with unlimited messages and contacts. The inbox and contacts CRM, where you see and manage individual people, are part of PRO.</p>
+      <p class="muted" style="font-size:.85rem">Your automations keep running on the free plan — the bot answers everyone, with unlimited messages and contacts. The contacts CRM and replying by hand are part of PRO; you can still read the inbox.</p>
       <a class="btn btn-primary" href="${upgradeUrl}" target="_blank" rel="noopener">Upgrade to PRO</a>
       <a class="btn" href="/overview">Back to overview</a>
     </div>

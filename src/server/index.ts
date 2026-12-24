@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { buildApp } from "./app";
 import { closeQueue } from "@/lib/queue/client";
 import { BRAND } from "@/lib/brand";
+import { loggable } from "@/lib/redact";
 
 const port = Number(process.env.PORT) || 3000;
 
@@ -32,7 +33,7 @@ async function shutdown(signal: string): Promise<void> {
       resolve();
     });
   });
-  await closeQueue().catch((err) => console.error("[server] error releasing queue pool:", err));
+  await closeQueue().catch((err) => console.error("[server] error releasing queue pool:", loggable(err)));
   process.exit(0);
 }
 

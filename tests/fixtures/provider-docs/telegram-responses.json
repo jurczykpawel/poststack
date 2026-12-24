@@ -17,6 +17,7 @@
   "errForbidden": { "ok": false, "error_code": 403, "description": "Forbidden: bot is not a member of the channel chat" },
   "errNoRights": { "ok": false, "error_code": 400, "description": "Bad Request: have no rights to send a message" },
   "errChatNotFound": { "ok": false, "error_code": 400, "description": "Bad Request: chat not found" },
+  "errMemberList": { "ok": false, "error_code": 400, "description": "Bad Request: member list is inaccessible" },
   "errRetry": { "ok": false, "error_code": 429, "description": "Too Many Requests: retry after 17", "parameters": { "retry_after": 17 } },
   "errUnauthorized": { "ok": false, "error_code": 401, "description": "Unauthorized" },
   "errBadUrl": { "ok": false, "error_code": 400, "description": "Bad Request: wrong file identifier/HTTP URL specified" }

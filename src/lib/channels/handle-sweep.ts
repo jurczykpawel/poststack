@@ -6,6 +6,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { GRAPH_API_BASE } from "@/lib/platforms/constants";
 import { queryCreatorInfo } from "@/lib/providers/tiktok-creator-info";
 import { handleRecentlyChecked, saveHandleResult } from "./handle-backfill";
+import { errorText } from "@/lib/redact";
 
 /**
  * One-time backfill of `channels.username` (the @handle shown on the card) for Facebook and TikTok
@@ -53,7 +54,7 @@ export async function backfillChannelHandles(opts: { fetchImpl?: typeof fetch } 
       await saveHandleResult(channel, handle);
       if (handle) filled++;
     } catch (err) {
-      console.error(`[handle-backfill] channel ${channel.id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+      console.error(`[handle-backfill] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
     }
   }
   return { checked, filled };

@@ -1,6 +1,7 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { webhookEvents } from "@/db/schema";
+import { publicErrorText } from "@/lib/redact";
 
 /** A Drizzle db or an open transaction — anything that can run `.insert` / `.update`. */
 type Executor = Pick<typeof db, "insert" | "update" | "query">;
@@ -159,7 +160,7 @@ export async function markEventOnTerminalFailure(
 ): Promise<boolean> {
   const job = helpers.job;
   if (!job || job.attempts < job.max_attempts) return false;
-  const detail = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  const detail = publicErrorText(err).slice(0, 500);
   try {
     await db
       .update(webhookEvents)

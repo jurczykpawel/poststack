@@ -62,6 +62,21 @@ describe("NUL character in text input", () => {
     expect(body.error.message).toMatch(/NUL/);
   });
 
+  it.each(["display_name", "platform_sender_id", "tags"])("contacts import: NUL in %s → the same message, not the database error", async (field) => {
+    if (!TEST_DB) return;
+    const channelId = "cccccccc-0000-4000-8000-0000000000e3";
+    await db.insert(s.channels).values({ id: channelId, workspace_id: WS, platform: "instagram", platform_id: "NUL", token_encrypted: "x", webhook_secret: "s" });
+    const bad = "bad\u0000value";
+    const res = await app.request("/api/v1/contacts", {
+      method: "POST",
+      headers: { authorization: `Bearer ${RAW_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel_id: channelId, platform_sender_id: "1", [field]: field === "tags" ? [bad] : bad }),
+    });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.details[0].message).toBe("Text must not contain NUL (\\u0000) characters.");
+    expect(await db.query.contacts.findFirst({ where: eq(s.contacts.workspace_id, WS) })).toBeUndefined();
+  });
+
   it("panel: text column (22021) on a dashboard form → 422 with a toast (not a 500 page), nothing saved", async () => {
     if (!TEST_DB) return;
     const res = await app.request("/settings/alert-webhook", {

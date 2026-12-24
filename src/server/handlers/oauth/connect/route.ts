@@ -1,7 +1,9 @@
 import { authenticateSession } from "@/lib/auth";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 import { env } from "@/lib/env";
 import { ApiErrors } from "@/lib/api/response";
 import { startPublishOAuth } from "@/lib/oauth/connect";
+import { errorText, isDbError, publicErrorText } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -20,6 +22,7 @@ export async function GET(request: Request, platform: string): Promise<Response>
     for (const c of cookies) headers.append("Set-Cookie", c);
     return new Response(null, { status: 302, headers });
   } catch (e) {
-    return ApiErrors.badRequest((e as Error).message);
+    if (isDbError(e)) console.error(`[oauth-connect] ${sanitizeForLog(errorText(e))}`);
+    return ApiErrors.badRequest(publicErrorText(e));
   }
 }

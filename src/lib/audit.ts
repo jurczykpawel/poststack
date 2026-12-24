@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { auditLogs } from "@/db/schema";
 import type { AuthContext } from "@/lib/auth";
+import { errorText } from "@/lib/redact";
 
 export type AuditActorType = "user" | "api_key" | "system";
 
@@ -55,6 +56,6 @@ export async function recordAudit(input: RecordAuditInput): Promise<void> {
       metadata: input.metadata ? JSON.parse(JSON.stringify(input.metadata)) : null,
     });
   } catch (err) {
-    console.error("[audit] failed to record:", err instanceof Error ? err.message : String(err));
+    console.error("[audit] failed to record:", errorText(err));
   }
 }

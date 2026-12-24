@@ -5,6 +5,7 @@ import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { subscribeChannelWebhooks } from "@/lib/channels/subscribe";
 import { ProRequiredError } from "@/lib/license/gate";
 import { env } from "@/lib/env";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
     return redirect(`/channels?connected=facebook&count=${accounts.length}`);
   } catch (e) {
     if (e instanceof ProRequiredError) return redirect("/channels?error=pro_required");
-    console.error("[oauth/facebook/callback]", e);
+    console.error("[oauth/facebook/callback]", loggable(e));
     return redirect("/channels?error=oauth_failed");
   }
 }

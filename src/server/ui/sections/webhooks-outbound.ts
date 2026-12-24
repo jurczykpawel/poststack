@@ -10,6 +10,7 @@ import {
   createEndpoint, getEndpoint, listEndpoints, updateEndpoint, rotateSecret, deleteEndpoint,
   type WebhookEndpoint,
 } from "@/lib/webhooks/endpoints";
+import { maskUrlCredentials } from "@/lib/notifications/webhook-url";
 import { parseHeaderLines, type HeaderMap } from "@/lib/webhooks/header-map";
 import { isHtmx, toastHeader } from "../components/toast";
 import { icon } from "../components/icons";
@@ -117,6 +118,7 @@ function headerAndExtraFields(headerNames: string[], extraJson: string, form: st
 /** One endpoint card: url, events, active toggle, revealable secret, edit form, rotate, delete. */
 function endpointCard(ep: WebhookEndpoint, highlight: boolean): Html {
   const form = `edit-${ep.id}`;
+  const url = maskUrlCredentials(ep.url);
   const selected = new Set(ep.event_types ?? []);
   const headerNames = Object.keys(ep.headers);
   const extraFields = ep.extra_payload_fields as Record<string, unknown>;
@@ -124,8 +126,9 @@ function endpointCard(ep: WebhookEndpoint, highlight: boolean): Html {
   return html`<div class="card${highlight ? " wh-just-created" : ""}" style="margin:.6rem 0${highlight ? ";border-color:var(--accent)" : ""}">
     <div class="row" style="align-items:center;gap:.5rem">
       <span class="badge tone-${ep.active ? "ok" : "neutral"}">${ep.active ? "Active" : "Inactive"}</span>
-      <code class="mono grow" style="overflow-x:auto;white-space:nowrap">${ep.url}</code>
+      <code class="mono grow" style="overflow-x:auto;white-space:nowrap">${url}</code>
     </div>
+    ${url !== ep.url ? html`<p class="muted" style="font-size:.8rem;margin:.3rem 0 0">The user name and password in this address are not sent. Put them in an <code>Authorization</code> custom header and remove them from the URL.</p>` : ""}
     <div class="muted" style="font-size:.82rem;margin:.4rem 0 .2rem">Events: ${eventsLabel(ep)}</div>
     ${highlight ? html`<div class="row" style="align-items:center;gap:.4rem;font-size:.8rem" x-data="{ show: true }">
       <span class="muted">Signing secret:</span>
@@ -148,7 +151,7 @@ function endpointCard(ep: WebhookEndpoint, highlight: boolean): Html {
       <summary style="cursor:pointer;font-size:.82rem;font-weight:600">Edit URL, events &amp; headers</summary>
       <form hx-post="/webhooks/outbound/${ep.id}" hx-target="#wh-outbound" hx-swap="outerHTML" style="margin-top:.5rem" ${formFeedback}>
         <label class="fld"><span>Endpoint URL</span>
-          <input type="url" name="url" value="${ep.url}" required style="${MONO}" ${errorAttributes(form, "url")} /></label>
+          <input type="url" name="url" value="${url}" required style="${MONO}" ${errorAttributes(form, "url")} /></label>
         ${errorSlot(form, "url")}
         <fieldset style="border:1px solid var(--border);border-radius:6px;padding:.5rem .6rem;margin:.4rem 0" tabindex="-1" ${errorAttributes(form, "event_types")}>
           <legend style="font-size:.8rem;padding:0 .3rem">Events <small class="muted">— none checked = all events</small></legend>

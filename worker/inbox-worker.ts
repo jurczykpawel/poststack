@@ -16,6 +16,8 @@ import { cronTaskList, CRONTAB } from "../src/lib/workers/cron";
 import { db } from "../src/lib/db";
 import { sendTelemetryOnBoot } from "../src/lib/telemetry/send";
 import { WorkerHeartbeat } from "./heartbeat";
+import { errorText, loggable } from "../src/lib/redact";
+import { workerLogger } from "../src/lib/queue/logger";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required");
@@ -38,6 +40,7 @@ async function main() {
     concurrency: 10,
     taskList,
     crontab: CRONTAB,
+    logger: workerLogger,
   });
 
   console.log(
@@ -68,7 +71,8 @@ async function main() {
   // graphile (queryable) — surface it in logs instead of failing silently.
   runner.events.on("job:failed", ({ job, error }) => {
     if (job.attempts >= job.max_attempts) {
-      const reason = job.last_error ?? (error instanceof Error ? error.message : String(error));
+      // The stored last_error holds the raw message; this attempt's error is described safely instead.
+      const reason = errorText(error ?? job.last_error);
       console.error(
         `[worker] dead-letter: task=${job.task_identifier} job=${job.id} exhausted ${job.max_attempts} attempts: ${reason}`
       );
@@ -79,6 +83,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[worker] fatal:", err);
+  console.error("[worker] fatal:", loggable(err));
   process.exit(1);
 });

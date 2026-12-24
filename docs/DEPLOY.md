@@ -320,17 +320,32 @@ set the desired `IMAGE_TAG` and return to the base Compose file.
 
 ## 4. Backups
 
+Run these in bash. `pipefail` makes the command end with a non-zero code when the dump fails; keep that line
+in a scheduled backup too. The single quotes matter: the user and database names are read inside the container.
+
 ```bash
-# Logical dump (portable; restore with psql / pg_restore)
-docker compose -f docker-compose.prod.yml exec postgres \
-  pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > poststack-$(date +%F).sql.gz
+set -o pipefail
+# Logical dump (plain SQL; restore with psql)
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "poststack-$(date +%F).sql.gz"
 ```
 
-Restore into a fresh stack:
+Check every backup before you rely on it. This prints `PostgreSQL database dump complete` for a full one and
+nothing for an empty or cut-off one:
 
 ```bash
+gunzip -c "poststack-$(date +%F).sql.gz" | tail -n 10 | grep "dump complete"
+```
+
+Restore into an empty database: on a new stack start only Postgres, restore, then start the rest.
+
+```bash
+set -o pipefail
+docker compose -f docker-compose.prod.yml up -d --wait postgres
 gunzip -c poststack-2026-06-16.sql.gz | \
-  docker compose -f docker-compose.prod.yml exec -T postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB"
+  docker compose -f docker-compose.prod.yml exec -T postgres \
+  sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "$POSTGRES_DB"'
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Deleted media in versioned storage

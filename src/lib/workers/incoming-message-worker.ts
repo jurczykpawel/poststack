@@ -14,6 +14,7 @@ import { applyCapture } from "@/lib/contacts/capture-apply";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitMessageReceived } from "@/lib/webhooks/inbound-events";
+import { publicErrorText } from "@/lib/redact";
 
 /**
  * Process an incoming DM from Facebook/Instagram.
@@ -227,7 +228,7 @@ export async function processIncomingMessage(
       await ifLatest({ needs_manual_reply: true });
     }
     const final = await markEventOnTerminalFailure(helpers, eventKey, err, { contact_id: contactId, conversation_id: conversation.id, message_id: messageId });
-    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: err instanceof Error ? err.message : String(err) });
+    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: publicErrorText(err) });
     throw err;
   }
 }

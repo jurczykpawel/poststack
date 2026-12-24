@@ -10,7 +10,7 @@ import type { TaskName, TaskPayloadMap } from "@/lib/queue/types";
 import { recordFirstResponse } from "@/lib/metrics/capture";
 import { approvalIdFromDelivery, recordApprovalFailure } from "@/lib/approvals/delivery";
 import { isContactSubscribed } from "@/lib/contacts/consent";
-import { redactSecrets } from "@/lib/redact";
+import { redactSecrets, publicErrorText } from "@/lib/redact";
 
 /** Stop re-enqueueing a perpetually rate-limited delivery once the ledger has counted this many
  *  attempts, so it fails (dead-letters) rather than rescheduling forever. */
@@ -228,7 +228,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     platformMessageId = res.platformMessageId ?? null;
   } catch (e) {
     if (approvalId && isAmbiguousSendError(e)) {
-      await db.update(outboundDeliveries).set({ status: "unknown", last_error: redactSecrets(e.message) })
+      await db.update(outboundDeliveries).set({ status: "unknown", last_error: redactSecrets(publicErrorText(e)) })
         .where(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id),
           eq(outboundDeliveries.status, "sending")));
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);
@@ -287,7 +287,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     }
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
-    const detail = e instanceof Error ? e.message : String(e);
+    const detail = publicErrorText(e);
     await recordFailure(detail);
     // Surface the failed delivery (throttled per channel, so a flapping send doesn't storm).
     await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail });

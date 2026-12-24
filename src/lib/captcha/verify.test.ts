@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+import { DrizzleQueryError } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CAPTCHA_HMAC, encodeCaptcha, solvedCaptcha } from "../../../tests/fixtures/captcha";
 
@@ -22,6 +24,16 @@ describe("captcha solutions", () => {
   it("rejects a second use", async () => {
     vi.mocked(rateLimit).mockResolvedValue({ allowed: false, remaining: 0, retryAfter: 3600 });
     expect((await verifyCaptcha(encodeCaptcha(await solvedCaptcha()))).success).toBe(false);
+  });
+
+  it("logs a failed counter write in the short form", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(rateLimit).mockRejectedValue(new DrizzleQueryError("insert into c values ($1)", ["marker-value"], new Error("connection lost")));
+    expect((await verifyCaptcha(encodeCaptcha(await solvedCaptcha()))).success).toBe(false);
+    const line = inspect(log.mock.calls);
+    log.mockRestore();
+    expect(line).toContain("insert into c");
+    expect(line).not.toContain("marker-value");
   });
 
   it("rejects a wrong solution for a valid signed challenge", async () => {

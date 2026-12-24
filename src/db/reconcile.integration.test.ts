@@ -131,3 +131,19 @@ describe("startup schema reconciliation", () => {
     expect((await columns()).some((c) => c.column_name === "ai_draft_prompt")).toBe(false);
   });
 });
+
+describe("startup migration failure", () => {
+  it("exits non-zero and names the failing file without the values", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "migrate-fail-"));
+    await cp("drizzle", join(cwd, "drizzle"), { recursive: true });
+    await writeFile(join(cwd, "drizzle/reconcile/9999_broken.sql"),
+      "CREATE TEMP TABLE t (v text UNIQUE); INSERT INTO t VALUES ('marker-value-123'), ('marker-value-123');");
+    const failure = await runMigration(cwd).then(() => undefined, (e: { code: number; stdout: string; stderr: string }) => e);
+    await rm(cwd, { recursive: true, force: true });
+    expect(failure?.code).toBe(1);
+    expect(failure!.stderr).toContain("reconcile 9999_broken.sql failed");
+    expect(failure!.stderr).toContain("23505");
+    expect(failure!.stderr).not.toContain("marker-value-123");
+    expect(failure!.stdout).not.toContain("database up to date");
+  });
+});

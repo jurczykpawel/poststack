@@ -234,3 +234,18 @@ it("keeps the scheduled post and delivery when deleting its content", async () =
   const saved = await (await call("GET", `/posts/${post.id}`)).json();
   expect(saved.data).toMatchObject({ contentId: null, deliveryId: delivery.id, delivery: { status: "scheduled" } });
 });
+
+describe.skipIf(!TEST_DB)("content type must be supported [#145]", () => {
+  it("answers 422 for an unknown type, and still edits a row that already holds one", async () => {
+    const bad = await call("POST", "/content", { title: "x", contentType: "foo" });
+    expect(bad.status).toBe(422);
+    expect((await bad.json()).error.details).toEqual([{ path: "contentType", message: expect.stringContaining("carousel") }]);
+
+    const [old] = await db.insert(s.content).values({ workspace_id: WS, title: "Old", content_type: "legacy-kind" }).returning();
+    expect((await call("GET", `/content/${old.id}`)).status).toBe(200);
+    const renamed = await call("PATCH", `/content/${old.id}`, { title: "Renamed" });
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json()).data.contentType).toBe("legacy-kind");
+    expect((await call("PATCH", `/content/${old.id}`, { contentType: "foo" })).status).toBe(422);
+  });
+});

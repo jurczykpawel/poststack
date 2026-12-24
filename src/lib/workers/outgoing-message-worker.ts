@@ -4,7 +4,7 @@ import { truncateCodePoints } from "@/lib/text";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, conversations, contacts, outboundDeliveries } from "@/db/schema";
-import { redactSecrets } from "@/lib/redact";
+import { redactSecrets, publicErrorText } from "@/lib/redact";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
@@ -109,7 +109,7 @@ export async function processOutgoingMessage(
       where: eq(outboundDeliveries.delivery_key, deliveryKey),
       columns: { last_error: true },
     });
-    const detail = ledger?.last_error ?? (thrown instanceof Error ? thrown.message : thrown ? String(thrown) : null);
+    const detail = ledger?.last_error ?? (thrown ? publicErrorText(thrown) : null);
     const failure_reason = detail ? truncateCodePoints(redactSecrets(detail), 500) : null;
     if (heldMessageId) await db.update(messages).set({ status: "failed", failure_reason }).where(eq(messages.id, heldMessageId));
     else {

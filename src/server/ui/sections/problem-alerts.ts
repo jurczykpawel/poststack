@@ -3,6 +3,7 @@ import { BRAND } from "@/lib/brand";
 import type { AlertWebhookConfig } from "@/lib/notifications/alert-webhook";
 import type { ConfigStatus } from "@/lib/settings/config";
 import { icon } from "../components/icons";
+import { maskUrlCredentials } from "@/lib/notifications/webhook-url";
 import { proLink } from "../components/pro-link";
 
 type Html = ReturnType<typeof html>;
@@ -12,11 +13,12 @@ type Html = ReturnType<typeof html>;
  * header VALUES are never echoed back — only their names. Headers are `Key: Value` lines; extra
  * payload fields a JSON object with {{placeholder}} tokens; field selection a comma list (blank = all).
  */
-export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure: boolean, upgradeUrl: string, msg?: string): Html {
-  const notice = msg ? html`<div class="notice notice-ok">${msg}</div>` : html``;
+export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure: boolean, upgradeUrl: string, msg?: string, refused = false): Html {
+  const notice = !msg ? html`` : refused ? html`<div class="notice notice-err" role="alert">${msg}</div>` : html`<div class="notice notice-ok">${msg}</div>`;
   if (!canConfigure) {
     return html`${notice}<div class="callout">${icon("lock", "ico", 15)}<div>Configuring problem alerts is ${proLink(upgradeUrl, "PRO")}.</div></div>`;
   }
+  const url = maskUrlCredentials(cfg?.url ?? "");
   const headerNames = cfg ? Object.keys(cfg.headers) : [];
   const extraCount = cfg ? Object.keys(cfg.extraFields).length : 0;
   const extraJson = extraCount ? JSON.stringify(cfg!.extraFields, null, 2) : "";
@@ -25,15 +27,16 @@ export function renderAlertWebhook(cfg: AlertWebhookConfig | null, canConfigure:
   const summary = cfg
     ? html`<div class="row" style="align-items:center;gap:.5rem;margin-bottom:.4rem">
         <span class="badge tone-${cfg.enabled ? "ok" : "neutral"}">${cfg.enabled ? "Enabled" : "Disabled"}</span>
-        <code class="mono grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${cfg.url}</code>
+        <code class="mono grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${url}</code>
         <button type="button" class="btn btn-sm" @click="open = !open" :aria-expanded="open">Edit</button>
       </div>
-      <p class="muted" style="font-size:.78rem;margin:0 0 .5rem">${headerNames.length} custom header(s) · ${extraCount} extra field(s)</p>`
+      <p class="muted" style="font-size:.78rem;margin:0 0 .5rem">${headerNames.length} custom header(s) · ${extraCount} extra field(s)</p>
+      ${url !== cfg.url ? html`<p class="muted" style="font-size:.78rem;margin:0 0 .5rem">The user name and password in this address are not sent. Put them in an <code>Authorization</code> custom header and remove them from the URL.</p>` : ""}`
     : html`<p class="muted" style="font-size:.85rem;margin:0 0 .5rem">Not configured yet.</p>`;
   return html`${notice}${summary}
     <form x-show="open || ${cfg ? "false" : "true"}" x-cloak hx-post="/settings/alert-webhook" hx-ext="json-enc" hx-target="#alert-webhook-area" hx-swap="innerHTML" style="max-width:560px">
       <label class="fld"><span>Webhook URL</span>
-        <input type="url" name="url" placeholder="https://hooks.example.com/alert" value="${cfg?.url ?? ""}" required style="${mono}" /></label>
+        <input type="url" name="url" placeholder="https://hooks.example.com/alert" value="${url}" required style="${mono}" /></label>
       <label class="compose-toggle"><input type="checkbox" name="enabled" value="true" ${cfg ? (cfg.enabled ? "checked" : "") : "checked"} /><span>Enabled</span></label>
       <details ${cfg && (headerNames.length || extraCount || selection) ? "open" : ""}><summary class="muted" style="cursor:pointer;font-size:.85rem;margin:.5rem 0">Advanced: headers and message template</summary>
         <label class="fld"><span>Custom headers <small>— one <code>Key: Value</code> per line, encrypted at rest${headerNames.length ? html` · currently set: <strong>${headerNames.join(", ")}</strong> (re-enter to change)` : html``}</small></span>

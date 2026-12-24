@@ -6,6 +6,7 @@ import { decryptTokens } from "@/lib/crypto";
 import { ok, ApiErrors } from "@/lib/api/response";
 import { GRAPH_API_BASE } from "@/lib/platforms/constants";
 import { truncateCodePoints } from "@/lib/text";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -98,7 +99,7 @@ export async function GET(
 
     return ok(posts);
   } catch (err) {
-    console.error("[channels/posts] Error:", err);
+    console.error("[channels/posts] Error:", loggable(err));
     return ApiErrors.internal("Failed to fetch posts");
   }
 }

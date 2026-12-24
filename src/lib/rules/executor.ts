@@ -33,6 +33,7 @@ import { enrollContactInSequence } from "@/lib/sequences/enroll";
 import { applyPersonalization, type PersonalizeContext } from "./personalization";
 import type { ProposedContent } from "@/lib/approvals/draft";
 import { buildDraftContext } from "@/lib/ai/draft-context";
+import { errorText } from "@/lib/redact";
 
 /** Upper bound on active auto-reply rules a workspace may have — enforced at create (a clean 422)
  *  and as a defensive `limit` on the per-message executor fetch, so neither the sanctioned API nor an
@@ -272,7 +273,7 @@ export async function evaluateRules(
     try {
       matched = matchRule(candidate, { text, eventType, postId, quickReplyPayload, postbackPayload, isStoryReply, isStoryMention, isReaction, reactionType });
     } catch (err) {
-      console.error(`[executor] rule ${candidate.id} match threw — skipping: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+      console.error(`[executor] rule ${candidate.id} match threw — skipping: ${sanitizeForLog(errorText(err))}`);
       continue;
     }
     if (!matched) continue;

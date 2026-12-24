@@ -11,6 +11,7 @@ import { classifyMessagingEvent, classifyChangeEvent, logWebhookMeta, type Webho
 import { allowRejectionLog } from "@/lib/webhook-events/log-throttle";
 import type { IncomingMessageJob, IncomingCommentJob, IncomingReactionJob, IncomingPostReactionJob, IncomingEchoJob, IncomingReceiptJob } from "@/lib/queue/types";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -200,7 +201,7 @@ export async function POST(request: Request) {
       await logEvent({ platform, object: payload.object, event_key: key, event_type: "unknown", sender_id: null, recipient_id: null, raw: payload });
       await markEventStatus(key, "unhandled").catch(() => {});
     } catch (err) {
-      console.error(`[webhook] failed to log catch-all (no-event) row:`, err);
+      console.error(`[webhook] failed to log catch-all (no-event) row:`, loggable(err));
     }
   }
 
@@ -227,7 +228,7 @@ async function resolveChannels(pageIds: string[], platform: Platform): Promise<M
     const want = new Set(pageIds);
     for (const r of rows) if (want.has(r.platform_id)) map.set(r.platform_id, r.id);
   } catch (err) {
-    console.error("[webhook] channel resolution failed:", err);
+    console.error("[webhook] channel resolution failed:", loggable(err));
   }
   return map;
 }
@@ -256,7 +257,7 @@ async function processClassified(
     // A logging failure must not return early — fall through to the enqueue. logEvent and addJob
     // share the same DB: if logging failed from a transient outage the enqueue fails too → 503 →
     // Meta retries (the rescue); otherwise the job is still created. (Telegram route does the same.)
-    console.error(`[webhook] failed to log event ${sanitizeForLog(classified.log.event_key)}:`, err);
+    console.error(`[webhook] failed to log event ${sanitizeForLog(classified.log.event_key)}:`, loggable(err));
   }
 
   // No-job event (unhandled type, malformed, or echo): mark terminal where applicable, run any
@@ -265,7 +266,7 @@ async function processClassified(
     if (classified.terminalStatus) {
       await markEventStatus(classified.log.event_key, classified.terminalStatus).catch(() => {});
     }
-    if (afterLog) await afterLog().catch((err) => console.error("[webhook] post-log step failed:", err));
+    if (afterLog) await afterLog().catch((err) => console.error("[webhook] post-log step failed:", loggable(err)));
     return 0;
   }
 
@@ -273,7 +274,7 @@ async function processClassified(
   try {
     await enqueue();
   } catch (err) {
-    console.error(`[webhook] failed to enqueue ${classified.job.task}:`, err);
+    console.error(`[webhook] failed to enqueue ${classified.job.task}:`, loggable(err));
     return 1;
   }
   return 0;

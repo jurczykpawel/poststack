@@ -13,6 +13,7 @@ import { stuckSendingSweep } from "@/lib/deliveries/publish-worker";
 import { runCompactHistory } from "@/lib/workers/compact-history-task";
 import { sendTelemetry } from "@/lib/telemetry/send";
 import { db } from "@/lib/db";
+import { errorText } from "@/lib/redact";
 
 /**
  * Cron-only maintenance tasks. These are NOT enqueued via addJob — graphile-worker drives them
@@ -50,7 +51,7 @@ export const cronTaskList = {
   // dead-letters the next send (and surface it in the panel + an alert).
   "channel-health-sweep": async () => {
     await sweepChannelHealth();
-    await backfillChannelHandles().catch((err) => console.error(`[channel-health-sweep] handle backfill: ${err instanceof Error ? err.message : String(err)}`));
+    await backfillChannelHandles().catch((err) => console.error(`[channel-health-sweep] handle backfill: ${errorText(err)}`));
   },
   // Daily proactive expiry scan: warn 7 days before a managed connection's 90-day data-access wall.
   "managed-expiry-scan": async () => {

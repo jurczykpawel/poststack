@@ -1,4 +1,4 @@
-import type { ZodError } from "zod";
+import { ZodError } from "zod";
 import "@/lib/validation/messages"; // human messages for every zod schema (see that module)
 
 export type ApiResponse<T> =
@@ -30,6 +30,14 @@ export class ApiError extends Error {
 /** Map a ZodError to field-level details for a 422 body. */
 export function zodDetails(e: ZodError): Detail[] {
   return e.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+}
+
+/** `zodDetails` for a strict request body: one entry per unknown field, with a hint on what to send instead. */
+export function strictBodyDetails(e: ZodError, hints: Record<string, string>): Detail[] {
+  return e.issues.flatMap((i) => i.code !== "unrecognized_keys" ? zodDetails(new ZodError([i])) : i.keys.map((key) => ({
+    path: key,
+    message: `Unknown field "${key}". ${Object.hasOwn(hints, key) ? hints[key] : "Remove it; /api/docs lists the accepted fields."}`,
+  })));
 }
 
 /**

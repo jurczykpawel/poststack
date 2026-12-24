@@ -9,6 +9,7 @@ import { recordResponseMetric } from "@/lib/metrics/capture";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { resolveContactConversation } from "./resolve-contact";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { publicErrorText } from "@/lib/redact";
 
 /**
  * Process an emoji reaction to one of our messages.
@@ -132,7 +133,7 @@ export async function processIncomingReaction(
     // On the final attempt the reply is permanently lost — record the event as `error` (with the
     // reason) before rethrowing, so the failure is visible in the log rather than silent.
     const final = await markEventOnTerminalFailure(helpers, eventKey, err, { contact_id: contactId, conversation_id: conversationId });
-    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: err instanceof Error ? err.message : String(err) });
+    if (final) await dispatchAlert({ type: "event_error", channelId: channel.id, workspaceId: channel.workspace_id, detail: publicErrorText(err) });
     throw err;
   }
   if (ruleId) {
