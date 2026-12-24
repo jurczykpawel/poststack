@@ -1505,7 +1505,7 @@ export const openApiSpec = {
         summary: "Send a manual reply",
         description: "Comment threads queue a public reply to the latest inbound comment. Other threads require a channel with direct messaging. Needs reply is cleared only after successful delivery, provided no newer activity arrived.",
         parameters: [
-          { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 200 }, description: "Repeat-safe send: the same key sends at most once (≤200 chars)" },
+          { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 200 }, description: "Repeat-safe send: the same key with the same text sends at most once; with different text it is refused with 422 `idempotency_key_reused`. Scoped to the conversation (≤200 chars)" },
         ],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["text"], properties: { text: { type: "string", minLength: 1, maxLength: 2000 } } } } } },
         responses: {
@@ -1514,7 +1514,7 @@ export const openApiSpec = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "404": { $ref: "#/components/responses/NotFound" },
-          "422": { description: "Validation error, `reply_unavailable` for an unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
+          "422": { description: "Validation error, `idempotency_key_reused` when the Idempotency-Key was already used with different text, `reply_unavailable` for an unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
         },
       },
     },
