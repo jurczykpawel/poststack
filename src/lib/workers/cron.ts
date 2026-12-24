@@ -1,6 +1,7 @@
 import { sweepInsights } from "@/lib/insights/schedule";
 import { pruneExpired } from "@/lib/maintenance";
 import { pruneOldMessages } from "@/lib/retention";
+import { pruneYouTubeData } from "@/lib/youtube/retention";
 import { scanExpiringTokens } from "@/lib/workers/token-refresh-scan";
 import { refreshLicense } from "@/lib/license/gate";
 import { sweepAccountSources } from "@/lib/channels/account-source";
@@ -26,9 +27,10 @@ export const cronTaskList = {
   "prune-expired": async () => {
     await pruneExpired();
   },
-  // Daily message retention prune (workspaces with a retention policy).
+  // Daily message retention prune (workspaces with a retention policy), then the fixed YouTube data lifetime.
   "prune-old-messages": async () => {
     await pruneOldMessages();
+    await pruneYouTubeData();
   },
   // Hourly token-refresh scan. Self-contained so the refresh cycle does not depend on an external
   // caller hitting GET /api/cron/token-refresh — a self-hoster following `docker compose up` would

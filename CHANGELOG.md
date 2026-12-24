@@ -10,9 +10,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Changed
+- YouTube: comments and data about their authors are kept for 30 days, and are erased within 7 days after a channel is removed or its access is revoked.
+- Erasing a contact also erases the AI logs of their YouTube conversations.
 - Licenses are always verified with the official seller. The `LICENSE_JWKS_URL`, `LICENSE_REVOCATION_URL` and `SELLF_JWKS_FALLBACK` settings are no longer used, and you can remove them from `.env`.
 
 ### Fixed
+- Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
 - Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
 
 ## [0.27.18] - 2026-12-24
