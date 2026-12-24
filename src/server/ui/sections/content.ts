@@ -399,6 +399,7 @@ async function detailPage(c: Context): Promise<Response> {
           <div class="panel-head"><h3>Content</h3>${brandChip(content.profile, brand)} ${statusBadge(content.status)}</div>
           <dl class="meta-list">
             <div class="meta-row"><dt>Type</dt><dd>${content.content_type ? icon(typeIcon(content.content_type), "ico", 14) : ""}<span class="mode-tag">${content.content_type ?? "—"}</span></dd></div>
+            ${content.base_description ? html`<div class="meta-row"><dt>Base caption</dt><dd><span style="white-space:pre-wrap">${content.base_description}</span> ${copyBtn(content.base_description, "Copy")}</dd></div>` : ""}
             ${content.base_hashtags ? html`<div class="meta-row"><dt>Base hashtags</dt><dd>${content.base_hashtags} ${copyBtn(content.base_hashtags, "Copy")}</dd></div>` : ""}
           </dl>
           ${content.script ? html`<details class="card-script"><summary>Script</summary><pre class="payload">${content.script}</pre></details>` : ""}
@@ -406,7 +407,7 @@ async function detailPage(c: Context): Promise<Response> {
         <div class="panel-head"><h3>Publish</h3><span class="panel-count">${content.posts.length}</span></div>
         ${content.posts.length
           ? html`${publishPanel(id, views)}${publishPanelScript()}`
-          : emptyState({ title: "No posts", body: "Per-platform posts for this content appear here." })}`,
+          : emptyState({ title: "No posts", body: "Per-platform posts for this content appear here.", action: content.status === "draft" ? { label: "Continue in Compose", href: `/compose?draft=${id}` } : undefined })}`,
     }),
   );
 }

@@ -167,21 +167,23 @@ export async function deleteContent(id: string, workspaceId: string): Promise<bo
 
 // ── editorial posts (workspace-scoped) ────────────────────────────────────────────
 
-async function assertContentWorkspace(contentId: string | null | undefined, workspaceId: string): Promise<void> {
+type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function assertContentWorkspace(contentId: string | null | undefined, workspaceId: string, tx: Executor): Promise<void> {
   if (contentId == null) return;
-  const row = await db.query.content.findFirst({
+  const row = await tx.query.content.findFirst({
     where: and(eq(contentTable.id, contentId), eq(contentTable.workspace_id, workspaceId)),
     columns: { id: true },
   });
   if (!row) throw new ApiError("not_found", "Content not found", 404);
 }
 
-export async function createPost(input: PostWritable, workspaceId: string, idempotencyKey?: string): Promise<PostRow> {
-  await assertContentWorkspace(input.contentId, workspaceId);
+export async function createPost(input: PostWritable, workspaceId: string, idempotencyKey?: string, tx: Executor = db): Promise<PostRow> {
+  await assertContentWorkspace(input.contentId, workspaceId, tx);
   const values = mapFields(input, POST_MAP, POST_DATES, POST_BLANK_TO_NULL) as typeof posts.$inferInsert;
   values.workspace_id = workspaceId;
   if (idempotencyKey) values.idempotency_key = idempotencyKey;
-  const [row] = await db.insert(posts).values(values).onConflictDoNothing().returning();
+  const [row] = await tx.insert(posts).values(values).onConflictDoNothing().returning();
   if (row) return row;
   if (idempotencyKey) {
     const r = await db.query.posts.findFirst({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.idempotency_key, idempotencyKey)) });
@@ -266,7 +268,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
 }
 
 export async function patchPost(id: string, workspaceId: string, patch: Partial<PostWritable>): Promise<PostRow | undefined> {
-  await assertContentWorkspace(patch.contentId, workspaceId);
+  await assertContentWorkspace(patch.contentId, workspaceId, db);
   return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx));
 }
 

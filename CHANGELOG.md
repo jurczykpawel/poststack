@@ -13,6 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Errors: when the database fails, API answers, the panel, alerts and history now show one short message; the details are in the server log.
 - Server logs: database errors now show the query and the cause in a shorter form.
 - Problem alerts: a refused setting (for example a private address) is now shown in a red error box instead of the green success box.
+- Content: a saved draft now shows its caption, and a draft without any channel posts has a "Continue in Compose" button.
 - Backups: the backup command in the README and the deployment guide could write an empty file and still report success. If you copied it into a script or a scheduled job, replace it with the new one and check your existing backups as described in `docs/DEPLOY.md`, section 4.
 - Upgrade page: the text no longer says that the inbox is part of PRO; on the free plan you can read it.
 - API: publishing a post with a field it does not know (for example `scheduledAt` instead of `when`) now answers 422 naming the field. Before, the field was ignored and the post could be published right away. Check your integrations if they send extra fields.

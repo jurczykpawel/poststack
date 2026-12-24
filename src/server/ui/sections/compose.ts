@@ -13,8 +13,9 @@ import { getBrand, listBrands } from "@/lib/brands/service";
 import { EDITORIAL_PLATFORMS, resolveBrandSlots } from "@/lib/brands/resolve";
 import { lockedBrandKeys } from "@/lib/brands/access";
 import { composeContent } from "@/lib/content/compose";
+import { getContent } from "@/lib/content/service";
 import { publishPosts } from "@/lib/content/publish-batch";
-import { MEDIA_URL_MSG, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
+import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
 import { sequences as sequencesTbl, channels } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
@@ -163,8 +164,8 @@ function composeScript(): Html {
         init() {
           var d = {};
           try { d = JSON.parse(document.getElementById("ps-compose-draft").textContent) || {}; } catch (e) {}
-          if (!d.brand || !data[d.brand]) return;
-          this.brand = d.brand; this.onBrandChange();
+          if (!d.draftId && (!d.brand || !data[d.brand])) return;
+          if (data[d.brand]) { this.brand = d.brand; this.onBrandChange(); }
           this.articleUrl = d.articleUrl || "";
           this.title = d.title || ""; this.type = d.contentType || "video";
           this.mediaUrl = d.mediaUrls?.[0] || d.mediaUrl || ""; this.extraMedia = (d.mediaUrls || []).slice(1); this.coverUrl = d.coverUrl || "";
@@ -175,7 +176,7 @@ function composeScript(): Html {
             var at = new Date(d.publish.at);
             if (Number.isFinite(at.getTime())) this.scheduleAt = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
           }
-          Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
+          if (d.posts) Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
             if (post) Object.assign(this.sel[p], { override: post.description || "", firstComment: post.firstComment || "", autoStory: !!post.autoStory, autoStoryMode: post.autoStoryMode || "" }); });
         },
         tt: window.psTikTokPanel(),
@@ -412,6 +413,7 @@ async function composePage(
   error?: string,
   draft?: unknown,
   mediaError = false,
+  draftId?: string,
 ): Promise<Html> {
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const seqJson = JSON.stringify({
@@ -439,6 +441,7 @@ async function composePage(
       <div class="compose" x-data="psCompose()">
         <form class="compose-form" method="post" action="/compose" @submit="onSubmit($event)">
           <input type="hidden" name="payload" x-ref="payload" />
+          ${draftId ? html`<input type="hidden" name="draft" value="${draftId}" />` : ""}
 
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
             <span class="api-hint">${codeGlyph}<b>Agents:</b> POST /api/v1/content</span>
@@ -666,7 +669,7 @@ async function composePage(
           </div>
         </aside>
       </div>
-      <script id="ps-compose-draft" type="application/json">${raw(JSON.stringify(draft ?? null).replace(/</g, "\\u003c"))}</script>
+      <script id="ps-compose-draft" type="application/json">${raw(JSON.stringify(draftId ? { ...(draft as object), draftId } : draft ?? null).replace(/</g, "\\u003c"))}</script>
       <script id="ps-compose-data" type="application/json">${raw(json)}</script>
       <script id="ps-compose-seq" type="application/json">${raw(seqJson)}</script>
       ${tiktokPanelScript()}
@@ -675,12 +678,34 @@ async function composePage(
   });
 }
 
+/** A saved content item of this workspace, by the id from the address or the form. */
+async function findDraft(id: string, workspaceId: string) {
+  return z.string().uuid().safeParse(id).success ? getContent(id, workspaceId) : undefined;
+}
+
+/** The saved draft in the shape of a submitted form, to fill Compose with it. */
+function draftPayload(row: NonNullable<Awaited<ReturnType<typeof findDraft>>>) {
+  let urls = row.media_urls as string[];
+  // A video draft saved with a cover but no video stores the cover alone.
+  if (urls.length === 1 && VIDEO_TYPES.has(row.content_type ?? "") && /\.(png|jpe?g|gif|webp|avif)(\?|$)/i.test(urls[0]!)) urls = ["", urls[0]!];
+  return {
+    brand: row.profile?.trim(), title: row.title, contentType: row.content_type ?? undefined,
+    // A single item is stored as [media, cover]; a carousel as its slides.
+    ...(row.content_type === "carousel" || urls.length > 2 ? { mediaUrls: urls } : { mediaUrl: urls[0], coverUrl: urls[1] }),
+    baseDescription: row.base_description, baseHashtags: row.base_hashtags,
+  };
+}
+
 export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
   r.get("/compose", guard, async (c) => {
     const a = await auth(c);
     if (!a) return c.redirect("/login");
     const lic = await getInstanceLicense();
-    return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId)));
+    const draftId = c.req.query("draft");
+    const row = draftId === undefined ? undefined : await findDraft(draftId, a.workspaceId);
+    if (draftId !== undefined && !row) return c.text("not found", 404);
+    if (row && (row.status !== "draft" || row.posts.length)) return c.redirect(`/content/${row.id}`);
+    return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), undefined, row && draftPayload(row), false, row?.id));
   });
 
   r.post("/compose", guard, async (c) => {
@@ -688,6 +713,11 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
     if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
     const form = await c.req.parseBody();
     const lic = await getInstanceLicense();
+    const row = form.draft === undefined ? undefined : await findDraft(String(form.draft), a.workspaceId);
+    if (form.draft !== undefined && !row) return c.text("not found", 404);
+    const draftId = row?.id;
+    const show = async (error: string, status: 400 | 409 | 422, filled: unknown, mediaError = false) =>
+      c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), error, filled ?? (row && draftPayload(row)), mediaError, draftId), status);
     let json: unknown;
     try { json = JSON.parse(String(form.payload ?? "{}")); } catch { json = null; }
     const result = composeSchema.safeParse(json);
@@ -701,16 +731,16 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });
       const msg = fixable ? formErrorText({ error: { details: issues } }, "Check the form and try again.") : "Could not read the form — please try again.";
-      return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), msg, fixable ? json : undefined, issues.some(i => ["mediaUrl", "mediaUrls"].includes(String(i.path[0])))), fixable ? 422 : 400);
+      return show(msg, fixable ? 422 : 400, fixable ? json : undefined, issues.some(i => ["mediaUrl", "mediaUrls"].includes(String(i.path[0]))));
     }
     const parsed = result.data;
     if (!await getBrand(a.workspaceId, parsed.brand)) {
-      return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), "Choose an existing brand.", parsed), 422);
+      return show("Choose an existing brand.", 422, parsed);
     }
     try { await validateComposeCarousel(parsed, a.workspaceId); }
     catch (e) {
       if (!(e instanceof ApiError)) throw e;
-      return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), e.message, parsed), 422);
+      return show(e.message, 422, parsed);
     }
     const mode = parsed.publish?.mode ?? "draft";
     const tik = parsed.posts.find((p) => p.platform === "tiktok");
@@ -735,9 +765,15 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
           }
         }
       }
-      if (error) return c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), error), 400);
+      if (error) return show(error, 400, draftId ? parsed : undefined);
     }
-    const { contentId, postIds } = await composeContent(parsed, a.workspaceId);
+    let saved: Awaited<ReturnType<typeof composeContent>>;
+    try { saved = await composeContent(parsed, a.workspaceId, draftId); }
+    catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 409) throw e;
+      return show(e.message, 409, parsed);
+    }
+    const { contentId, postIds } = saved;
     if (consentChannelId && tik) {
       await recordTikTokConsent(a.workspaceId, { type: "user", id: a.userId }, "content", contentId, {
         channelId: consentChannelId, postIds, mode, at: mode === "schedule" ? parsed.publish?.at : null,

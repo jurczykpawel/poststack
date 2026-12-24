@@ -721,3 +721,96 @@ describe("Compose drafts without channels or media", () => {
   });
 });
 
+
+describe("continuing a saved draft in Compose", () => {
+  const send = (payload: unknown, draft?: string) => app.request("/compose", {
+    method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ payload: JSON.stringify(payload), ...(draft === undefined ? {} : { draft }) }),
+  });
+  const get = (path: string) => app.request(path, { headers: { cookie } });
+  const base = { brand: "techskills.academy", title: "Continue me", contentType: "video", mediaUrl: "https://cdn.example.test/tt3.mp4", coverUrl: "https://cdn.example.test/cover.png", baseDescription: "Line one\n<b>two</b>", baseHashtags: "#a", posts: [] as { platform: string }[] };
+  const createDraft = async (title: string) => {
+    const res = await send({ ...base, title });
+    expect(res.status).toBe(303);
+    return res.headers.get("location")!.split("/").pop()!;
+  };
+  const rows = (title: string) => db.select().from(content).where(and(eq(content.workspace_id, workspaceId), eq(content.title, title)));
+  const postsOf = (id: string) => db.select().from(posts).where(eq(posts.content_id, id));
+  const refill = (page: string) => JSON.parse(page.match(/id="ps-compose-draft" type="application\/json">([^\n]*?)<\/script>/)![1]!);
+
+  it("shows the saved caption escaped, with its line breaks, and offers to continue", async () => {
+    if (!TEST_DB) return;
+    const id = await createDraft("Shown caption");
+    const page = await (await get(`/content/${id}`)).text();
+    expect(page).toContain("Line one\n&lt;b&gt;two&lt;/b&gt;");
+    expect(page).toContain("white-space:pre-wrap");
+    expect(page).toContain(`href="/compose?draft=${id}"`);
+    expect(page).toContain("Continue in Compose");
+    const form = await (await get(`/compose?draft=${id}`)).text();
+    expect(form).toContain(`name="draft" value="${id}"`);
+    expect(refill(form)).toMatchObject({ draftId: id, brand: base.brand, title: "Shown caption", contentType: "video", mediaUrl: base.mediaUrl, coverUrl: base.coverUrl, baseDescription: base.baseDescription, baseHashtags: "#a" });
+  });
+
+  it("puts a video draft's lone cover back into the cover field, not the media field", async () => {
+    if (!TEST_DB) return;
+    const id = (await send({ ...base, title: "Cover only", mediaUrl: "" })).headers.get("location")!.split("/").pop()!;
+    const filled = refill(await (await get(`/compose?draft=${id}`)).text());
+    expect(filled).toMatchObject({ coverUrl: base.coverUrl });
+    expect(filled.mediaUrl ?? "").toBe("");
+  });
+
+  it("updates the same row and creates its posts once", async () => {
+    if (!TEST_DB) return;
+    const id = await createDraft("Finish once");
+    const payload = { ...base, title: "Finish once", baseDescription: "Edited", posts: [{ platform: "instagram" }] };
+    const first = await send(payload, id);
+    expect(first.status).toBe(303);
+    expect(first.headers.get("location")).toBe(`/content/${id}`);
+    expect((await rows("Finish once")).map(r => [r.id, r.base_description, r.media_urls])).toEqual([[id, "Edited", [base.mediaUrl, base.coverUrl]]]);
+    expect((await postsOf(id)).map(p => p.platform)).toEqual(["instagram"]);
+    const second = await send(payload, id);
+    expect(second.status).toBe(409);
+    expect(await second.text()).toContain("already finished");
+    expect(await rows("Finish once")).toHaveLength(1);
+    expect(await postsOf(id)).toHaveLength(1);
+    expect((await get(`/compose?draft=${id}`)).headers.get("location")).toBe(`/content/${id}`);
+  });
+
+  it("creates posts for only one of two submits sent at the same time", async () => {
+    if (!TEST_DB) return;
+    const id = await createDraft("Race");
+    const payload = { ...base, title: "Race", posts: [{ platform: "instagram" }] };
+    const statuses = (await Promise.all([send(payload, id), send(payload, id)])).map(r => r.status).sort();
+    expect(statuses).toEqual([303, 409]);
+    expect(await postsOf(id)).toHaveLength(1);
+  });
+
+  it("keeps the draft id and the typed text through a validation error", async () => {
+    if (!TEST_DB) return;
+    const id = await createDraft("Error keeps id");
+    const res = await send({ ...base, title: "Error keeps id", mediaUrl: "", publish: { mode: "now" }, posts: [{ platform: "instagram" }] }, id);
+    expect(res.status).toBe(422);
+    const page = await res.text();
+    expect(page).toContain(`name="draft" value="${id}"`);
+    expect(refill(page)).toMatchObject({ draftId: id, baseDescription: base.baseDescription });
+    const unreadable = await (await send({ nonsense: true }, id)).text();
+    expect(refill(unreadable)).toMatchObject({ draftId: id, mediaUrl: base.mediaUrl });
+  });
+
+  it("treats another workspace's, an unknown and a malformed id as not found", async () => {
+    if (!TEST_DB) return;
+    const [other] = await db.insert(workspaces).values({ name: "Other drafts", slug: "other-drafts" }).returning();
+    try {
+      const [foreign] = await db.insert(content).values({ workspace_id: other!.id, title: "Foreign draft", base_description: "secret" }).returning();
+      for (const id of [foreign!.id, "00000000-0000-4000-8000-000000000000", "nope", ""]) {
+        expect((await get(`/compose?draft=${id}`)).status).toBe(404);
+        const res = await send({ ...base, title: "Stolen", posts: [{ platform: "instagram" }] }, id);
+        expect(res.status).toBe(404);
+      }
+      expect(await rows("Stolen")).toEqual([]);
+      expect(await db.query.content.findFirst({ where: eq(content.id, foreign!.id) })).toMatchObject({ title: "Foreign draft", base_description: "secret" });
+    } finally {
+      await db.delete(workspaces).where(eq(workspaces.id, other!.id));
+    }
+  });
+});
