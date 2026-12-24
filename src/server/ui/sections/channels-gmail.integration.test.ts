@@ -115,3 +115,55 @@ describe("channel detail page — Gmail filter panel", () => {
     expect(body).toContain('name="query"');
   });
 });
+
+describe("channel detail page — Resume / Enable", () => {
+  const OTHER_WS = "ff110000-0000-0000-0000-0000000000f5";
+  const insert = (status: "active" | "paused" | "disabled", values: Partial<typeof s.channels.$inferInsert> = {}) =>
+    db.insert(s.channels).values({
+      id: CH_TWITTER, workspace_id: WS, platform: "twitter", platform_id: "x-account",
+      token_encrypted: "x", webhook_secret: "s", status, connection_mode: "oauth", ...values,
+    });
+  const post = (action: "resume" | "enable") =>
+    app.request(`/channels/${CH_TWITTER}/${action}`, { method: "POST", headers: { cookie, "HX-Request": "true" } });
+  const status = async () => (await db.query.channels.findFirst({ where: eq(s.channels.id, CH_TWITTER) }))?.status;
+  const queuedTasks = async () => vi.mocked((await import("@/lib/queue/client")).addJobTx).mock.calls.map((c) => c[1]);
+
+  beforeEach(async () => {
+    vi.mocked((await import("@/lib/queue/client")).addJobTx).mockClear();
+  });
+  afterAll(async () => {
+    if (TEST_DB) await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));
+  });
+
+  it("Resume makes a paused channel active and queues both jobs", async () => {
+    if (!TEST_DB) return;
+    await insert("paused");
+    const res = await post("resume");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("HX-Trigger")).toContain("Channel resumed");
+    expect(await status()).toBe("active");
+    expect(await queuedTasks()).toEqual(["drain-channel", "resume-channel-enrollments"]);
+  });
+
+  it("Enable makes a disabled channel active and drains it", async () => {
+    if (!TEST_DB) return;
+    await insert("disabled");
+    const res = await post("enable");
+    expect(res.headers.get("HX-Trigger")).toContain("Channel enabled");
+    expect(await status()).toBe("active");
+    expect(await queuedTasks()).toEqual(["drain-channel"]);
+  });
+
+  it("says why when the account is active in another workspace and changes nothing", async () => {
+    if (!TEST_DB) return;
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));
+    await db.insert(s.workspaces).values({ id: OTHER_WS, name: "Other", slug: `gmail-ui-${OTHER_WS}` });
+    await insert("active", { id: CH_GMAIL, workspace_id: OTHER_WS });
+    await insert("disabled");
+    const res = await post("enable");
+    expect(res.headers.get("HX-Trigger")).toContain("This account is already connected and active in another workspace");
+    expect(res.headers.get("HX-Trigger")).not.toContain("Channel enabled");
+    expect(await status()).toBe("disabled");
+    expect(await queuedTasks()).toEqual([]);
+  });
+});

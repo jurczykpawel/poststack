@@ -1,14 +1,13 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
-import { db, isUniqueViolation } from "@/lib/db";
+import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
-import { ok, noContent, ApiErrors, ApiError } from "@/lib/api/response";
+import { ok, noContent, ApiErrors, ApiError, apiErrorResponse } from "@/lib/api/response";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
-import { addJobTx } from "@/lib/queue/client";
 import { z } from "zod";
 import { hasFeature } from "@/lib/license/gate";
 import { env } from "@/lib/env";
-import { deleteChannel, resolveChannelPublishTarget } from "@/lib/channels/service";
+import { deleteChannel, resolveChannelPublishTarget, updateChannel } from "@/lib/channels/service";
 
 export const runtime = "nodejs";
 
@@ -76,7 +75,7 @@ export async function PATCH(
 
   const existing = await db.query.channels.findFirst({
     where: and(eq(channels.id, channelId), eq(channels.workspace_id, auth.workspaceId), isNull(channels.deleted_at)),
-    columns: { id: true, status: true },
+    columns: { id: true },
   });
   if (!existing) return ApiErrors.notFound();
   if (Object.keys(parsed.data).length === 0) {
@@ -96,55 +95,9 @@ export async function PATCH(
 
   let updated;
   try {
-    // Apply the change AND, when this resumes the channel (→ active from paused/needs_reauth),
-    // enqueue the drain that flushes anything parked while it was off — in ONE transaction (a
-    // transactional outbox). A failed enqueue rolls the status flip back, so the next retry
-    // still sees `existing.status !== active` and re-drains, rather than stranding held
-    // messages behind an already-active channel (same fix as markChannelHealthy).
-    updated = await db.transaction(async (tx) => {
-      const [row] = await tx
-        .update(channels)
-        .set(data)
-        // workspace_id alongside the PK keeps the update tenant-scoped.
-        .where(and(eq(channels.id, channelId), eq(channels.workspace_id, auth.workspaceId), isNull(channels.deleted_at)))
-        .returning({
-          default_auto_story: channels.default_auto_story,
-          default_auto_story_mode: channels.default_auto_story_mode,
-          publish_target: channels.publish_target,
-          id: channels.id,
-          platform: channels.platform,
-          platform_id: channels.platform_id,
-          display_name: channels.display_name,
-          username: channels.username,
-          profile_picture: channels.profile_picture,
-          status: channels.status,
-          last_error: channels.last_error,
-          last_health_at: channels.last_health_at,
-          created_at: channels.created_at,
-        });
-      if (!row) throw new ApiError("not_found", "Channel not found", 404);
-      if (row.status === "active" && existing.status !== "active") {
-        await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
-        // Resuming a PAUSED channel also resumes any drip steps deferred by the pause, at once,
-        // instead of waiting for the 30-min poll. Enqueue a single background job (like the
-        // drain above) rather than fanning out an enqueue per enrollment inside THIS transaction —
-        // a channel can have tens of thousands of active enrollments, which would OOM/lock-timeout
-        // the unpause at scale. The worker keyset-pages them. (needs_reauth deferral goes via
-        // held/drain, not the pause path, so only `paused` is relevant here.)
-        if (existing.status === "paused") {
-          await addJobTx(tx, "resume-channel-enrollments", { channelId }, { jobKey: `resume-channel:${channelId}` });
-        }
-      }
-      return row;
-    });
+    updated = await updateChannel(auth.workspaceId, channelId, data);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404) return ApiErrors.notFound();
-    // Reactivating an account that is already active in another workspace hits the
-    // active-channel uniqueness index. The DB correctly rejects it (one live channel
-    // per account) — surface that as a clean conflict, not a 500.
-    if (isUniqueViolation(err)) {
-      return ApiErrors.conflict("This account is already connected and active in another workspace");
-    }
+    if (err instanceof ApiError) return err.status === 404 ? ApiErrors.notFound() : apiErrorResponse(err);
     throw err;
   }
 
