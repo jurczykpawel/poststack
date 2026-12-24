@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Upgrade page: the text no longer says that the inbox is part of PRO; on the free plan you can read it.
 - API: publishing a post with a field it does not know (for example `scheduledAt` instead of `when`) now answers 422 naming the field. Before, the field was ignored and the post could be published right away. Check your integrations if they send extra fields.
 - Content API: an unknown `contentType` is now refused with the list of supported types, instead of being saved.
+- Telegram "Publish to": a channel the bot is not in now tells you to add the bot as an administrator, and a Telegram rate limit tells you when to try again.
 - Sign-in: opening a bookmark or an e-mail link while signed out now takes you to that page after you sign in, instead of the inbox.
 - Registration: creating an account from a link or while connecting an app now takes you on to that page instead of the inbox.
 - Sign-in: if you are already signed in, the sign-in and registration pages take you straight to the panel instead of showing the form again.

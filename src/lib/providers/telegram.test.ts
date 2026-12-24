@@ -169,6 +169,11 @@ describe("resolvePublishTarget", () => {
     expect(calls).toEqual([]);
   });
 
+  it("public channel the bot is not in -> PermissionError with the actionable message", async () => {
+    stub({ getMe: { body: docs.me }, getChat: { body: docs.chatChannel }, getChatMember: { status: 400, body: docs.errMemberList } });
+    await expect(resolvePublishTarget("123:SECRET", "@acme_news")).rejects.toThrow("Add the bot as an administrator of the channel with permission to post messages");
+  });
+
   it("unknown chat -> PermissionError (bot cannot see it)", async () => {
     stub({ getMe: { body: docs.me }, getChat: { status: 400, body: docs.errChatNotFound } });
     await expect(resolvePublishTarget("123:SECRET", "@nope_channel")).rejects.toBeInstanceOf(PermissionError);

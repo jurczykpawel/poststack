@@ -16,7 +16,7 @@ const CAPS: FormatCapability[] = [
 ];
 
 const PERMISSION_HINT = "Add the bot as an administrator of the channel with permission to post messages";
-const PERMISSION_MARKERS = ["not enough rights", "have no rights", "not a member", "chat_write_forbidden", "chat not found", "bot was kicked"];
+const PERMISSION_MARKERS = ["not enough rights", "have no rights", "not a member", "member list is inaccessible", "chat_write_forbidden", "chat not found", "bot was kicked"];
 
 type TgBody = { ok?: boolean; result?: unknown; description?: string; parameters?: { retry_after?: number } };
 

@@ -15,7 +15,7 @@ import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
-import { ProviderError } from "@/lib/providers/errors";
+import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
 import { threadsTokenDead } from "@/lib/channels/health-sweep";
@@ -332,6 +332,10 @@ export async function resolveChannelPublishTarget(workspaceId: string, id: strin
   const blob = decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]);
   try { return await resolvePublishTarget(blob.access_token, input); }
   catch (err) {
+    if (err instanceof RateLimitedError) {
+      const wait = `${err.retryAfterSeconds} second${err.retryAfterSeconds === 1 ? "" : "s"}`;
+      throw new ApiError("validation_error", `Telegram is limiting requests. Try again in ${wait}.`, 422);
+    }
     if (err instanceof ProviderError && err.kind !== "transient") throw new ApiError("validation_error", err.message, 422);
     throw new ApiError("upstream_unavailable", "Telegram could not be reached — try again", 502);
   }
