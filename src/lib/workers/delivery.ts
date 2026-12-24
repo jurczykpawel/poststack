@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError } from "@/lib/platforms/errors";
@@ -21,7 +21,7 @@ const RATE_LIMIT_MAX_REQUEUE = 10;
 const RATE_LIMIT_JITTER_CAP_MS = 30_000;
 
 /** A Drizzle db handle or an open transaction. */
-type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type DeliveryTaskName =
   | "outgoing-message"
@@ -64,11 +64,12 @@ export interface RunDeliveryArgs {
   /** Persist local sent-state in the SAME transaction that marks the delivery `sent` (closes the claim↔persist window). */
   onSent: (tx: Executor, platformMessageId: string | null) => Promise<void>;
   /**
-   * Park local state (e.g. an inbox `held` message row) when the channel is down. Optional.
+   * Park local state (e.g. an inbox `held` message row) when the channel is down, in the
+   * transaction that holds the delivery. Optional.
    * Return the parked message row id so the held ledger payload can point a drain replay back
    * at the same row.
    */
-  onHeld?: () => Promise<{ heldMessageId?: string } | void>;
+  onHeld?: (tx: Executor) => Promise<{ heldMessageId?: string } | void>;
   /** The Inbox destination when an approved private reply originated on a comment thread. */
   dmConversationId?: string;
 }
@@ -113,27 +114,34 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   // drain can re-dispatch the exact operation later, and run the worker's local park
   // (e.g. an inbox `held` row). The stored payload pins `idempotencyKey` to this delivery key
   // (so the replay reuses this very row) and points back at the parked local row.
-  const markHeld = async (workspaceId: string, lastError: string | null) => {
-    const held = await onHeld?.();
-    const heldPayload = {
-      ...payload,
-      idempotencyKey: deliveryKey,
-      ...(held && held.heldMessageId ? { heldMessageId: held.heldMessageId } : {}),
-    };
-    await db.transaction(async (tx) => {
+  const markHeld = async (workspaceId: string, lastError: string | null): Promise<boolean> => {
+    const heldPayload: Record<string, unknown> = { ...payload, idempotencyKey: deliveryKey };
+    const parked = await db.transaction(async (tx) => {
       const state = { status: "held" as const, payload: heldPayload, last_error: lastError };
-      await tx.insert(outboundDeliveries).values({
+      // Another job's send in progress (or finished) is not ours to park.
+      const [row] = await tx.insert(outboundDeliveries).values({
         ...state, delivery_key: deliveryKey, workspace_id: workspaceId, channel_id: channelId,
         contact_id: contactId, task_name: taskName, attempts: 1,
-      }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { ...state, updated_at: new Date() } });
+      }).onConflictDoUpdate({
+        target: outboundDeliveries.delivery_key, set: { ...state, updated_at: new Date() },
+        setWhere: or(inArray(outboundDeliveries.status, [...REATTEMPTABLE]),
+          and(eq(outboundDeliveries.status, "sending"), sql`${outboundDeliveries.payload}->>'claimJobId' = ${helpers.job?.id ?? null}`)),
+      }).returning({ id: outboundDeliveries.id });
+      if (!row) return false;
+      const held = await onHeld?.(tx);
+      if (held?.heldMessageId) {
+        await tx.update(outboundDeliveries).set({ payload: { ...heldPayload, heldMessageId: held.heldMessageId } }).where(eq(outboundDeliveries.id, row.id));
+      }
       const conversationId = args.dmConversationId ?? payload.conversationId;
       if (approvalId && typeof payload.heldMessageId === "string" && typeof conversationId === "string") {
         await tx.update(messages).set({ status: "held", failure_reason: null })
           .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, conversationId)));
       }
+      return true;
     });
     // The send is parked awaiting a drain — surface it (throttled per channel).
-    await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    if (parked) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    return parked;
   };
 
   // The other job may still fail, and the repeated request leaves it no retry of its own.
@@ -216,7 +224,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   }
   const blockedByPause = channel.status === "paused" && !allowWhenPaused;
   if (channel.status === "needs_reauth" || blockedByPause) {
-    await markHeld(channel.workspace_id, null);
+    if (!await markHeld(channel.workspace_id, null)) return checkBackLater();
     helpers.logger.info(`channel ${channelId} ${channel.status} — delivery ${deliveryKey} held`);
     return "held";
   }

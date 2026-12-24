@@ -1561,6 +1561,63 @@ describe("outbound delivery state machine", () => {
     });
   });
 
+  // A job that read the ledger before the claim and finds the channel down afterwards.
+  it.each([
+    ["is in progress", false, "sending"],
+    ["has finished", true, "sent"],
+  ])("does not park a delivery whose send by another job %s", async (_case, finishFirst, status) => {
+    if (!TEST_DB) return;
+    const find = db.query.channels.findFirst.bind(db.query.channels);
+    let reached!: () => void;
+    let release!: () => void;
+    const atGate = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(db.query.channels, "findFirst").mockImplementationOnce(((query: never) => {
+      reached();
+      return gate.then(() => find(query));
+    }) as never);
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+    const send = slowSend();
+    const late = reply("park", "late");
+    await atGate;
+    const first = reply("park", "one");
+    await send.started;
+    if (finishFirst) {
+      send.accept();
+      await first;
+    }
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    release();
+    await late;
+    spy.mockRestore();
+    expect((await delivery("park"))?.status).toBe(status);
+    expect((await thread()).filter((m) => m.status === "held")).toEqual([]);
+    expect(alerts).not.toHaveBeenCalled();
+    expect(await recheckDelaySeconds("park")).toBeGreaterThan(50);
+
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue(true);
+    send.accept();
+    await first;
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+    alerts.mockRestore();
+  });
+
+  it("parks its own send on a dead token and the drain sends it once", async () => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValueOnce(new TokenInvalidError("dead"));
+    await reply("own-token", "one");
+    expect((await delivery("own-token"))?.status).toBe("held");
+    expect((await thread()).map((m) => m.status)).toEqual(["held"]);
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue(true);
+    expect((await delivery("own-token"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+    expect((await thread()).map((m) => m.status)).toEqual(["sent"]);
+  });
+
   it("leaves a parked inbox row to the drain when another job finds it", async () => {
     if (!TEST_DB) return;
     await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
