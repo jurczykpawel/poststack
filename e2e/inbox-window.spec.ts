@@ -92,3 +92,32 @@ test("free plan on a phone: thread controls are locked and the reply hint is ful
     await setPro(page.request);
   }
 });
+
+test("webhook subscription actions stay fully on screen on a phone", async ({ page }) => {
+  await setPro(page.request);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  let channelId: string | undefined;
+  try {
+    const { rows: [ws] } = await client.query<{ id: string }>("SELECT id FROM workspaces ORDER BY created_at LIMIT 1");
+    // An unreadable token: the row reports every field missing and offers Fix, with no Graph call.
+    channelId = (await client.query(
+      `INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status)
+       VALUES ($1, 'facebook', 'subs-phone', 'Subscriptions phone page', 'x', 's', 'active') RETURNING id`, [ws.id])).rows[0].id;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoOk(page, "/webhooks#subscriptions");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const panel = page.locator("#wh-subs").first(); // the loader wraps the panel in the same id
+      await expect(panel.locator("tr", { hasText: "Subscriptions phone page" })).toBeVisible();
+      expect(await panel.evaluate((el) => [...el.querySelectorAll("button")].filter((b) => {
+        const r = b.getBoundingClientRect();
+        const box = el.querySelector(".table-wrap")!.getBoundingClientRect();
+        return r.width === 0 || r.left < box.left || r.right > Math.min(innerWidth, box.right);
+      }).map((b) => b.textContent)), `${width}px`).toEqual([]);
+    }
+  } finally {
+    if (channelId) await client.query("DELETE FROM channels WHERE id = $1", [channelId]);
+    await client.end();
+  }
+});

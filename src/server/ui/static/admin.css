@@ -792,6 +792,7 @@
     .table-wrap:not(.cards) tbody td[data-label]::before { content: none; }
     .table-wrap.cards { border: 0; background: transparent; }
     .table-wrap.cards td { overflow-wrap: anywhere; }
+    #wh-subs td { max-width: none !important; } /* the column caps are for the desktop table */
   }
 }
 

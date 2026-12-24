@@ -2358,10 +2358,10 @@ export function renderSubscriptionPanel(statuses: ChannelSubscriptionStatus[]): 
   }
   const fieldBadges = (fields: string[], tone: string) =>
     fields.length ? html`<span class="pill-row">${fields.map((f) => html`<span class="badge tone-${tone}">${f}</span>`)}</span>` : html`<span style="color:var(--text-3)">—</span>`;
-  return html`<div id="wh-subs"><div class="table-wrap"><table><thead><tr><th>Account</th><th>Active</th><th>Missing</th><th class="th-act"></th></tr></thead>
+  return html`<div id="wh-subs"><div class="table-wrap cards"><table><thead><tr><th>Account</th><th>Active</th><th>Missing</th><th class="th-act"></th></tr></thead>
     <tbody>${statuses.map(
       (s) => html`<tr>
-        <td>
+        <td data-label="Account"><div>
           <div style="font-weight:600;color:var(--text-1)">${PLATFORM_LABELS[s.platform] ?? s.platform} · ${s.displayName ?? s.channelId}</div>
           ${s.kind === "instagram_login"
             ? html`<div style="font-size:.68rem;color:var(--text-3);margin-top:2px"><small>Per-account Instagram Login subscription</small></div>`
@@ -2388,9 +2388,9 @@ export function renderSubscriptionPanel(statuses: ChannelSubscriptionStatus[]): 
                     </div>`}
               </div>`
             : ""}
-        </td>
-        <td style="max-width:22rem">${fieldBadges(s.active, "ok")}</td>
-        <td style="max-width:18rem">${fieldBadges(s.missing, "warn")}</td>
+        </div></td>
+        <td data-label="Active" style="max-width:22rem">${fieldBadges(s.active, "ok")}</td>
+        <td data-label="Missing" style="max-width:18rem">${fieldBadges(s.missing, "warn")}</td>
         <td class="th-act">${s.missing.length || (s.igLogin && (s.igLogin.missing.length || s.igLogin.error))
           ? html`<button class="btn btn-sm btn-primary" hx-post="/webhooks/subscriptions/${s.channelId}/fix" hx-target="#wh-subs" hx-swap="outerHTML">Fix</button>`
           : html`<button class="btn btn-sm" hx-post="/webhooks/subscriptions/${s.channelId}/fix" hx-target="#wh-subs" hx-swap="outerHTML" title="Re-apply the full subscription">Re-apply</button>`}</td>

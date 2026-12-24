@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Inbox on the free plan: Done, Reopen and the auto-replies switch now show that they need PRO before you click, and the hint in the reply box is fully visible on phones.
+- Webhooks: on phones each connected account shows as a card, so Fix and Re-apply stay on screen.
 
 ## [0.27.17] - 2026-12-24
 
