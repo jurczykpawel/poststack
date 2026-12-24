@@ -1,9 +1,9 @@
 import { authenticateWithScope, hasScope } from "@/lib/auth";
-import { ok, noContent, ApiErrors, zodDetails } from "@/lib/api/response";
+import { ok, noContent, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { camelizeKeys } from "@/lib/api/serialize";
 import { getContent, patchContent, deleteContent } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
-import { contentPatch } from "@/lib/content/schemas";
+import { contentPatchBody } from "@/lib/content/schemas";
 import { assertKnownBrand } from "@/lib/brands/service";
 
 export const runtime = "nodejs";
@@ -28,8 +28,8 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   if (!auth) return ApiErrors.unauthorized();
   const { contentId } = await ctx.params;
   const body = await request.json().catch(() => ({}));
-  const parsed = contentPatch.safeParse(body);
-  if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  const parsed = contentPatchBody.safeParse(body);
+  if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   await assertKnownBrand(auth.workspaceId, parsed.data.profile);
   const row = await patchContent(contentId, auth.workspaceId, parsed.data);
   if (!row) return ApiErrors.notFound("Content");

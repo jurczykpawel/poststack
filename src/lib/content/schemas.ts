@@ -176,6 +176,20 @@ export const youtubePostSettings = postCreate.pick({
 export type YouTubePostSettings = z.infer<typeof youtubePostSettings>;
 export const postPatch = postCreate.partial();
 
+// Request bodies of the REST API refuse unknown fields, also inside fixed-shape objects.
+// The panel and stored settings keep reading through the lenient schemas above.
+const autoReplyBody = autoReplyInput
+  .safeExtend({ keywords: z.array(autoReplyInput.shape.keywords.element.strict()).min(1).max(100) })
+  .strict();
+export const postCreateBody = postCreate.extend({
+  autoReply: autoReplyBody.nullish(),
+  youtubeChapters: z.clone(youtubeChaptersSchema, { ...youtubeChaptersSchema.def, element: youtubeChaptersSchema.element.strict() }).nullish(),
+  youtubeLocalizations: z.clone(youtubeLocalizations, { ...youtubeLocalizations.def, valueType: youtubeLocalizations.def.valueType.strict() }).nullish(),
+}).strict();
+export const postPatchBody = postCreateBody.partial();
+export const contentCreateBody = contentCreate.strict();
+export const contentPatchBody = contentPatch.strict();
+
 export type ContentCreate = z.infer<typeof contentCreate>;
 export type ContentPatch = z.infer<typeof contentPatch>;
 export type AutoReplyInput = z.infer<typeof autoReplyInput>;

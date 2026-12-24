@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- API: creating or updating posts and content now answers 422 to unknown or read-only fields and names each one, instead of ignoring them. Check integrations that send extra fields.
+
 ## [0.27.17] - 2026-12-24
 
 ### Fixed

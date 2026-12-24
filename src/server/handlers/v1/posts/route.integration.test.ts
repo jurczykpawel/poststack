@@ -537,3 +537,45 @@ describe.skipIf(!TEST_DB)("post platform must be a publishing platform", () => {
   });
 });
 
+
+describe.skipIf(!TEST_DB)("unknown request fields", () => {
+  const paths = async (res: Response) => {
+    expect(res.status).toBe(422);
+    return ((await res.json()).error.details as { path: string }[]).map((d) => d.path);
+  };
+  const stored = () => db.select().from(s.posts).where(eq(s.posts.workspace_id, WS));
+
+  it("refuses them on create, names each one and stores nothing", async () => {
+    expect(await paths(await call("POST", "/posts", { platform: "instagram", scheduledAtt: "2030-01-01T08:00:00Z" }))).toEqual(["scheduledAtt"]);
+    expect(await stored()).toHaveLength(0);
+  });
+
+  it("refuses them on update and keeps the post as it was", async () => {
+    const { json } = await createOne();
+    expect(await paths(await call("PATCH", `/posts/${json.data.id}`, { description: "new", descripton: "typo" }))).toEqual(["descripton"]);
+    expect((await stored())[0]!.description).toBe("hi");
+  });
+
+  it("names unknown fields inside fixed-shape objects by their full path", async () => {
+    const res = await call("POST", "/posts", {
+      platform: "youtube",
+      autoReply: { keywords: [{ value: "go", matchTyp: "exact" }], dmText: "x", ruleId: "r" },
+      youtubeChapters: [{ start: 0, title: "a" }, { start: 20, title: "b", titel: "b" }, { start: 40, title: "c" }],
+      youtubeLocalizations: { en: { title: "t", desc: "d" } },
+    });
+    expect((await paths(res)).sort()).toEqual([
+      "autoReply.keywords.0.matchTyp", "autoReply.ruleId", "youtubeChapters.1.titel", "youtubeLocalizations.en.desc",
+    ]);
+    expect(await stored()).toHaveLength(0);
+  });
+
+  it("tells a client that sends a read post back which fields to remove", async () => {
+    const { json } = await createOne();
+    const res = await call("PATCH", `/posts/${json.data.id}`, json.data);
+    expect(res.status).toBe(422);
+    const details = (await res.json()).error.details as { path: string; message: string }[];
+    for (const field of ["id", "createdAt", "status"]) {
+      expect(details).toContainEqual({ path: field, message: expect.stringContaining(`"${field}". Remove it`) });
+    }
+  });
+});
