@@ -178,6 +178,7 @@ function composeScript(): Html {
           }
           if (d.posts) Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
             if (post) Object.assign(this.sel[p], { override: post.description || "", firstComment: post.firstComment || "", autoStory: !!post.autoStory, autoStoryMode: post.autoStoryMode || "" }); });
+          else if (this.type === "text") this.availPlatforms.filter(p => !p.text).forEach(p => this.toggleTarget(p.platform));
         },
         tt: window.psTikTokPanel(),
         yt: window.psYouTubePanel(),
