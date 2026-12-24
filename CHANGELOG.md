@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Inbox: a manual public reply to a comment that could not be sent now stays in the conversation as failed, with the reason.
 - Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
 - Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
+- Settings: the AI provider status on Integrations now updates as soon as you connect or remove a provider, without a page reload.
 
 ## [0.27.18] - 2026-12-24
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import type { Hono } from "hono";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
@@ -222,6 +222,38 @@ describe("Integrations", () => {
     const res = await postJson("/settings/integrations/meta", { META_APP_ID: "evil" }, otherCookie);
     expect(res.status).toBe(403);
     expect(await stored()).toEqual([]);
+  });
+
+  it("announces a changed AI provider list, and stays quiet when nothing changed", async () => {
+    if (!TEST_DB) return;
+    const models = await import("@/lib/ai/models");
+    const probe = vi.spyOn(models, "testConnection").mockResolvedValue({ ok: true, latency_ms: 1, model: "m" });
+    const clear = async () => {
+      await db.delete(s.aiProviders);
+      await db.delete(s.rateLimitCounters).where(eq(s.rateLimitCounters.key, `rl:ai-providers:${WS}`));
+    };
+    await clear();
+    try {
+      const op = async (path: string, body: unknown = {}) => {
+        const res = await postJson(`/settings/ai/providers/${path}`, body);
+        expect(res.status, path).toBeLessThan(500);
+        return res.headers.get("HX-Trigger");
+      };
+      const provider = { provider: "groq", model: "m", api_key: "gsk-settings-0123456789" };
+      probe.mockResolvedValueOnce({ ok: false, error: { code: "invalid_key" } });
+      expect(await op("save", provider)).toBeNull();
+      expect(await op("save", provider)).toBe("ai-providers-changed");
+      const [{ id }] = await db.select().from(s.aiProviders);
+      expect(await op(`test-again/${id}`)).toBeNull();
+      expect(await op("json", { providers: "not json" })).toBeNull();
+      expect(await op("json", { providers: JSON.stringify([{ id: "nope" }]) })).toBeNull();
+      expect(await op("json", { providers: JSON.stringify([{ id, provider: "groq", model: "m2" }]) })).toBe("ai-providers-changed");
+      expect(await op(`remove/${WS}`)).toBeNull();
+      expect(await op(`remove/${id}`)).toBe("ai-providers-changed");
+    } finally {
+      probe.mockRestore();
+      await clear();
+    }
   });
 });
 
