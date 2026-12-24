@@ -32,6 +32,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Settings: the AI provider status on Integrations now updates as soon as you connect or remove a provider, without a page reload.
 - Queue: row actions such as "Cancel post" are no longer cut off at desktop widths, and "Retry" is not offered for a post whose channel was removed.
 - Confirmation dialog: the second click of a double click no longer reaches the page underneath, so the action finishes and its message appears.
+- YouTube: access revoked on a paused or disabled channel now also erases its data within 7 days.
 
 ## [0.27.18] - 2026-12-24
 

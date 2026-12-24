@@ -40,8 +40,9 @@ export async function markChannelNeedsReauth(
       // operator (last_error is the diagnostic log). Previously left null here, so every reauth path
       // fell back to a generic "Token needs reauthorization" in the UI.
       needs_reauth_reason: reason,
-      // The date of entering this state: later failures must not move it.
-      needs_reauth_at: channel.status === "needs_reauth" ? (channel.needs_reauth_at ?? now) : now,
+      // The date of entering this state: later failures must not move it. YouTube keeps it even across
+      // pause and resume, until the token works again or the channel is reconnected.
+      needs_reauth_at: channel.status === "needs_reauth" || channel.platform === "youtube" ? (channel.needs_reauth_at ?? now) : now,
       last_health_at: now,
     })
     .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))

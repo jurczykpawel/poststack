@@ -103,6 +103,20 @@ describe("publisher token lifecycle", () => {
     expect((await read(ch.id))!.token_encrypted).toBe(ch.token_encrypted);
     expect(dispatchAlert).not.toHaveBeenCalled();
   });
+  it.each(["publish", "on-demand"])("forgets the loss-of-access date after a %s refresh", async (path) => {
+    const ch = await seed("tiktok");
+    await db.update(s.channels).set({ needs_reauth_at: new Date(0) }).where(eq(s.channels.id, ch.id));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "NEW", refresh_token: "ROTATED", expires_in: 86400 })));
+    if (path === "publish") {
+      await (await import("@/lib/channels/token-refresh")).processTokenRefresh({ channelId: ch.id }, helpers);
+    } else {
+      const { refreshIfNearExpiry } = await import("@/lib/channels/refresh-if-near-expiry");
+      const { getTokenRefreshProvider } = await import("@/lib/channels/refresh-provider");
+      const provider = getTokenRefreshProvider("tiktok") as Parameters<typeof refreshIfNearExpiry>[1];
+      expect((await refreshIfNearExpiry(ch.id, provider, crypto.decryptTokens(ch.token_encrypted))).refreshed).toBe(true);
+    }
+    expect((await read(ch.id))!.needs_reauth_at).toBeNull();
+  });
   it("uses the surfaced expiry when the stored blob has a later timestamp", async () => {
     const ch = await seed("tiktok");
     await db.update(s.channels).set({ token_encrypted: crypto.encryptTokens({ access_token: "AT", refresh_token: "RT", expires_at: Math.floor(Date.now() / 1000) + 60 * 86400 }) }).where(eq(s.channels.id, ch.id));

@@ -195,6 +195,7 @@ export async function upsertChannels(
             deleted_at: null,
             last_error: null,
             needs_reauth_reason: null,
+            needs_reauth_at: null,
             connection_mode: connectionMode,
             source_id: sourceId,
             token_expires_at: tokenExpiresAt,

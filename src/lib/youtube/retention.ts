@@ -24,18 +24,20 @@ type Channel = typeof channels.$inferSelect;
 export async function pruneYouTubeData(now: Date = new Date()): Promise<void> {
   await db.update(channels).set({ needs_reauth_at: now })
     .where(and(eq(channels.platform, "youtube"), eq(channels.status, "needs_reauth"), isNull(channels.needs_reauth_at), isNull(channels.deleted_at)));
-  const limit = new Date(now.getTime() - ACCESS_GONE_DAYS * DAY_MS);
+  // An hour of slack: a run starting seconds earlier than the one that set the date must not wait a day.
+  const limit = new Date(now.getTime() - ACCESS_GONE_DAYS * DAY_MS + 3_600_000);
   const cutoff = new Date(now.getTime() - YOUTUBE_DATA_DAYS * DAY_MS);
   const rows = await db.select().from(channels).where(eq(channels.platform, "youtube"));
   for (const channel of rows) {
     try {
+      const access = await dateLostAccess(channel, now);
       const lost = lostSince(channel, limit);
-      const gone = lost === "removed" || (lost === "needs_reauth" && await accessRevoked(channel));
+      const gone = lost === "removed" || (lost === "revoked" && access === "revoked");
       // All or nothing: the identities erased first are the only list of contacts to erase last.
       await db.transaction(async (tx) => {
         // Locked and re-read: the channel may have been connected again meanwhile.
         const [current] = await tx.select().from(channels).where(eq(channels.id, channel.id)).for("update");
-        if (current) await eraseChannelData(tx, current, gone && lostSince(current, limit) ? null : cutoff);
+        if (current) await eraseChannelData(tx, current, gone && current.token_encrypted === channel.token_encrypted && lostSince(current, limit) ? null : cutoff);
       });
     } catch (err) {
       console.error(`[youtube-retention] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
@@ -43,26 +45,39 @@ export async function pruneYouTubeData(now: Date = new Date()): Promise<void> {
   }
 }
 
-function lostSince(channel: Channel, limit: Date): "removed" | "needs_reauth" | null {
-  if (channel.deleted_at) return channel.deleted_at <= limit ? "removed" : null;
-  return channel.status === "needs_reauth" && channel.needs_reauth_at && channel.needs_reauth_at <= limit ? "needs_reauth" : null;
+/** Ask Google about every channel that may have lost access: a paused or disabled one is not polled, a
+ *  dated one has no proof either way. The status stays as it is. */
+async function dateLostAccess(channel: Channel, now: Date): Promise<Awaited<ReturnType<typeof checkAccess>> | undefined> {
+  if (channel.deleted_at || (channel.status === "active" && !channel.needs_reauth_at)) return;
+  const access = await checkAccess(channel);
+  if (access === "unknown") return access;
+  // Same token only: the channel may have been connected again while Google was answering.
+  await db.update(channels).set({ needs_reauth_at: access === "works" ? null : sql`coalesce(${channels.needs_reauth_at}, ${now.toISOString()}::timestamp)` })
+    .where(and(eq(channels.id, channel.id), eq(channels.token_encrypted, channel.token_encrypted)));
+  return access;
 }
 
-/** True only when there is no refresh token or Google answers `invalid_grant`; anything else keeps the data. */
-async function accessRevoked(channel: Channel): Promise<boolean> {
+function lostSince(channel: Channel, limit: Date): "removed" | "revoked" | null {
+  if (channel.deleted_at) return channel.deleted_at <= limit ? "removed" : null;
+  return channel.status !== "active" && channel.needs_reauth_at && channel.needs_reauth_at <= limit ? "revoked" : null;
+}
+
+/** "revoked" only when there is no refresh token or Google answers `invalid_grant`; "unknown" keeps the data. */
+async function checkAccess(channel: Channel): Promise<"revoked" | "works" | "unknown"> {
   try {
     const { refresh_token } = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-    if (!refresh_token) return true;
+    if (!refresh_token) return "revoked";
     await refreshGoogleAccessToken({
       refreshToken: String(refresh_token),
       clientId: await getConfig("GOOGLE_CLIENT_ID"),
       clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
     });
+    return "works";
   } catch (err) {
-    if (err instanceof YouTubeApiError && (err.status === 400 || err.status === 401) && /"error"\s*:\s*"invalid_grant"/.test(err.message)) return true;
+    if (err instanceof YouTubeApiError && (err.status === 400 || err.status === 401) && /"error"\s*:\s*"invalid_grant"/.test(err.message)) return "revoked";
     console.error(`[youtube-retention] channel ${channel.id}: data kept, access check failed: ${sanitizeForLog(errorText(err))}`);
   }
-  return false;
+  return "unknown";
 }
 
 /** Erase this channel's YouTube data fetched before `before`; `null` erases all of it. */

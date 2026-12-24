@@ -402,11 +402,12 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     await lost(ago(5));
     await sweep();
     expect((await left(c)).logs).toBe(1);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
 
     await lost(ago(7));
     await sweep();
     expect(await left(c)).toEqual(nothing);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("purges after 6 days in needs_reauth when there is no refresh token", async () => {
@@ -421,6 +422,7 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     ["the refresh succeeds", () => google(200, { access_token: "new", expires_in: 3600 })],
     ["the client credentials are wrong", () => google(401, { error: "invalid_client" })],
     ["Google is down", () => google(503, { error: "invalid_grant" })],
+    ["Google fails", () => google(500, { error: "internal_failure" })],
     ["the network fails", () => vi.fn(async () => { throw new TypeError("fetch failed"); })],
     ["the stored token cannot be decrypted", null],
   ])("keeps the data when %s", async (_name, fetch) => {
@@ -449,6 +451,62 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     await sweep();
 
     expect((await left(c)).logs).toBe(1);
+  });
+
+  it("keeps the data when a new token is stored while Google is answering", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    await lost(ago(7));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await set({ token_encrypted: encrypt({ access_token: "at2", refresh_token: "new-refresh", expires_at: 0 }) });
+      return new Response('{"error": "invalid_grant"}', { status: 400 });
+    }));
+
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it("forgets an old date once a token refresh succeeds, so a later revocation starts the 6 days anew", async () => {
+    if (!TEST_DB) return;
+    const { freshYouTubeAccessToken } = await import("@/lib/youtube/poll");
+    const { markChannelNeedsReauth } = await import("@/lib/channels/health");
+    const c = await commenter(10);
+    await set({ status: "active", needs_reauth_at: ago(20) });
+    vi.stubGlobal("fetch", google(200, { access_token: "new", expires_in: 3600 }));
+    await freshYouTubeAccessToken(await row());
+    expect((await row()).needs_reauth_at).toBeNull();
+
+    vi.stubGlobal("fetch", revoked());
+    await markChannelNeedsReauth(YT, "invalid_grant");
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it("clears the date of a needs_reauth channel whose token works, without changing its status", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    await lost(ago(20));
+    vi.stubGlobal("fetch", google(200, { access_token: "new", expires_in: 3600 }));
+    await sweep();
+    expect(await row()).toMatchObject({ status: "needs_reauth", needs_reauth_at: null });
+
+    vi.stubGlobal("fetch", revoked());
+    await sweep();
+
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it("purges when the run 6 days later starts a few seconds earlier in the day", async () => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    vi.stubGlobal("fetch", revoked());
+    await set({ status: "paused", needs_reauth_at: new Date(ago(6).getTime() + 5_000) });
+
+    await sweep();
+
+    expect(await left(c)).toEqual(nothing);
   });
 
   it("starts the 6 days at the first run for a channel already in needs_reauth without a date", async () => {
@@ -559,6 +617,109 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
       expect(result.held.conversation?.last_message_preview).toBeNull();
       expect(await db.query.messages.findFirst({ where: eq(messages.conversation_id, c.conversation) })).toMatchObject({ text: "thanks", status: "sent" });
     });
+  });
+
+  const row = async () => (await db.query.channels.findFirst({ where: eq(channels.id, YT) }))!;
+  const set = (values: Partial<typeof channels.$inferInsert>) => db.update(channels).set(values).where(eq(channels.id, YT));
+  const revoked = () => google(400, { error: "invalid_grant" });
+
+  it.each(["paused", "disabled"] as const)("dates a revoked %s channel, keeps its status and purges it after 6 days", async (status) => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    vi.stubGlobal("fetch", revoked());
+    await set({ status });
+
+    await sweep();
+    expect(Date.now() - (await row()).needs_reauth_at!.getTime()).toBeLessThan(60_000);
+    expect((await left(c)).logs).toBe(1);
+
+    await set({ needs_reauth_at: ago(5) });
+    await sweep();
+    expect((await left(c)).logs).toBe(1);
+    expect((await row()).needs_reauth_at!.getTime()).toBeLessThan(Date.now() - 4 * DAY);
+
+    await set({ needs_reauth_at: ago(7) });
+    await sweep();
+    expect(await left(c)).toEqual(nothing);
+    expect((await row()).status).toBe(status);
+  });
+
+  it.each(["paused", "disabled", "active"] as const)("clears the date of a %s channel whose token works", async (status) => {
+    if (!TEST_DB) return;
+    const c = await commenter(10);
+    vi.stubGlobal("fetch", google(200, { access_token: "new", expires_in: 3600 }));
+    await set({ status, needs_reauth_at: ago(7) });
+
+    await sweep();
+
+    expect((await row()).needs_reauth_at).toBeNull();
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it.each([null, ago(7)])("leaves the date %s and the data of a paused channel when Google fails", async (since) => {
+    if (!TEST_DB) return;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const c = await commenter(10);
+    const fetch = google(500, { error: "internal_failure" });
+    vi.stubGlobal("fetch", fetch);
+    await set({ status: "paused", needs_reauth_at: since });
+
+    await sweep();
+
+    expect(fetch).toHaveBeenCalled();
+    expect((await row()).needs_reauth_at).toEqual(since);
+    expect((await left(c)).logs).toBe(1);
+    errors.mockRestore();
+  });
+
+  it("does not date a paused channel reconnected while Google is answering", async () => {
+    if (!TEST_DB) return;
+    await set({ status: "paused" });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await set({ status: "active", token_encrypted: encrypt({ access_token: "at2", refresh_token: "new-refresh", expires_at: 0 }) });
+      return new Response('{"error": "invalid_grant"}', { status: 400 });
+    }));
+
+    await sweep();
+
+    expect((await row()).needs_reauth_at).toBeNull();
+  });
+
+  it("keeps the first date when a revoked channel is enabled and then fails again", async () => {
+    if (!TEST_DB) return;
+    const { setChannelStatus } = await import("@/lib/channels/service");
+    const { markChannelNeedsReauth } = await import("@/lib/channels/health");
+    const first = ago(5);
+    await set({ status: "disabled", needs_reauth_at: first });
+
+    await setChannelStatus(YW, YT, "active");
+    await markChannelNeedsReauth(YT, "invalid_grant");
+
+    expect(await row()).toMatchObject({ status: "needs_reauth", needs_reauth_at: first });
+  });
+
+  it("forgets the date and keeps the data when the channel is connected again", async () => {
+    if (!TEST_DB) return;
+    const { upsertChannels } = await import("@/lib/channels/upsert");
+    const c = await commenter(10);
+    await lost(ago(7));
+
+    await upsertChannels(YW, "youtube", [{ platformId: "UC-own", displayName: "Own", tokens: { access_token: "at", refresh_token: "r", expires_at: 0 } }]);
+
+    expect(await row()).toMatchObject({ status: "active", needs_reauth_at: null });
+    await sweep();
+    expect((await left(c)).logs).toBe(1);
+  });
+
+  it("does not ask Google about a paused channel of another platform", async () => {
+    if (!TEST_DB) return;
+    const fetch = revoked();
+    vi.stubGlobal("fetch", fetch);
+    await db.update(channels).set({ status: "paused" }).where(eq(channels.id, FB));
+
+    await sweep();
+
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("changes nothing for a channel whose run fails halfway, finishes it on the next run, and still handles the others", async () => {
