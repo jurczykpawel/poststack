@@ -10,6 +10,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- Backups: the backup command in the README and the deployment guide could write an empty file and still report success. If you copied it into a script or a scheduled job, replace it with the new one and check your existing backups as described in `docs/DEPLOY.md`, section 4.
+- Upgrade page: the text no longer says that the inbox is part of PRO; on the free plan you can read it.
 - Sign-in: opening a bookmark or an e-mail link while signed out now takes you to that page after you sign in, instead of the inbox.
 - Registration: creating an account from a link or while connecting an app now takes you on to that page instead of the inbox.
 - Sign-in: if you are already signed in, the sign-in and registration pages take you straight to the panel instead of showing the form again.

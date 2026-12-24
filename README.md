@@ -226,10 +226,13 @@ Two stores need backing up: Postgres (the `postgres_data` volume) and the S3-com
 (`STORAGE_ENDPOINT`) that holds the photos and videos of your posts. Back up Postgres regularly:
 
 ```bash
-# Logical dump (portable, restore with psql/pg_restore)
-docker compose -f docker-compose.prod.yml exec postgres \
-  pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > replystack-$(date +%F).sql.gz
+set -o pipefail   # bash: a failed dump ends with a non-zero code
+# Logical dump (plain SQL, restore with psql)
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "poststack-$(date +%F).sql.gz"
 ```
+
+[docs/DEPLOY.md](docs/DEPLOY.md#4-backups) shows how to check that a backup is complete and how to restore it.
 
 Or snapshot the `postgres_data` volume at the filesystem level while the stack is stopped. Back up the media
 bucket with your storage provider's own tools (versioning, replication, or `rclone sync`); a database restore
