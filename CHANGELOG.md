@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 - API: sending a reply with an `Idempotency-Key` already used in that conversation for different text is now refused with 422 `idempotency_key_reused`, instead of answering that it was queued.
+- YouTube: removing a channel now also revokes PostStack's access in your Google account, except when the workspace has a Gmail channel (Gmail keeps working) or the same YouTube channel is still connected.
 
 ### Fixed
 - Inbox: an approved or automatically sent reply to a comment that is no longer stored, such as an old YouTube comment, now appears in the conversation, and an empty YouTube comment thread no longer suggests starting a direct message.
