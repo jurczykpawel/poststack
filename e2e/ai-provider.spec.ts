@@ -205,3 +205,106 @@ test("AI connect identifies an overlong key and preserves the form", async ({ pa
     await expect(page.locator("#ai-key")).not.toHaveAttribute("aria-invalid", "true");
   } finally { await clearSavedAiConfig(); }
 });
+
+// htmx wires up swapped content when it settles, shortly after it becomes visible.
+const settled = (page: Page, id: string) => page.evaluate((id) => new Promise<void>((done) => document.addEventListener("htmx:afterSettle", function once(e) {
+  if ((e as CustomEvent<{ target: Element }>).detail.target.id !== id) return;
+  document.removeEventListener("htmx:afterSettle", once); done();
+})), id);
+
+// Entering the field reloads the list, so wait for the new one before touching it.
+async function openModelList(page: Page) {
+  const model = page.locator("#ai-model");
+  await model.blur();
+  const reloaded = settled(page, "ai-models");
+  await model.fill("gpt");
+  await reloaded;
+  await expect(page.locator("#ai-model-list")).toBeVisible();
+}
+
+for (const width of [1440, 390]) test(`AI model list: buttons take a held press and the keyboard can leave the list at ${width}`, async ({ page }) => {
+  await clearSavedAiConfig();
+  try {
+    await page.setViewportSize({ width, height: 1000 });
+    await gotoOk(page, "/settings/integrations/ai");
+    const { errors } = watchConsole(page);
+    const list = page.locator("#ai-model-list"), model = page.locator("#ai-model");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("+ Connect provider").click();
+    await page.locator(".prov label", { hasText: "Custom" }).click();
+    await page.locator("#ai-base-url").fill(BASE); await page.locator("#ai-key").fill(GOOD); await page.locator("#ai-key").press("Tab");
+    await expect(page.locator(".ai-foot")).toContainText("2 models");
+
+    await openModelList(page);
+    await button("Connect provider").click({ delay: 200 });
+    const rows = page.locator(".ai-provider-row");
+    await expect(rows).toHaveCount(1);
+
+    const edit = async () => {
+      const menu = rows.first().locator("details");
+      if (await menu.getAttribute("open") === null) await menu.locator("summary").click();
+      const loaded = settled(page, "ai-provider-list");
+      await menu.getByRole("button", { name: "Edit", exact: true }).click();
+      await loaded;
+    };
+    await edit();
+    await openModelList(page);
+    await button("Test connection").click({ delay: 400 });
+    await expect(page.locator("#ai-result")).toContainText("Test passed");
+    await expect(list).not.toBeVisible();
+
+    // Mouse choice, and a press on plain dialog content closes the list.
+    await openModelList(page);
+    const first = list.getByRole("option").first();
+    const id = (await first.getAttribute("data-id"))!;
+    await model.fill(id.slice(0, -1)); await first.click();
+    await expect(model).toHaveValue(id); await expect(list).not.toBeVisible();
+    await openModelList(page);
+    await page.locator("#ai-form .int-note").click();
+    await expect(list).not.toBeVisible();
+
+    // A reload that lands after the list was closed leaves it closed.
+    await page.route("**/providers/models", async (route) => { await new Promise((r) => setTimeout(r, 500)); await route.continue(); });
+    await model.blur();
+    const late = settled(page, "ai-models");
+    await model.focus(); await page.locator("#ai-form .int-note").click();
+    await late;
+    await expect(list).not.toBeVisible();
+    await page.unroute("**/providers/models");
+
+    // Keyboard: focus may move into the list, choose there, and leaving closes it.
+    await openModelList(page);
+    await model.press("Tab");
+    await expect(list.getByRole("option").first()).toBeFocused();
+    await page.waitForFunction(() => new Promise(resolve => setTimeout(() => resolve(true), 300)));
+    await expect(list).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(model).toHaveValue(id);
+    await openModelList(page);
+    await page.getByRole("checkbox", { name: "Show all" }).focus(); await page.keyboard.press("Tab");
+    await expect(button("Test connection")).toBeFocused(); await expect(list).not.toBeVisible();
+    await openModelList(page); await model.press("Shift+Tab");
+    await expect(list).not.toBeVisible();
+
+    await openModelList(page);
+    await button("Save").click({ delay: 200 });
+    await expect(rows.first()).toContainText("gpt");
+    await expect(page.getByRole("dialog", { name: "Edit AI provider", exact: true })).not.toBeVisible();
+
+    await edit(); await openModelList(page);
+    await button("Close").click({ delay: 400 });
+    await expect(page.getByRole("dialog", { name: "Edit AI provider", exact: true })).not.toBeVisible();
+
+    // Escape closes the dialog, with the list open or closed.
+    const dialog = page.getByRole("dialog", { name: "Edit AI provider", exact: true });
+    await edit(); await openModelList(page);
+    await model.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await edit(); await openModelList(page);
+    await page.locator("#ai-form .int-note").click();
+    await expect(list).not.toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  } finally { await clearSavedAiConfig(); }
+});

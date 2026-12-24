@@ -19,6 +19,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Licenses are always verified with the official seller. The `LICENSE_JWKS_URL`, `LICENSE_REVOCATION_URL` and `SELLF_JWKS_FALLBACK` settings are no longer used, and you can remove them from `.env`.
 
 ### Fixed
+- AI provider dialog: an open model list no longer makes the first press of a button below it get lost; the list stays open while you move through it with the keyboard, and stays closed when it finishes reloading late.
 - The page header now shows only the section name, such as Inbox or Settings; the product name stays in the browser tab title.
 - Inbox: a held reply that waited too long for its channel to be reconnected now shows as not delivered instead of sent.
 - Inbox: text typed in the reply field stays there when the conversation refreshes, for example after Generate reply or Reject, and only sending it empties the field.
