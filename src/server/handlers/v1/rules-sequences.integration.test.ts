@@ -144,6 +144,59 @@ describe("rules CRUD (real Postgres)", () => {
   });
 });
 
+describe("sequence bodies name unknown fields (real Postgres)", () => {
+  const hi = { type: "message", content: "hi" };
+  const wait = { type: "delay", delay_minutes: 5 };
+  const cases: Array<[string, Record<string, unknown>, string, RegExp]> = [
+    ["a message step", { steps: [hi, { ...hi, delayMinutes: 5 }] }, "steps.1.delayMinutes", /"delayMinutes".*delay_minutes.*type "delay"/],
+    ["a message step using text", { steps: [{ ...hi, text: "yo" }] }, "steps.0.text", /"text".*content/],
+    ["a delay step", { steps: [hi, { ...wait, minutes: 5 }] }, "steps.1.minutes", /"minutes"/],
+    ["the body", { steps: [hi], trigger: "x" }, "trigger", /"trigger"/],
+  ];
+  const stored = () => db.query.sequences.findMany({ where: eq(s.sequences.workspace_id, WS) });
+  const expectDetail = async (res: Response, path: string, message: RegExp) => {
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.details).toContainEqual({ path, message: expect.stringMatching(message) });
+  };
+
+  it.each(cases)("refuses an unknown field in %s on create and saves nothing", async (_where, extra, path, message) => {
+    if (!TEST_DB) return;
+    await expectDetail(await seqs.POST(post({ name: "S", ...extra })), path, message);
+    expect(await stored()).toHaveLength(0);
+  });
+
+  it.each(cases)("refuses an unknown field in %s on update and changes nothing", async (_where, extra, path, message) => {
+    if (!TEST_DB) return;
+    const id = (await (await seqs.POST(post({ name: "Keep", steps: [hi] }))).json()).data.id;
+    const ctx = { params: Promise.resolve({ sequenceId: id }) };
+    await expectDetail(await seq.PATCH(post({ name: "New", ...extra }), ctx), path, message);
+    expect(await stored()).toMatchObject([{ name: "Keep", steps: [hi] }]);
+  });
+
+  it("points at the field for the other step errors, and accepts a valid update", async () => {
+    if (!TEST_DB) return;
+    for (const [step, path] of [
+      [{ type: "message" }, "steps.0.content"],
+      [{ type: "delay", delay_minutes: 999999 }, "steps.0.delay_minutes"],
+      [{ type: "wait" }, "steps.0.type"],
+    ] as const) {
+      await expectDetail(await seqs.POST(post({ name: "S", steps: [step] })), path, /./);
+    }
+    const id = (await (await seqs.POST(post({ name: "S", steps: [hi] }))).json()).data.id;
+    const res = await seq.PATCH(post({ steps: [wait, hi] }), { params: Promise.resolve({ sequenceId: id }) });
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses an unknown field when enrolling and enrolls nobody", async () => {
+    if (!TEST_DB) return;
+    const id = (await (await seqs.POST(post({ name: "S", steps: [hi] }))).json()).data.id;
+    const ctx = { params: Promise.resolve({ sequenceId: id }) };
+    await seq.PATCH(post({ status: "active" }), ctx);
+    await expectDetail(await enroll.POST(post({ contact_id: CONTACT, channel_id: CH, delay_minutes: 5 }), ctx), "delay_minutes", /"delay_minutes"/);
+    expect(await db.query.sequenceEnrollments.findMany({ where: eq(s.sequenceEnrollments.sequence_id, id) })).toHaveLength(0);
+  });
+});
+
 describe("rule config exposure: post scoping + reply mode + AI prompt (real Postgres)", () => {
   it("round-trips post_id, reply_mode and comment_reply_text on a comment rule", async () => {
     if (!TEST_DB) return;

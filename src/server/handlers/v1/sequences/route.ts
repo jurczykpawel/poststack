@@ -2,29 +2,11 @@ import { eq, desc, inArray, count } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { sequences, sequenceEnrollments } from "@/db/schema";
-import { ok, created, ApiErrors } from "@/lib/api/response";
+import { ok, created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
-import { z } from "zod";
+import { sequenceCreateBody, sequenceFieldHints } from "@/lib/sequences/schema";
 
 export const runtime = "nodejs";
-
-const stepSchema = z.union([
-  z.object({
-    type: z.literal("message"),
-    content: z.string().min(1).max(2000),
-  }),
-  z.object({
-    type: z.literal("delay"),
-    // Capped at 2 weeks: an unbounded delay parks next_step_at effectively forever.
-    delay_minutes: z.number().int().min(1).max(20160),
-  }),
-]);
-
-const createSchema = z.object({
-  name: z.string().min(1).max(100),
-  description: z.string().max(500).optional(),
-  steps: z.array(stepSchema).min(1).max(50),
-});
 
 // GET /api/v1/sequences
 export async function GET(request: Request) {
@@ -59,9 +41,9 @@ export async function POST(request: Request) {
   if (!auth) return ApiErrors.unauthorized();
 
   const body = await request.json().catch(() => ({}));
-  const parsed = createSchema.safeParse(body);
+  const parsed = sequenceCreateBody.safeParse(body);
   if (!parsed.success) {
-    return ApiErrors.validationError(parsed.error);
+    return ApiErrors.validationError(strictBodyDetails(parsed.error, sequenceFieldHints));
   }
 
   // Drip sequences are a PRO feature.
