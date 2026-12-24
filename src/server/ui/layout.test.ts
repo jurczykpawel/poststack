@@ -58,4 +58,14 @@ describe("dashboard shell brand", () => {
     const out = await renderBrand();
     expect(out).not.toContain('"globalViewTransitions":true');
   });
+
+  it.each(["Inbox", "Settings"])("shows %s alone in the header and adds the product name to the tab title", async (section) => {
+    delete process.env.BRAND_NAME;
+    vi.resetModules();
+    const { dashboardDoc } = await import("./layout");
+    const { html } = await import("hono/html");
+    const out = (await dashboardDoc(section, "/overview", html`<p>x</p>`)).toString();
+    expect(out).toContain(`<h1 title="${section}">${section}</h1>`);
+    expect(out).toContain(`<title>${section} · PostStack</title>`);
+  });
 });

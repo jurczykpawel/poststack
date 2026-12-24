@@ -4,7 +4,6 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html } from "hono/html";
 import { authenticateDashboard } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
-import { t } from "@/lib/i18n";
 import { isHtmx } from "../components/toast";
 import { dashboardDoc } from "../layout";
 import { renderEvents } from "./events";
@@ -55,7 +54,7 @@ export function registerActivity(r: Hono, guard: MiddlewareHandler): void {
       : await renderEvents(a.workspaceId, url, PATH);
     return c.html(
       dashboardDoc(
-        t("title.suffix", { section: "Activity" }),
+        "Activity",
         PATH,
         html`<div class="page" data-view-tz="${timeZone}">
           <h1>Activity</h1>

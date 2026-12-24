@@ -10,7 +10,6 @@ import { getInstanceLicense } from "@/lib/license/gate";
 import { listBrands } from "@/lib/brands/service";
 import { containsPattern, countBy, listPage } from "@/lib/list-page";
 import { isUuid } from "@/lib/api/identifiers";
-import { t } from "@/lib/i18n";
 import { dataList, readListState, type ListColumn } from "../components/data-list";
 import { fmtDate, localTime } from "../components/format";
 import { PLATFORM_LABELS } from "../components/platform";
@@ -150,7 +149,7 @@ export function registerContacts(r: Hono, guard: MiddlewareHandler, proLock: (ti
     if (!a) return isHtmx(c) ? c.body(null, 401, { "HX-Redirect": "/login" }) : c.redirect("/login");
     c.header("Cache-Control", "private, no-store, no-transform");
     const { features, upgradeUrl, products } = await getInstanceLicense();
-    const title = t("title.suffix", { section: "Contacts" });
+    const title = "Contacts";
     if (!features.has("contacts_crm")) {
       return c.html(dashboardDoc(title, "/contacts", await proLock("Contacts", html`The contacts CRM is a PRO feature.`, upgradeUrl), features, products));
     }

@@ -1,6 +1,7 @@
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import { env } from "@/lib/env";
+import { t } from "@/lib/i18n";
 import { brandLogo, brandingHead, brandingFooter } from "./branding";
 import { BRAND, currentBrand } from "@/lib/brand";
 import type { Feature } from "@/lib/license/features";
@@ -25,6 +26,8 @@ const HTMX_JSON_ENC = assetUrl("vendor/htmx-ext-json-enc-2.0.3.js");
 
 export interface PageOpts {
   title: string;
+  /** Browser tab title when it differs from the header. Defaults to `title`. */
+  documentTitle?: string;
   /** Active nav key OR the active item's href (reply routes pass a path like "/inbox"). */
   nav: string;
   body: Html;
@@ -103,7 +106,7 @@ export function renderPage(o: PageOpts): Html {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- CSS handles document navigation; fragment swaps must not overlap its transition. -->
     <meta name="htmx-config" content='{"globalViewTransitions":false,"historyCacheSize":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true},{"code":"...","swap":false}]}' />
-    <title>${o.title}</title>
+    <title>${o.documentTitle ?? o.title}</title>
     <script src="${assetUrl("view-transitions.js")}"></script>
     <script src="${assetUrl("dashboard-session.js")}"></script>
     ${themeBootScript()}
@@ -173,7 +176,7 @@ ${HEAD}
 
 /**
  * Back-compat-shaped wrapper the re-mounted reply sections render through: same call surface as the
- * pre-unify dashboard (`title, active path, content, features`) but now drawn on the unified Tokyo
+ * pre-unify dashboard (`section name, active path, content, features`) but now drawn on the unified Tokyo
  * Night shell. `products` (entitled areas) hides the other wing's nav; default = all areas shown.
  */
 export function dashboardDoc(
@@ -183,5 +186,5 @@ export function dashboardDoc(
   features: Set<Feature> = new Set(),
   products?: Set<Area>,
 ): Html {
-  return renderPage({ title, nav: active, body: content, features, products });
+  return renderPage({ title, documentTitle: t("title.suffix", { section: title }), nav: active, body: content, features, products });
 }
