@@ -7,6 +7,7 @@ import { addJob } from "@/lib/queue/client";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { decryptTokens, encryptTokens } from "@/lib/crypto";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
+import { errorText } from "@/lib/redact";
 
 const EMAIL_PLATFORMS: Platform[] = ["gmail"];
 
@@ -129,7 +130,7 @@ export async function sweepEmailChannels(): Promise<{ channels: number; ingested
     try {
       ingested += (await pollEmailChannel(id)).ingested;
     } catch (err) {
-      console.error(`[email-poll-sweep] channel ${id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+      console.error(`[email-poll-sweep] channel ${id}: ${sanitizeForLog(errorText(err))}`);
     }
   }
   return { channels: rows.length, ingested };

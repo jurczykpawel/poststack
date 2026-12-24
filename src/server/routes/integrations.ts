@@ -7,6 +7,7 @@ import { SHA256_HEX } from "@/lib/media/cas";
 import { getConfig } from "@/lib/settings/config";
 import { getStorage } from "@/lib/storage";
 import type { Storage } from "@/lib/storage/types";
+import { errorText } from "@/lib/redact";
 
 const FRESHNESS_MS = 5 * 60 * 1000;
 // Hard cap on the webhook body. This route is mounted outside the /api/v1 bodyLimit, so without this
@@ -84,7 +85,7 @@ export function integrationsRoutes(deps: IntegrationsDeps = {}) {
   // surface as Hono's plain-text 500 instead of the { data, error } envelope.
   r.onError((err) => {
     if (err instanceof ApiError) return apiErrorResponse(err);
-    console.error(`integrations webhook error: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`integrations webhook error: ${errorText(err)}`);
     return ApiErrors.internal();
   });
 

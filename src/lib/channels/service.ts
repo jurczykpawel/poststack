@@ -24,6 +24,7 @@ import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig
 import { recordGrantedScopes } from "./granted-scopes";
 import { ApiError } from "@/lib/api/response";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { errorText } from "@/lib/redact";
 
 const META_HEALTH_PLATFORMS = new Set(["facebook", "instagram"]);
 
@@ -413,7 +414,7 @@ export async function applyGmailQuery(workspaceId: string, id: string, query: st
       try {
         await pollEmailChannel(id);
       } catch (err) {
-        console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+        console.error(`[gmail-filter] last poll with the old filter failed for channel ${id}: ${sanitizeForLog(errorText(err))}`);
         throw new ApiError("bad_gateway", "Gmail did not answer; the filter was not changed. Try again.", 502);
       }
     }
@@ -473,7 +474,7 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
     }
     await provider.deleteWebhook(token);
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).replaceAll(token || "\0", "[token]");
+    const message = errorText(error).replaceAll(token || "\0", "[token]");
     console.warn(`Could not remove the Telegram webhook of removed channel ${id}: ${message}`);
   }
 }

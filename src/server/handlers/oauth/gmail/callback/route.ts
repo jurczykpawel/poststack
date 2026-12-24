@@ -4,6 +4,7 @@ import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { ProRequiredError } from "@/lib/license/gate";
 import { env } from "@/lib/env";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
     return redirect(`/channels?connected=gmail&count=${accounts.length}`);
   } catch (e) {
     if (e instanceof ProRequiredError) return redirect("/channels?error=pro_required");
-    console.error("[oauth/gmail/callback]", e);
+    console.error("[oauth/gmail/callback]", loggable(e));
     return redirect("/channels?error=oauth_failed");
   }
 }

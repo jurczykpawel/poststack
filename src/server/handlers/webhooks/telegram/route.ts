@@ -6,6 +6,7 @@ import { addJob } from "@/lib/queue/client";
 import { logEvent, markEventStatus } from "@/lib/idempotency";
 import { openStoredText } from "@/lib/crypto";
 import type { TelegramUpdate } from "@/lib/platforms/telegram";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -57,7 +58,7 @@ export async function POST(request: Request): Promise<Response> {
       return timingSafeEqual(provided, digest(stored));
     });
   } catch (err) {
-    console.error("[telegram webhook] channel lookup failed:", err);
+    console.error("[telegram webhook] channel lookup failed:", loggable(err));
     return retry(); // transient — let Telegram redeliver
   }
   if (!channel) return ok();
@@ -111,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
       raw: update,
     });
   } catch (err) {
-    console.error("[telegram webhook] event log failed:", err);
+    console.error("[telegram webhook] event log failed:", loggable(err));
   }
 
   if (!handled) {
@@ -140,7 +141,7 @@ export async function POST(request: Request): Promise<Response> {
       { jobKey: eventKey },
     );
   } catch (err) {
-    console.error("[telegram webhook] enqueue failed:", err);
+    console.error("[telegram webhook] enqueue failed:", loggable(err));
     return retry(); // transient — let Telegram redeliver (jobKey dedups)
   }
   return ok();

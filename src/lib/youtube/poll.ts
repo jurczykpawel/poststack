@@ -12,6 +12,7 @@ import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-b
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
 import { getMyChannel, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, type YtComment } from "./client";
+import { errorText } from "@/lib/redact";
 
 interface PollCursor {
   etag: string | null;
@@ -43,7 +44,7 @@ async function backfillHandle(channel: { id: string; workspace_id: string }, acc
     const ch = await getMyChannel({ accessToken, fetchImpl });
     if (ch) await saveHandleResult(channel, ch.handle ?? null);
   } catch (err) {
-    console.error(`[youtube-handle-backfill] channel ${channel.id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+    console.error(`[youtube-handle-backfill] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
   }
   return 1;
 }
@@ -197,7 +198,7 @@ export async function pollYouTubeChannel(
       await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
-    console.error(`[youtube-poll] channel ${channel.id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+    console.error(`[youtube-poll] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);
     throw err;
   }
 
@@ -234,7 +235,7 @@ export async function sweepYouTubeChannels(): Promise<{ channels: number; ingest
       ingested += r.ingested;
       quotaSpent += r.quotaSpent;
     } catch (err) {
-      console.error(`[youtube-poll-sweep] channel ${id}: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+      console.error(`[youtube-poll-sweep] channel ${id}: ${sanitizeForLog(errorText(err))}`);
     }
   }
   return { channels: rows.length, ingested, quotaSpent };

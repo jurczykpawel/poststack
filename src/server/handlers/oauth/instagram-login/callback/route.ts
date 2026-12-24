@@ -6,6 +6,7 @@ import { subscribeInstagramMessaging } from "@/lib/channels/subscribe";
 import { ProRequiredError } from "@/lib/license/gate";
 import { env } from "@/lib/env";
 import { exchangeInstagramLoginCode } from "@/lib/platforms/instagram-login";
+import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -77,7 +78,7 @@ export async function GET(request: Request) {
       return redirect(consentPath!);
     }
     if (e instanceof ProRequiredError) return redirect("/channels?error=pro_required");
-    console.error("[oauth/instagram-login/callback]", e);
+    console.error("[oauth/instagram-login/callback]", loggable(e));
     return redirect("/channels?error=oauth_failed");
   }
 }

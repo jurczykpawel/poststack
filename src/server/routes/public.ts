@@ -11,6 +11,7 @@ import { getConfig } from "@/lib/settings/config";
 import { t } from "@/lib/i18n";
 import { brandingHead } from "../ui/branding";
 import { assetUrl, serveAsset } from "../ui/assets";
+import { loggable } from "@/lib/redact";
 
 const docsHtml = () => html`<!doctype html>
 <html>
@@ -74,7 +75,7 @@ publicRoutes.get("/api/captcha/challenge", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json(challenge);
   } catch (err) {
-    console.error("[captcha/challenge] Failed:", err);
+    console.error("[captcha/challenge] Failed:", loggable(err));
     return c.json({ error: "Failed to generate challenge" }, 500);
   }
 });

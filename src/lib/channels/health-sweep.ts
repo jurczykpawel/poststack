@@ -9,6 +9,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { threadsProvider } from "@/lib/providers/threads";
 import { TokenInvalidError } from "@/lib/providers/errors";
 import { toTokenSet } from "@/lib/providers/token-codec";
+import { errorText } from "@/lib/redact";
 
 /** Health-checked platforms (debug_token-backed). Non-Meta channels (e.g. Telegram) are skipped. */
 const META_PLATFORMS = ["facebook", "instagram"] as const;
@@ -66,7 +67,7 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
         }
       } else {
         // A decrypt/other error is logged + skipped, not treated as a token failure.
-        console.error(`[health-sweep] channel ${channel.id} skipped: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`);
+        console.error(`[health-sweep] channel ${channel.id} skipped: ${sanitizeForLog(errorText(err))}`);
       }
     }
   }

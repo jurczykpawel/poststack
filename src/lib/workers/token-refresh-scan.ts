@@ -7,6 +7,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { getTokenRefreshProvider } from "@/lib/channels/refresh-provider";
 import { decryptTokens } from "@/lib/crypto";
 import { sanitizeForLog } from "@/lib/api/safe-log";
+import { errorText } from "@/lib/redact";
 
 /**
  * Scan active OAuth channels and enqueue a refresh job for any whose access token is inside its
@@ -44,7 +45,7 @@ export async function scanExpiringTokens(): Promise<{ enqueued: number }> {
       }
     } catch (err) {
       console.error(
-        `[token-refresh-scan] channel ${channel.id} skipped: ${sanitizeForLog(err instanceof Error ? err.message : String(err))}`,
+        `[token-refresh-scan] channel ${channel.id} skipped: ${sanitizeForLog(errorText(err))}`,
       );
     }
   }

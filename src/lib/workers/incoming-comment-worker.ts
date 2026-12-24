@@ -14,6 +14,7 @@ import { resolveContactConversation } from "./resolve-contact";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
+import { errorText } from "@/lib/redact";
 
 /** Shown in the inbox for a comment that carries no text (image, GIF, sticker). */
 export const ATTACHMENT_ONLY_PLACEHOLDER = "[image]";
@@ -44,7 +45,7 @@ async function resolvePostUrl(
   try {
     return await provider.getPostUrl(decryptTokens(channel.token_encrypted, channel.workspace_id && channel.platform && channel.platform_id ? [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id] : undefined), postId);
   } catch (err) {
-    helpers.logger.info(`post-url resolve failed post=${sanitizeForLog(postId)}: ${err instanceof Error ? err.message : String(err)}`);
+    helpers.logger.info(`post-url resolve failed post=${sanitizeForLog(postId)}: ${errorText(err)}`);
     return null;
   }
 }

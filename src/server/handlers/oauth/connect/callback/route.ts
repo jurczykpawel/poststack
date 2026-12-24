@@ -3,6 +3,7 @@ import { clearOAuthStateCookie, clearPkceCookie, connectOAuthFlow } from "@/lib/
 import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth/callback";
 import { beginSubAccountPick, completePublishOAuth } from "@/lib/oauth/connect";
 import { ProRequiredError } from "@/lib/license/gate";
+import { errorText } from "@/lib/redact";
 
 export const runtime = "nodejs";
 
@@ -52,7 +53,7 @@ export async function GET(request: Request, platform: string): Promise<Response>
     return redirect(`/channels?connected=${platform}&count=1`, r.clearCookies);
   } catch (err) {
     if (err instanceof ProRequiredError) return redirect("/channels?error=pro_required");
-    console.error(`[oauth-connect] ${platform} connect failed:`, err instanceof Error ? err.message : err);
+    console.error(`[oauth-connect] ${platform} connect failed:`, errorText(err));
     return redirect("/channels?error=oauth_failed");
   }
 }

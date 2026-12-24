@@ -1,6 +1,7 @@
 import { and, eq, lt, inArray, isNotNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents } from "@/db/schema";
+import { loggable } from "@/lib/redact";
 
 const BATCH_SIZE = 1000;
 const DAY_MS = 86_400_000;
@@ -183,7 +184,7 @@ export async function pruneOldMessages(now: Date = new Date()): Promise<Retentio
       result.deletedComments += ws_result.deletedComments;
       result.deletedConversations += ws_result.deletedConversations;
     } catch (err) {
-      console.error(`[retention] prune failed for workspace ${ws.id}, skipping:`, err);
+      console.error(`[retention] prune failed for workspace ${ws.id}, skipping:`, loggable(err));
     }
   }
 

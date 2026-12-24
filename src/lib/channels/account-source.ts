@@ -7,7 +7,7 @@ import { GRAPH_API_BASE } from "@/lib/platforms/constants";
 import { inspectMetaToken, MetaTokenError, type MetaTokenKind } from "@/lib/platforms/meta-token";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { sanitizeForLog } from "@/lib/api/safe-log";
-import { redactSecrets } from "@/lib/redact";
+import { redactSecrets, errorText } from "@/lib/redact";
 import { readBodyCapped } from "@/lib/media/read-capped";
 import { upsertChannels } from "./upsert";
 import { subscribeChannelWebhooks } from "./subscribe";
@@ -254,7 +254,7 @@ export async function sweepAccountSources(): Promise<{ synced: number; failed: n
       failed++;
       const reason = err instanceof Error ? err.message : String(err);
       await markSourceNeedsReauth(id, reason).catch(() => {});
-      console.error(`[source-sync-sweep] source ${id} failed: ${sanitizeForLog(reason)}`);
+      console.error(`[source-sync-sweep] source ${id} failed: ${sanitizeForLog(errorText(err))}`);
     }
   }
   return { synced, failed };

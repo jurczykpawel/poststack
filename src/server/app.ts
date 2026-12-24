@@ -19,6 +19,7 @@ import { ProRequiredError, LimitExceededError } from "@/lib/license/gate";
 import { authenticateDashboard } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { isNulInputError, NUL_INPUT_MESSAGE } from "@/lib/db";
+import { errorText } from "@/lib/redact";
 
 const corsMiddleware = cors({
   origin: "*",
@@ -68,11 +69,11 @@ export function buildApp(): Hono {
       if (e instanceof ApiError) {
         return apiErrorResponse(e);
       }
-      console.error(`Unhandled API error on ${c.req.method} ${sanitizeForLog(c.req.path)}: ${sanitizeForLog(e instanceof Error ? e.message : String(e))}`);
+      console.error(`Unhandled API error on ${c.req.method} ${sanitizeForLog(c.req.path)}: ${sanitizeForLog(errorText(e))}`);
       return ApiErrors.internal();
     }
     if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return c.text(e.message, e.status);
-    console.error(`Unhandled error: ${sanitizeForLog(e instanceof Error ? e.message : String(e))}`);
+    console.error(`Unhandled error: ${sanitizeForLog(errorText(e))}`);
     return c.html(errorPage(500), 500);
   });
 
