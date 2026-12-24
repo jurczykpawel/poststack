@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Channels: a paused or disabled channel is no longer described as needing reconnection by the health check, the reason on a held post or the Disable confirmation.
+
 ### Changed
 - API: sending a reply with an `Idempotency-Key` already used in that conversation for different text is now refused with 422 `idempotency_key_reused`, instead of answering that it was queued.
 

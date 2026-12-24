@@ -72,7 +72,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const helpers = { logger: { info() {}, error() {} } } as unknown as JobHelpers;
 
-async function scenario(channelStatus: "active" | "needs_reauth" = "active") {
+async function scenario(channelStatus: "active" | "needs_reauth" | "disabled" = "active") {
   const [c] = await db
     .insert(schema.channels)
     .values({
@@ -392,6 +392,14 @@ describe("publish worker (AUD27)", () => {
     expect(row?.last_error).toMatch(/reconnect/i);
     const held = (await db.query.events.findMany({ where: eq(schema.events.type, "post.held") })).find(e => e.subject_id === postId);
     expect(held?.payload).toMatchObject({ channelId, platform: "tiktok", status: "held", reason: row?.last_error });
+  });
+
+  it("channel disabled -> post held with a reason that says to enable it", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await scenario("disabled");
+    await processPublish({ postId }, helpers);
+    const row = await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) });
+    expect(row).toMatchObject({ status: "held", last_error: "The channel is disabled. Enable it to publish this post." });
   });
 
   it("a pre-mutation media failure (missing media) fails cleanly without calling publish [PSA2]", async () => {
