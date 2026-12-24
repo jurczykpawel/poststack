@@ -62,7 +62,7 @@ beforeEach(async () => {
 
 // A brand-owned channel for `platform` (trunk: facebook/instagram are distinct platforms, matched
 // exactly — no meta+subKind). The brand_key joins it to the brand for resolution.
-async function brandChannel(brandKey: string, platform: "instagram" | "facebook" | "tiktok"): Promise<string> {
+async function brandChannel(brandKey: string, platform: "instagram" | "facebook" | "tiktok" | "youtube"): Promise<string> {
   const [ch] = await db
     .insert(schema.channels)
     .values({
@@ -110,6 +110,16 @@ describe("resolveBrandChannelForPost", () => {
     const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "X", profile: "tsa" }).returning();
     const post = await plannedPost(c!.id, "tiktok");
     expect(await resolveBrandChannelForPost(post, WS)).toEqual({ reason: "No TikTok channel is mapped for Acme Studio. Map one in Brands." });
+  });
+
+  it("says that several channels match instead of none", async () => {
+    if (!TEST_DB) return;
+    await db.insert(schema.brands).values({ workspace_id: WS, key: "tsa", name: "Acme Studio" });
+    await brandChannel("tsa", "youtube");
+    await brandChannel("tsa", "youtube");
+    const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "X", profile: "tsa" }).returning();
+    const post = await plannedPost(c!.id, "youtube");
+    expect(await resolveBrandChannelForPost(post, WS)).toEqual({ reason: "Several YouTube channels match Acme Studio. Pick the one to post to in Brands." });
   });
 });
 

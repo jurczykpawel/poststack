@@ -1,5 +1,5 @@
 import { html, raw } from "hono/html";
-import { NAV_SECTIONS, NEW_POST_ITEM, SETTINGS_ITEM, navItemVisible } from "./nav";
+import { NAV_SECTIONS, NEW_POST_ITEM, SETTINGS_ITEM, SETTINGS_TABS, navItemVisible } from "./nav";
 import { icon } from "../components/icons";
 import type { Area } from "@/lib/license/areas";
 import { AREAS } from "@/lib/license/areas";
@@ -25,6 +25,7 @@ function paletteItems(products: Set<Area>): PaletteItem[] {
     { label: "Connect channel", href: "/channels?connect=1", hint: "Action" },
     { label: SETTINGS_ITEM.label, href: SETTINGS_ITEM.href, hint: "Go" },
     ...navItems,
+    ...SETTINGS_TABS.map((tab) => ({ label: tab.label, href: tab.path, hint: SETTINGS_ITEM.label })),
   ];
 }
 
