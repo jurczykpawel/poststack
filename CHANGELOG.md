@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- Privacy and Terms pages: when YouTube is configured, they describe how YouTube data is used and link to Google's policies.
+
 ### Changed
 - API: creating a post, content or rule with an `Idempotency-Key` already used for a different request body is now refused with 422 `idempotency_key_reused`, instead of returning the first object.
 
