@@ -783,13 +783,15 @@
       letter-spacing: 0.06em; color: var(--text-3); }
     tbody td[data-label] { justify-content: space-between; }
 
-    /* Tables inside an explicit scroll wrapper keep their native layout. */
-    .table-wrap table { display: table; }
-    .table-wrap thead { position: static; width: auto; height: auto; clip: auto; }
-    .table-wrap thead, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: revert; }
-    .table-wrap tbody tr { margin: 0; border: 0; border-radius: 0; }
-    .table-wrap tbody td { display: table-cell; }
-    .table-wrap tbody td[data-label]::before { content: none; }
+    /* Tables inside an explicit scroll wrapper keep their native layout, unless marked as cards. */
+    .table-wrap:not(.cards) table { display: table; }
+    .table-wrap:not(.cards) thead { position: static; width: auto; height: auto; clip: auto; }
+    .table-wrap:not(.cards) thead, .table-wrap:not(.cards) tbody, .table-wrap:not(.cards) tr, .table-wrap:not(.cards) td { display: revert; }
+    .table-wrap:not(.cards) tbody tr { margin: 0; border: 0; border-radius: 0; }
+    .table-wrap:not(.cards) tbody td { display: table-cell; }
+    .table-wrap:not(.cards) tbody td[data-label]::before { content: none; }
+    .table-wrap.cards { border: 0; background: transparent; }
+    .table-wrap.cards td { overflow-wrap: anywhere; }
   }
 }
 

@@ -3123,15 +3123,15 @@ function renderSequences(seqs: Awaited<ReturnType<typeof loadSequences>>, error?
   const notice = error ? html`<div class="notice notice-err">${error}</div>` : html``;
   if (seqs.length === 0) return html`${notice}<div class="empty"><span class="empty-ic">${icon("reopen", "ico", 20)}</span><p class="empty-title">No sequences yet</p><p class="empty-body">Create a drip sequence above to nurture contacts over time.</p></div>`;
   const seqTone = (s: string): Tone => (s === "active" ? "ok" : s === "draft" ? "info" : "neutral");
-  return html`${notice}<div class="table-wrap"><table>
+  return html`${notice}<div class="table-wrap cards"><table>
     <thead><tr><th>Sequence</th><th>Status</th><th>Steps</th><th>Enrolled</th><th class="th-act">Actions</th></tr></thead>
     <tbody>${seqs.map((seq) => {
       const stepCount = Array.isArray(seq.steps) ? seq.steps.length : 0;
       return html`<tr>
-        <td><span style="font-weight:600;color:var(--text-1)">${seq.name}</span></td>
-        <td><span class="badge tone-${seqTone(seq.status)}">${seq.status}</span></td>
-        <td><span class="muted-mono">${stepCount}</span></td>
-        <td><span class="muted-mono">${seq._count.enrollments}</span>${seq.skipped.total ? html`<div class="muted" data-skip-total style="font-size:.8rem">${seq.skipped.total} skipped</div>${seq.skipped.reasons.map((k) => html`<div class="muted" data-skip-reason style="font-size:.8rem">${k.n}× ${k.reason}</div>`)}` : html``}</td>
+        <td data-label="Sequence"><span style="font-weight:600;color:var(--text-1)">${seq.name}</span></td>
+        <td data-label="Status"><span class="badge tone-${seqTone(seq.status)}">${seq.status}</span></td>
+        <td data-label="Steps"><span class="muted-mono">${stepCount}</span></td>
+        <td data-label="Enrolled"><div><span class="muted-mono">${seq._count.enrollments}</span>${seq.skipped.total ? html`<div class="muted" data-skip-total style="font-size:.8rem">${seq.skipped.total} skipped</div>${seq.skipped.reasons.map((k) => html`<div class="muted" data-skip-reason style="font-size:.8rem">${k.n}× ${k.reason}</div>`)}` : html``}</div></td>
         <td class="th-act"><div class="wh-actions" style="justify-content:flex-end">
           ${seq.status === "draft" ? html`<button class="btn btn-sm" hx-post="/sequences/${seq.id}/status" hx-ext="json-enc" hx-vals='{"status":"active"}' hx-target="#sequences-list" hx-swap="innerHTML">Activate</button>` : html``}
           ${seq.status === "active" ? html`<button class="btn btn-sm" hx-post="/sequences/${seq.id}/status" hx-ext="json-enc" hx-vals='{"status":"archived"}' hx-target="#sequences-list" hx-swap="innerHTML">Archive</button>` : html``}
