@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Content: saving a description that can no longer be changed, or that the platform does not accept, now says why and keeps the text you typed.
+- Problem alerts: a post that fails to publish now sends a `delivery_failed` alert.
 
 ## [0.27.18] - 2026-12-24
 

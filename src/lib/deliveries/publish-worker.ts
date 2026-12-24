@@ -107,12 +107,23 @@ async function buildAiDisclosureSent(
   }
 }
 
-/** Terminal failure: mark failed + reflect editorial + emit the event. */
+/** Terminal failure: mark failed + reflect editorial + emit the event + alert the operator. */
 async function failDelivery(deliveryId: string, workspaceId: string, message: string): Promise<void> {
   message = redactSecrets(message); // PSA13
   await setStatus(deliveryId, workspaceId, "failed", { last_error: message });
   await reflectEditorial(deliveryId, workspaceId, "failed");
   await emitPostEvent(workspaceId, "post.failed", deliveryId, { error: message }).catch(() => {});
+  await alertFailed(deliveryId, workspaceId, message).catch(() => {});
+}
+
+/** The channel is read through the delivery, removed ones included. */
+async function alertFailed(deliveryId: string, workspaceId: string, detail: string): Promise<void> {
+  const [channel] = await db
+    .select({ channelId: channels.id, platform: channels.platform, displayName: channels.display_name })
+    .from(deliveries)
+    .innerJoin(channels, and(eq(channels.id, deliveries.channel_id), eq(channels.workspace_id, deliveries.workspace_id)))
+    .where(and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId)));
+  if (channel) await dispatchAlert({ type: "delivery_failed", workspaceId, ...channel, detail });
 }
 
 /** Land a delivery in `unknown` (indeterminate), but OBSERVABLE (PSA3): event + editorial needs_attention. */
