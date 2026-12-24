@@ -116,3 +116,17 @@ it("requires a nonblank content title on create and patch", () => {
   expect(contentPatch.safeParse({ title: " \t " }).success).toBe(false);
   expect(contentCreate.parse({ title: "  Title  " }).title).toBe("Title");
 });
+
+describe("content type", () => {
+  const known = ["video", "reel", "short", "image", "photo", "post", "feed_post", "carousel", "story", "article", "text"];
+  it.each([...known, "Reel", " VIDEO ", ""])("accepts %j and keeps it as sent", (contentType) => {
+    expect(contentCreate.parse({ title: "x", contentType }).contentType).toBe(contentType);
+    expect(contentPatch.parse({ contentType }).contentType).toBe(contentType);
+  });
+
+  it("rejects an unknown value on create and patch and lists the supported ones", () => {
+    for (const result of [contentCreate.safeParse({ title: "x", contentType: "foo" }), contentPatch.safeParse({ contentType: "foo" })]) {
+      expect(result.error?.issues).toEqual([expect.objectContaining({ path: ["contentType"], message: expect.stringMatching(/video.*article/) })]);
+    }
+  });
+});

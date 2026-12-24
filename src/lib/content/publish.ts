@@ -1,4 +1,5 @@
 import { parseScheduledAt } from "@/lib/deliveries/schedule";
+import { IMAGE_TYPES, VIDEO_TYPES } from "./schemas";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts, content as contentTable, channels, deliveries, brands, media } from "@/db/schema";
@@ -41,7 +42,6 @@ export function prependDisclosureNote(caption: string | undefined, note: string 
 }
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
-const VIDEO_TYPES = new Set(["video", "reel", "short"]);
 
 /** Delivery format: explicit override > content_type > inferred from the media URL. */
 export function deriveFormat(opts: { contentType?: string | null; override?: string; mediaUrl: string }): string {
@@ -54,7 +54,7 @@ export function deriveFormat(opts: { contentType?: string | null; override?: str
 /** Is the asset a video or an image — from the content type, falling back to the media URL. */
 export function mediaKind(contentType: string | null | undefined, mediaUrl: string): "video" | "image" {
   const ct = (contentType ?? "").trim().toLowerCase();
-  if (ct === "image" || ct === "photo" || ct === "post" || ct === "feed_post" || ct === "carousel") return "image";
+  if (IMAGE_TYPES.has(ct)) return "image";
   if (VIDEO_TYPES.has(ct)) return "video";
   return VIDEO_RE.test(mediaUrl) ? "video" : "image";
 }

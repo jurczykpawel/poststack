@@ -25,7 +25,17 @@ const youtubeLocalizations = z
   .record(languageTag, z.object({ title: z.string().trim().min(1).max(100), description: z.string().max(5000).optional() }))
   .refine((l) => Object.keys(l).length <= 50, "at most 50 localizations");
 
-// Open-set string fields stay free text (doctrine §1) — validated structurally, not as closed enums,
+// Content types the publish code understands. Matched ignoring case and surrounding spaces, stored as sent;
+// a blank value means "infer from the media". Reading a row never validates it.
+export const VIDEO_TYPES = new Set(["video", "reel", "short"]);
+export const IMAGE_TYPES = new Set(["image", "photo", "post", "feed_post", "carousel"]);
+const SUPPORTED_TYPES = [...VIDEO_TYPES, ...IMAGE_TYPES, "story", "article", "text"];
+const supportedTypes = `Supported content types: ${SUPPORTED_TYPES.join(", ")}.`;
+const contentType = z.string().max(LIMITS.line)
+  .refine((value) => ["", ...SUPPORTED_TYPES].includes(value.trim().toLowerCase()), `Unknown content type. ${supportedTypes}`)
+  .meta({ description: `${supportedTypes} Case-insensitive.` });
+
+// Other open-set string fields stay free text (doctrine §1) — validated structurally, not as closed enums,
 // so values imported from NocoDB are never rejected. Inbound JSON is camelCase.
 
 // PSA8: only client-writable editorial fields are accepted from the public v1 body. System-managed
@@ -34,7 +44,7 @@ const youtubeLocalizations = z
 // so the approval/publish audit trail can't be forged. zod strips any such keys a client sends.
 export const contentCreate = z.object({
   title: z.string().trim().min(1).max(LIMITS.name),
-  contentType: z.string().max(LIMITS.line).optional(),
+  contentType: contentType.optional(),
   script: z.string().max(LIMITS.text).optional(),
   mediaUrls: urls,
   profile: z.string().max(LIMITS.line).optional(),
