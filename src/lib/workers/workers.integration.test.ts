@@ -1368,6 +1368,108 @@ describe("outbound delivery state machine", () => {
     expect((await delivery("d-pr"))?.status).toBe("unknown");
   });
 
+  const reply = (key: string, jobId: string) =>
+    w.processOutgoingMessage(
+      { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, isManual: true, idempotencyKey: key } as never,
+      { logger: { info: () => {} }, job: { id: jobId, attempts: 1, max_attempts: 3 } } as never,
+    );
+  const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
+  // Holds every job between its first ledger read and its claim until all `count` jobs got there.
+  const lineUpBeforeClaim = (count: number) => {
+    const find = db.query.channels.findFirst.bind(db.query.channels);
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    return vi.spyOn(db.query.channels, "findFirst").mockImplementation(((query: never) => {
+      if (++arrived === count) release();
+      return gate.then(() => find(query));
+    }) as never);
+  };
+  // The first provider call stays open until the test settles it.
+  const slowSend = () => {
+    let entered!: () => void;
+    let accept!: () => void;
+    let refuse!: (error: Error) => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    provider.sendMessage.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      accept = () => resolve({ platformMessageId: "PMID-SLOW" });
+      refuse = reject;
+      entered();
+    }));
+    return { started, accept: () => accept(), refuse: (error: Error) => refuse(error) };
+  };
+
+  it("sends once per key when two jobs for each of 80 keys run side by side", async () => {
+    if (!TEST_DB) return;
+    let sends = 0;
+    provider.sendMessage.mockImplementation(async () => ({ platformMessageId: `PAR-${++sends}` }));
+    const spy = lineUpBeforeClaim(160);
+    try {
+      const results = await Promise.allSettled(Array.from({ length: 80 }, (_, i) => [reply(`par-${i}`, `a${i}`), reply(`par-${i}`, `b${i}`)]).flat());
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(provider.sendMessage).toHaveBeenCalledTimes(80);
+    const rows = await db.query.outboundDeliveries.findMany({ where: eq(s.outboundDeliveries.channel_id, CH) });
+    expect(rows.filter((row) => row.status === "sent")).toHaveLength(80);
+    expect(await thread()).toHaveLength(80);
+  });
+
+  it("leaves another job's send in progress alone", async () => {
+    if (!TEST_DB) return;
+    const send = slowSend();
+    const first = reply("slow", "one");
+    await send.started;
+    await reply("slow", "two");
+    expect((await delivery("slow"))?.status).toBe("sending");
+    send.accept();
+    await first;
+    expect((await delivery("slow"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once after a transient error although another job came in meanwhile", async () => {
+    if (!TEST_DB) return;
+    const send = slowSend();
+    const first = reply("blip", "one").catch((e: Error) => e.message);
+    await send.started;
+    await reply("blip", "two");
+    send.refuse(new Error("network blip"));
+    expect(await first).toBe("network blip");
+    await reply("blip", "one");
+    expect((await delivery("blip"))?.status).toBe("sent");
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["the job that claimed it comes back", "one", 0],
+    ["another job finds a claim too old to be running", "two", 5 * 3_600_000],
+  ])("marks an interrupted send unknown when %s", async (_case, jobId, age) => {
+    if (!TEST_DB) return;
+    await db.insert(s.outboundDeliveries).values({
+      delivery_key: "dead", workspace_id: WS, channel_id: CH, task_name: "outgoing-message",
+      payload: { claimJobId: "one" }, status: "sending", attempts: 1, updated_at: new Date(Date.now() - age),
+    });
+    await reply("dead", jobId);
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await delivery("dead"))?.status).toBe("unknown");
+  });
+
+  it("releases a held delivery once when two jobs pick it up together", async () => {
+    if (!TEST_DB) return;
+    await seedDelivery("held-twice", "outgoing-message", "held");
+    const spy = lineUpBeforeClaim(2);
+    try {
+      await Promise.all([reply("held-twice", "one"), reply("held-twice", "two")]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await delivery("held-twice"))?.status).toBe("sent");
+    expect(await thread()).toHaveLength(1);
+  });
+
   // if the token-invalid handler's own park bookkeeping fails, the delivery must NOT
   // be left stuck in `sending` (a retry would drop it as an `unknown` crash). It is demoted to
   // `failed` (reattemptable) and the error rethrown so the retry re-sends.

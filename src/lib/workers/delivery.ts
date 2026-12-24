@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError } from "@/lib/platforms/errors";
@@ -74,7 +74,10 @@ export interface RunDeliveryArgs {
 }
 
 /** A delivery in one of these states may be (re)attempted; others are terminal. */
-const REATTEMPTABLE: ReadonlySet<string> = new Set(["pending", "failed", "held"]);
+const REATTEMPTABLE = ["pending", "failed", "held"] as const;
+
+/** graphile-worker treats a job locked this long as abandoned, so a claim that old has no running sender. */
+const ABANDONED_CLAIM_MS = 4 * 3_600_000;
 
 function isAmbiguousSendError(error: unknown): error is Error {
   if (!(error instanceof Error)) return false;
@@ -140,6 +143,11 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       return "skipped_duplicate";
     }
     if (prior.status === "sending") {
+      const claimedBy = (prior.payload as Record<string, unknown> | null)?.claimJobId;
+      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < ABANDONED_CLAIM_MS) {
+        helpers.logger.info(`delivery ${deliveryKey} is being sent by another job — skipping`);
+        return "skipped_duplicate";
+      }
       // A previous attempt committed `sending` then died before recording the outcome.
       // We cannot tell whether the provider accepted it; re-sending risks a duplicate to a
       // real recipient. Record the ambiguity and stop (at-most-once across the boundary).
@@ -151,7 +159,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       return "skipped_unknown";
     }
     const failedApproval = approvalId && prior.status === "failed" && (prior.payload as Record<string, unknown>).failedMessageId;
-    if (!REATTEMPTABLE.has(prior.status) || failedApproval) {
+    if (!(REATTEMPTABLE as readonly string[]).includes(prior.status) || failedApproval) {
       // A failed approval must be returned to pending by an explicit retry.
       helpers.logger.info(`delivery ${deliveryKey} terminal (${prior.status}) — skipping`);
       return "skipped_terminal";
@@ -203,8 +211,10 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   }
 
   // 3. Claim the work: commit `sending` BEFORE the provider call so a crash leaves a
-  //    recoverable record (the reconcile in step 1 catches it on retry).
-  await db
+  //    recoverable record (the reconcile in step 1 catches it on retry). The status condition
+  //    makes the claim exclusive: of several jobs for one key only one gets a row back.
+  const claimPayload = { ...payload, claimJobId: helpers.job?.id };
+  const claimed = await db
     .insert(outboundDeliveries)
     .values({
       delivery_key: deliveryKey,
@@ -212,14 +222,20 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       channel_id: channelId,
       contact_id: contactId,
       task_name: taskName,
-      payload,
+      payload: claimPayload,
       status: "sending",
       attempts: 1,
     })
     .onConflictDoUpdate({
       target: outboundDeliveries.delivery_key,
-      set: { status: "sending", attempts: sql`${outboundDeliveries.attempts} + 1`, payload, updated_at: new Date() },
-    });
+      set: { status: "sending", attempts: sql`${outboundDeliveries.attempts} + 1`, payload: claimPayload, updated_at: new Date() },
+      setWhere: inArray(outboundDeliveries.status, [...REATTEMPTABLE]),
+    })
+    .returning({ id: outboundDeliveries.id });
+  if (claimed.length === 0) {
+    helpers.logger.info(`delivery ${deliveryKey} claimed by another job — skipping`);
+    return "skipped_duplicate";
+  }
 
   // 4. Send via the provider.
   let platformMessageId: string | null = null;

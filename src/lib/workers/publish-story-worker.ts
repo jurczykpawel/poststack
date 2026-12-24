@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { deliveries, channels, brands, outboundDeliveries, posts, content } from "@/db/schema";
 import type { PublishStoryJob } from "@/lib/queue/types";
@@ -29,6 +29,9 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
   const publishedClips = (prior?.payload as { storyClipHandles?: string[] } | undefined)?.storyClipHandles ?? [];
   const ledgerPayload: Record<string, unknown> = { ...payload, ...(publishedClips.length ? { storyClipHandles: publishedClips } : {}) };
 
+  // Merge, so the fields runDelivery stored with its claim survive.
+  const mergePayload = (patch: Record<string, unknown>) => sql`${outboundDeliveries.payload} || ${JSON.stringify(patch)}::jsonb`;
+
   await runDelivery({
     deliveryKey,
     channelId,
@@ -49,7 +52,7 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
       const mode = resolveAutoStoryMode(request.autoStoryMode, channel.default_auto_story_mode);
       const selected = await prepareStoryMedia(request, workspaceId, channel.platform, mode, `stories/${deliveryId}`);
       if (selected.fallbackReason) {
-        await db.update(outboundDeliveries).set({ payload: { ...ledgerPayload, storyFallbackReason: selected.fallbackReason } }).where(ledgerWhere);
+        await db.update(outboundDeliveries).set({ payload: mergePayload({ storyFallbackReason: selected.fallbackReason }) }).where(ledgerWhere);
         helpers.logger.info(`auto-story card fallback delivery=${deliveryId} reason=${selected.fallbackReason}`);
       }
       let mediaUrls = selected.mediaUrls;
@@ -90,7 +93,7 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
       const tokens = toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]));
       const handles = await publishClips(mediaUrls, publishedClips,
         async mediaUrl => (await publishStory({ tokens, accountId: channel.platform_id, mediaUrl, mediaKind: selected.mediaKind ?? "image", channelMetadata })).providerHandle,
-        async storyClipHandles => { if (mediaUrls.length > 1) await db.update(outboundDeliveries).set({ payload: { ...ledgerPayload, storyClipHandles } }).where(ledgerWhere); });
+        async storyClipHandles => { if (mediaUrls.length > 1) await db.update(outboundDeliveries).set({ payload: mergePayload({ storyClipHandles }) }).where(ledgerWhere); });
       return { platformMessageId: handles[0] ?? null };
     },
     // No local table to mirror: the delivery ledger row IS the record of the published Story.
