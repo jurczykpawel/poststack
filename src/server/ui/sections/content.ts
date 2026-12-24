@@ -29,6 +29,7 @@ import { deliveryPostCard, type PostCardData } from "@/lib/posts/preview";
 
 type Html = ReturnType<typeof html>;
 const ARTICLE_URL_INVALID = "Article URL must be an http(s) address without a username or password.";
+const NOT_EDITABLE = "Publishing has already started for this post, so the description was not changed.";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Editorial content type → media glyph. Moving-media keywords get the video icon; everything else the image icon.
@@ -254,7 +255,7 @@ function publishControl(contentId: string, v: PostView): Html {
   </div>`;
 }
 
-function postCard(contentId: string, v: PostView): Html {
+function postCard(contentId: string, v: PostView, notice?: Html): Html {
   const { post } = v;
   const editHref = `/content/${contentId}/posts/${post.id}/edit`;
   const description = post.description ?? "";
@@ -264,6 +265,7 @@ function postCard(contentId: string, v: PostView): Html {
       ${platformCell(post.platform)} ${statusBadge(post.status)}
       <button class="btn btn-ghost btn-sm card-edit" hx-get="${editHref}" ${hxCard(post.id)} type="button">Edit</button>
     </header>
+    ${notice ?? ""}
     <div class="post-card-desc">
       <p class="card-desc-text">${description || html`<small>(no description)</small>`}</p>
       ${description ? copyBtn(description, "Copy caption") : ""}
@@ -281,6 +283,7 @@ function postCard(contentId: string, v: PostView): Html {
 interface EditState {
   typed?: Partial<PostRow>;
   articleUrlError?: string;
+  notice?: Html;
 }
 
 function articleUrlField(post: PostRow, error?: string): Html {
@@ -289,11 +292,12 @@ function articleUrlField(post: PostRow, error?: string): Html {
     ${error ? html`<div class="notice notice-err" role="alert" id="${errorId}">${error}</div>` : ""}`;
 }
 
-function postCardEdit(contentId: string, post: PostRow, article: boolean, articleUrlError?: string): Html {
+function postCardEdit(contentId: string, post: PostRow, article: boolean, { articleUrlError, notice }: EditState): Html {
   const save = `/content/${contentId}/posts/${post.id}/description`;
   const cancel = `/content/${contentId}/posts/${post.id}/card`;
   return html`<article class="post-card post-card-editing" id="${cardId(post.id)}">
     <header class="post-card-head">${platformCell(post.platform)} ${statusBadge(post.status)}</header>
+    ${notice ?? ""}
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
       <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description">${post.description ?? ""}</textarea>
       ${article ? articleUrlField(post, articleUrlError) : ""}
@@ -420,13 +424,13 @@ async function renderPublishPanel(ws: string, contentId: string): Promise<Html |
   return publishPanel(contentId, views);
 }
 
-async function cardFragment(ws: string, contentId: string, postId: string, edit: false | EditState): Promise<Html | null> {
+async function cardFragment(ws: string, contentId: string, postId: string, edit: false | EditState, notice?: Html): Promise<Html | null> {
   const post = await getPost(postId, ws);
   if (!post) return null;
   const content = post.content_id ? await getContent(post.content_id, ws) : null;
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
-  if (!edit) return postCard(contentId, view!);
-  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type === "article", edit.articleUrlError);
+  if (!edit) return postCard(contentId, view!, notice);
+  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type === "article", edit);
 }
 
 function whenFromForm(form: Record<string, unknown>): "now" | string {
@@ -510,7 +514,21 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     } catch (err) {
       // A pending article delivery cannot lose its URL.
       if (err instanceof ApiError && err.status === 422 && parsed.data.articleUrl === null) return articleUrlFailure(ARTICLE_URL_NEEDED);
-      throw err;
+      if (!(err instanceof ApiError)) throw err;
+      // 409: publishing has started, so the card has no form left to hold the typed text.
+      const started = err.status === 409;
+      const message = started ? NOT_EDITABLE : err.message;
+      const explained = started ? `${message} Your text is below in case you want to copy it.` : message;
+      if (!isHtmx(c)) return c.text(`${explained}\n\n${typed.description}`, err.status as 400);
+      const notice = html`<div class="notice notice-err" role="alert">${explained}${started
+        ? html`<p style="white-space:pre-wrap;overflow-wrap:anywhere">${typed.description}</p>`
+        : ""}</div>`;
+      const frag = started
+        ? await cardFragment(a.workspaceId, id, postId, false, notice)
+        : await cardFragment(a.workspaceId, id, postId, { typed: { ...typed, article_url: articleUrl }, notice });
+      if (!frag) return c.text("not found", 404);
+      toastHeader(c, "warn", message);
+      return c.html(frag);
     }
     const frag = await cardFragment(a.workspaceId, id, postId, false);
     if (!frag) return c.text("not found", 404);

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi, type Mock } from "vitest";
 import { eq } from "drizzle-orm";
 import type { Hono } from "hono";
-import { users, workspaces, channels, brands, content, posts, deliveries, rateLimitCounters } from "@/db/schema";
+import { users, workspaces, channels, brands, content, posts, deliveries, rateLimitCounters, media } from "@/db/schema";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 // publishPost is covered elsewhere; mock it (no media/storage) but reflect the scheduled state onto
@@ -282,6 +282,71 @@ describe("content cockpit", () => {
     expect(languageOptions.match(/selected/g)).toHaveLength(1);
     expect(languageOptions).toMatch(/value="pl" selected/);
 
+  });
+
+  async function seedDelivery(status: "scheduled" | "sending" | "sent" | "failed") {
+    const ids = await seedMapped();
+    const channel = (await db.query.channels.findFirst({ where: eq(channels.workspace_id, workspaceId) }))!;
+    const at = new Date(Date.now() + 3600_000);
+    const [d] = await db.insert(deliveries).values({ workspace_id: workspaceId, channel_id: channel.id, format: "reel", status, payload: { format: "reel", media: [{ mediaId: "00000000-0000-4000-8000-000000000001" }], caption: "weak llm caption", options: {} }, scheduled_at: at, run_at: at }).returning();
+    await db.update(posts).set({ delivery_id: d!.id, status: "scheduled" }).where(eq(posts.id, ids.postId));
+    return { ...ids, deliveryId: d!.id };
+  }
+  const toast = (res: Response) => JSON.parse(res.headers.get("HX-Trigger") ?? "null")?.["ps:toast"];
+  const typedHtml = 'new <b>caption</b> "quoted"';
+  const escapedHtml = "new &lt;b&gt;caption&lt;/b&gt; &quot;quoted&quot;";
+  const notChanged = "Publishing has already started for this post, so the description was not changed.";
+
+  it.each(["sending", "sent", "failed"] as const)("explains why a description is not saved once the delivery is %s and keeps the typed text", async (status) => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery(status);
+    const res = await save(ids, { description: typedHtml });
+    expect(res.status).toBe(200);
+    expect(toast(res)).toEqual({ tone: "warn", msg: notChanged });
+    const out = await res.text();
+    expect(out).toContain(`id="post-card-${ids.postId}"`);
+    expect(out).toContain('role="alert"');
+    expect(out).toContain(`${notChanged} Your text is below in case you want to copy it.`);
+    expect(out).toContain(escapedHtml);
+    expect(out).not.toContain("<b>caption</b>");
+    expect(out).toContain(`href="/queue/${ids.deliveryId}"`);
+    expect(out).not.toContain("<textarea");
+    expect((await stored(ids.postId)).description).toBe("weak llm caption");
+  });
+
+  it("answers a plain form submit with 409, the explanation and the typed text", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("sent");
+    const res = await app.request(`/content/${ids.contentId}/posts/${ids.postId}/description`, {
+      method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ description: typedHtml }),
+    });
+    expect(res.status).toBe(409);
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(await res.text()).toBe(`${notChanged} Your text is below in case you want to copy it.\n\n${typedHtml}`);
+  });
+
+  it("keeps the edit form with the platform message when the text is not accepted", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("scheduled");
+    const long = `<i>${"x".repeat(2300)}`;
+    const res = await save(ids, { description: long, language: "pl" });
+    expect(res.status).toBe(200);
+    const trigger = toast(res);
+    expect(trigger.tone).toBe("warn");
+    expect(trigger.msg).toContain("caption exceeds");
+    const out = await res.text();
+    expect(out).toMatch(/role="alert">[^<]*caption exceeds/);
+    expect(out).toContain(`&lt;i&gt;${"x".repeat(2300)}</textarea>`);
+    expect((await stored(ids.postId)).description).toBe("weak llm caption");
+  });
+
+  it("saves the description of a scheduled post", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("scheduled");
+    await db.insert(media).values({ id: "00000000-0000-4000-8000-000000000001", workspace_id: workspaceId, checksum: ids.postId, storage_key: `k-${ids.postId}`, url: "https://cdn/x.mp4", kind: "video", mime: "video/mp4" });
+    const res = await save(ids, { description: "still in time" });
+    expect(toast(res)).toEqual({ tone: "ok", msg: "Description saved" });
+    expect((await stored(ids.postId)).description).toBe("still in time");
   });
 
   it("shows the brand-resolved publish control (checkbox + target), not a channel picker", async () => {
