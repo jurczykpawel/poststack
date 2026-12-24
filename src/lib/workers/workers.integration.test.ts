@@ -2242,6 +2242,28 @@ describe("follow-gate worker", () => {
     expect(row?.task_name).toBe("follow-gate");
   });
 
+  // Two jobs share one gate: the other one resolves it while this one is still asking the platform.
+  const resolvedMeanwhile = (then: () => Promise<boolean>) =>
+    provider.checkFollowsBusiness.mockImplementationOnce(async () => {
+      provider.checkFollowsBusiness.mockResolvedValueOnce(true);
+      await w.processFollowGate(fgJob() as never, helpers);
+      return then();
+    });
+
+  it.each([
+    ["an invalid token", async () => { throw new TokenInvalidError("dead"); }],
+    ["an unreachable recipient", async () => { throw new MessagingPolicyError("gone"); }],
+    ["the opposite answer", async () => false],
+  ])("keeps a gate another job resolved when this one gets %s", async (_name, outcome) => {
+    if (!TEST_DB) return;
+    resolvedMeanwhile(outcome);
+    await w.processFollowGate(fgJob() as never, helpers);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "idem-fg") });
+    expect(row).toMatchObject({ status: "sent", last_error: null, payload: { follows: true } });
+    expect(await jobCount("outgoing-message")).toBe(1);
+    expect((await lastOutgoingContent()).text).toBe("Here is your guide");
+  });
+
   // the outcome is resolved once and pinned. A retry after the follow status flips
   // must replay the SAME branch, never enqueue the other one.
   it("pins the gate outcome: a retry after the status flips does not enqueue the other branch", async () => {

@@ -1,6 +1,6 @@
 import type { JobHelpers } from "graphile-worker";
 import type { FollowGateJob } from "@/lib/queue/types";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, contacts, outboundDeliveries } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
@@ -42,6 +42,9 @@ export async function processFollowGate(
     return;
   }
 
+  // A gate another job resolved in the meantime stays resolved.
+  const unlessResolved = ne(outboundDeliveries.status, "sent");
+
   // Park this gate on the ledger as `held` so a drain can replay it after recovery.
   const parkHeld = async (workspaceId: string, lastError: string | null) => {
     const heldPayload = { ...payload, idempotencyKey: deliveryKey };
@@ -61,6 +64,7 @@ export async function processFollowGate(
       .onConflictDoUpdate({
         target: outboundDeliveries.delivery_key,
         set: { status: "held", payload: heldPayload, last_error: lastError, updated_at: new Date() },
+        setWhere: unlessResolved,
       });
   };
 
@@ -142,6 +146,7 @@ export async function processFollowGate(
         .onConflictDoUpdate({
           target: outboundDeliveries.delivery_key,
           set: { status: "expired", last_error: e.message, updated_at: new Date() },
+          setWhere: unlessResolved,
         });
       helpers.logger.info(`follow-gate ${deliveryKey} dropped — ${e.message} (recipient unreachable)`);
       return;
@@ -153,9 +158,9 @@ export async function processFollowGate(
   // same transaction. A retry hits the `sent` short-circuit above and never re-checks live,
   // so a flipped follow status cannot enqueue the other branch. The child carries a single
   // deterministic key (a graphile job-key dedup as a second line of defence).
-  await db.transaction(async (tx) => {
+  const resolved = await db.transaction(async (tx) => {
     const resolvedPayload = { ...payload, idempotencyKey: deliveryKey, follows };
-    await tx
+    const [row] = await tx
       .insert(outboundDeliveries)
       .values({
         delivery_key: deliveryKey,
@@ -174,7 +179,10 @@ export async function processFollowGate(
       .onConflictDoUpdate({
         target: outboundDeliveries.delivery_key,
         set: { status: "sent", payload: resolvedPayload, last_error: null, updated_at: new Date() },
-      });
+        setWhere: unlessResolved,
+      })
+      .returning({ id: outboundDeliveries.id });
+    if (!row) return false;
     await addJobTx(
       tx,
       "outgoing-message",
@@ -189,7 +197,12 @@ export async function processFollowGate(
       },
       { jobKey: childKey },
     );
+    return true;
   });
+  if (!resolved) {
+    helpers.logger.info(`follow-gate ${deliveryKey} already resolved — skipping`);
+    return;
+  }
 
   helpers.logger.info(`follow-gate ${deliveryKey}: follows=${follows} → enqueued ${follows ? "followed" : "not-followed"} reply`);
 }
