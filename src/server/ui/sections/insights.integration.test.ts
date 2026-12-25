@@ -528,3 +528,93 @@ describe("insights reach card before the newest reading arrives", () => {
     expect(card).toContain("Total not available for unique metrics");
   });
 });
+
+describe("insights screen for a YouTube channel", () => {
+  const CHANNEL = randomUUID();
+  const ref = { workspaceId: WS, channelId: CHANNEL };
+  let ytRevision: string;
+
+  beforeAll(async () => {
+    const { encryptTokens } = await import("@/lib/crypto");
+    ytRevision = (await import("@/lib/insights/credentials")).insightCredentialRevision("youtube", "test-refresh-token");
+    await db.insert(s.channels).values({ id: CHANNEL, workspace_id: WS, platform: "youtube", platform_id: "yt-channel", display_name: "My Channel",
+      token_encrypted: encryptTokens({ access_token: "test-access-token", refresh_token: "test-refresh-token" }), webhook_secret: "unused" });
+  });
+  afterAll(async () => { await db.delete(s.channels).where(eq(s.channels.id, CHANNEL)); });
+
+  /** One read today: the channel numbers, and one video whose likes are hidden. */
+  async function seed() {
+    await connect(CHANNEL, "youtube", ytRevision);
+    const readAt = new Date().toISOString(); // all numbers of one read share it
+    const reading = (metricKey: string, value: string, level: "account" | "post") => observation(day(0, "UTC"), value, {
+      platform: "youtube", metricKey, level, subjectKey: level === "account" ? "yt-channel" : "video-1", grain: "snapshot", period: "lifetime",
+      metricType: level === "account" ? "profile_field" : "media_lifetime", providerDay: null, boundaryBasis: "read_day_utc", transport: "youtube", apiVersion: "v3",
+      definitionVersion: level === "account" ? "youtube-channel-v1" : "youtube-video-v1", fetchedAt: readAt,
+    }, "UTC");
+    await service.storeInsightBatch(ref, ytRevision, { usage,
+      posts: [{ subjectKey: "video-1", kind: "video", publishedAt: "2026-09-01T00:00:00.000Z", caption: "My first video", permalink: "https://www.youtube.com/watch?v=video-1" }],
+      observations: [reading("subscribers", "1230", "account"), reading("views", "45000", "account"), reading("views", "77", "post"), reading("comments", "2", "post")],
+    });
+  }
+  const screen = (query = "") => page(`/insights?channel=${CHANNEL}${query}`);
+  const main = async (query = "") => (await screen(query)).text;
+  const instagramCopy = /dashed line|48 hours|Pacific|30 days<\/button>|recent history|recent days|data you already collected stays/;
+
+  it("shows the latest channel totals as cards, without a range, chart or comparison", async () => {
+    await seed();
+    const text = await main("&range=30");
+    expect(text).toMatch(/Subscribers<\/small><b class="ins-card-v">1,230</);
+    expect(text).toMatch(/Views<\/small><b class="ins-card-v">45,000</);
+    expect(text.match(/>Latest reading</g)).toHaveLength(2);
+    expect(text).toContain("Totals since the channel started. YouTube rounds the subscriber count down.");
+    expect(text).not.toMatch(instagramCopy);
+    expect(text).not.toMatch(/ins-seg|ins-chart|vs previous|No data/);
+  });
+
+  it("lists videos with their title, a dash for hidden likes and a link to YouTube", async () => {
+    await seed();
+    const text = await main("&view=posts");
+    expect(text).toContain("My first video");
+    expect(text).toContain('data-label="Likes">—</td>');
+    expect(text).toContain('data-label="Views">77</td>');
+    expect(text).toContain("Open on YouTube");
+    expect(text).toContain("Totals since publishing");
+    expect(text).not.toMatch(instagramCopy);
+  });
+
+  it.each([["missing_permission", "Grant Insights access"], ["needs_reauth", "Sign in again"]] as const)("sends %s to reconnecting the channel and keeps the cards", async (state, label) => {
+    await seed();
+    await connection(CHANNEL, { access_state: state });
+    for (const path of [`/insights?channel=${CHANNEL}`, `/channels/${CHANNEL}`]) {
+      const { text } = await page(path);
+      expect(text, path).toMatch(new RegExp(`<a class="btn btn-primary" href="/api/oauth/youtube">${label}</a>`));
+      expect(text, path).toContain("Connect the channel again");
+      expect(text, path).not.toContain('action="/insights/consent"');
+      expect(text, path).not.toContain("data you already collected stays");
+    }
+    expect(await main()).toContain(">45,000<");
+  });
+
+  it("describes collecting, the first run and an empty result in YouTube's terms", async () => {
+    const off = await main();
+    expect(off).toContain("Turn on Insights for My Channel");
+    expect(off).not.toMatch(instagramCopy);
+    expect(off).not.toContain("additional permission");
+    await service.setCollectionMode(ref, "on");
+    const checking = await main();
+    expect(checking).toContain("Collecting the first data");
+    expect(checking).not.toMatch(instagramCopy);
+    await connection(CHANNEL, { transport: "youtube", credential_revision: ytRevision, access_state: "ready", reason: "none", last_success_at: new Date() });
+    const empty = await main();
+    expect(empty).toContain("No data yet");
+    expect(empty).not.toContain("for this period");
+  });
+
+  it("keeps the collected cards while collection is off", async () => {
+    await seed();
+    await service.setCollectionMode(ref, "off");
+    const text = await main();
+    expect(text).toContain("Previously collected data is shown below");
+    expect(text).toContain(">1,230<");
+  });
+});

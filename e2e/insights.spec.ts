@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { gotoOk, setFree, setPro, watchConsole } from "./helpers";
 import { E2E_KID, signToken } from "./fixtures/keys";
-import { providerDay, REACH, seedInsights, type InsightsFixture, type SeedOptions } from "./fixtures/insights";
+import { providerDay, REACH, seedInsights, seedYouTube, type InsightsFixture, type SeedOptions } from "./fixtures/insights";
 
 // The account screen in a real browser: one channel, 7/30 days, cards, one SSR SVG chart and its
 // table, across both reference widths and both themes. Screenshots go to a private tmp directory.
@@ -457,5 +457,84 @@ test.describe.serial("insights posts tab", () => {
     } finally {
       await context.close();
     }
+  });
+});
+
+// ── YouTube: latest totals only ────────────────────────────────────────────────────────────────────
+
+test.describe.serial("insights for a YouTube channel", () => {
+  let youtube: InsightsFixture;
+  let instagram: InsightsFixture;
+  test.beforeAll(async () => {
+    mkdirSync(SHOTS, { recursive: true });
+    instagram = await seedInsights();
+    youtube = await seedYouTube();
+  });
+  test.afterAll(async () => { await youtube.cleanup(); await instagram.cleanup(); });
+  test.beforeEach(async ({ page }) => setPro(page.request));
+
+  for (const view of STATE_VIEWPORTS) {
+    test(`youtube cards and videos ${view.width} ${view.theme}`, async ({ page }) => {
+      const { errors } = watchConsole(page);
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await gotoOk(page, `/insights?channel=${youtube.channelId}`);
+      await setTheme(page, view.theme);
+      await expect(page.locator(".ins-card-v")).toHaveText(["12,300", "458,912"]);
+      await expect(page.locator(".ins-card-d")).toHaveText(["Latest reading", "Latest reading"]);
+      await expect(page.locator(".ins-seg, .ins-chart")).toHaveCount(0);
+      await expect(page.locator("#insights-sync")).toContainText("Totals since the channel started");
+      await expectNoHorizontalOverflow(page, view.width);
+      await expectTouchTargets(page);
+      await page.screenshot({ path: join(SHOTS, `youtube-account-${view.width}-${view.theme}.png`), fullPage: true, animations: "disabled" });
+
+      await page.locator(".ins-tabs a", { hasText: "Posts" }).click();
+      const hidden = page.locator(".ins-posts tbody tr", { hasText: "A week behind the scenes" });
+      await expect(hidden.locator("td[data-label=Likes]")).toHaveText("—");
+      await expect(hidden.getByRole("link", { name: "Open on YouTube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=video-hidden");
+      await expect(page.locator("#insights-root")).not.toContainText("48 hours");
+      await setTheme(page, view.theme);
+      await expectNoHorizontalOverflow(page, view.width);
+      await page.screenshot({ path: join(SHOTS, `youtube-posts-${view.width}-${view.theme}.png`), fullPage: true, animations: "disabled" });
+      expect(errors, errors.join("\n")).toEqual([]);
+    });
+  }
+
+  test("youtube without access leads to reconnecting the channel", async ({ page }) => {
+    const denied = await seedYouTube("needs_reauth");
+    try {
+      for (const view of STATE_VIEWPORTS) {
+        await page.setViewportSize({ width: view.width, height: view.height });
+        await gotoOk(page, `/insights?channel=${denied.channelId}`);
+        await setTheme(page, view.theme);
+        await expect(page.locator("#insights-root")).toContainText("Connect the channel again");
+        await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/api/oauth/youtube");
+        await expect(page.locator(".ins-card-v")).toHaveText(["12,300", "458,912"]);
+        await expectNoHorizontalOverflow(page, view.width);
+        expect((await page.getByRole("link", { name: "Sign in again" }).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+        await page.screenshot({ path: join(SHOTS, `youtube-access-${view.width}-${view.theme}.png`), fullPage: true, animations: "disabled" });
+      }
+    } finally {
+      await denied.cleanup();
+    }
+  });
+
+  test("switching between Instagram and YouTube swaps the whole screen", async ({ page }) => {
+    const { errors } = watchConsole(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoOk(page, `/insights?channel=${instagram.channelId}&range=30`);
+    const pick = async (channelId: string) => {
+      await page.locator(".ins-channel button.ps-trigger").click();
+      const label = await page.locator(`select[name=channel] option[value="${channelId}"]`).textContent();
+      await page.getByRole("option", { name: label!.trim() }).click();
+      await expect(page).toHaveURL(new RegExp(`channel=${channelId}`));
+    };
+    await pick(youtube.channelId);
+    await expect(page.locator(".ins-card-v")).toHaveText(["12,300", "458,912"]);
+    await expect(page.locator(".ins-seg, .ins-chart")).toHaveCount(0);
+    await pick(instagram.channelId);
+    await expect(page.locator("button.ins-card[value=reach]")).toBeVisible();
+    await expect(page.locator(".ins-seg button[value='30']")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#insights-sync")).toContainText("dashed line");
+    expect(errors, errors.join("\n")).toEqual([]);
   });
 });

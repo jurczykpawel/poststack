@@ -13,7 +13,7 @@ import { PLATFORM_LABELS } from "../components/platform";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type InsightRange = (typeof INSIGHT_RANGES)[number];
 
-export type InsightChannelOption = { id: string; platform: Platform; label: string; brandKey: string | null };
+export type InsightChannelOption = { id: string; platform: Platform; label: string; brandKey: string | null; connection_mode: typeof channels.$inferSelect.connection_mode };
 /** Normalized URL state of the screen: everything the page needs is in the query string. */
 export type InsightsQuery = { brand: string; channel: string; range: InsightRange; metric: string; view: "" | "posts"; sort: string; cursor: string };
 const QUERY_KEYS = ["brand", "channel", "range", "metric", "view", "sort", "cursor"] as const;
@@ -51,10 +51,10 @@ export function insightPlatforms(): string[] {
 
 /** Workspace channels whose platform has the insights capability, regardless of current access. */
 async function insightChannels(workspaceId: string): Promise<InsightChannelOption[]> {
-  const rows = await db.select({ id: channels.id, platform: channels.platform, display_name: channels.display_name, username: channels.username, platform_id: channels.platform_id, brand_key: channels.brand_key })
+  const rows = await db.select({ id: channels.id, platform: channels.platform, display_name: channels.display_name, username: channels.username, platform_id: channels.platform_id, brand_key: channels.brand_key, connection_mode: channels.connection_mode })
     .from(channels).where(and(eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at))).orderBy(asc(channels.created_at), asc(channels.id));
   return rows.filter((r) => getInsightsConnector(r.platform)).map((r) => ({
-    id: r.id, platform: r.platform, brandKey: r.brand_key,
+    id: r.id, platform: r.platform, brandKey: r.brand_key, connection_mode: r.connection_mode,
     label: `${PLATFORM_LABELS[r.platform] ?? r.platform} · ${r.display_name ?? r.username ?? r.platform_id}`,
   }));
 }

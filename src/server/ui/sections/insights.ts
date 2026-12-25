@@ -14,6 +14,7 @@ import { PLATFORM_LABELS } from "../components/platform";
 import * as insightsApi from "@/server/handlers/v1/channels/[channelId]/insights/route";
 import * as refreshApi from "@/server/handlers/v1/channels/[channelId]/insights/refresh/route";
 import { localTime } from "../components/format";
+import { reconnectHref, type ReconnectTarget } from "../components/reconnect";
 import { dashboardDoc } from "../layout";
 import { formatMetricValue, insightsChart, reportDays } from "./insights-chart";
 import { postsView, screenLink } from "./insights-posts";
@@ -50,6 +51,14 @@ const consentForm = (channelId: string, label: string) => html`<form method="pos
     <input type="hidden" name="channel" value="${channelId}" />
     <button type="submit" class="btn btn-primary">${label}</button></form>`;
 
+/** Only Instagram asks for extra access in a dialog of its own; elsewhere the channel is connected again. */
+const accessAction = (channel: ReconnectTarget, label: string) => channel.platform === "instagram"
+  ? consentForm(channel.id, label) : html`<a class="btn btn-primary" href="${reconnectHref(channel)}">${label}</a>`;
+
+/** Lifetime totals only: no daily series, so no range, chart or comparison. */
+const latestOnly = (report: Report) => report.catalog.every((m) => !m.active || m.aggregation === "latest_snapshot");
+const hasReading = (report: Report) => report.summary.some((s) => s.aggregation === "latest_snapshot" && s.value !== null);
+
 /** "worker delayed": no success for 48 h, or a first sync attempt without progress for 15 min. */
 export function workerDelayed(status: InsightStatus, now = Date.now()): boolean {
   if (status.collectionMode !== "on" || status.reason === "channel_paused" || status.displayStatus === "additional_access_required") return false;
@@ -60,10 +69,11 @@ export function workerDelayed(status: InsightStatus, now = Date.now()): boolean 
 /** The access/collection state as one message with its action; null when data can be shown as is. */
 function accessState(status: InsightStatus, report: Report, retained: boolean, channel: InsightChannelOption, q: InsightsQuery): Html | null {
   const id = status.channelId;
+  const youtube = status.platform === "youtube";
   if (status.collectionMode === "off") {
     const metrics = report.catalog.filter((m) => m.active).map((m) => m.label).join(", ");
     return stateCard("info", t("insights.off.title", { channel: channel.label.split(" · ").slice(1).join(" · ") || channel.label }),
-      html`${t("insights.off.body", { metrics })} ${t("insights.off.note")}${retained ? html`<br />${t("insights.off.retained")}` : ""}`,
+      html`${t("insights.off.body", { metrics })} ${youtube ? t("insights.youtube.off.note") : t("insights.off.note")}${retained ? html`<br />${t("insights.off.retained")}` : ""}`,
       html`<form method="post" action="${PATH}/collection" hx-post="${PATH}/collection" hx-target="#insights-root" hx-swap="outerHTML">
         <input type="hidden" name="channel" value="${id}" /><input type="hidden" name="mode" value="on" />${hidden(q, ["channel", "metric"])}
         <button type="submit" class="btn btn-primary">Turn on Insights</button></form>`);
@@ -71,11 +81,11 @@ function accessState(status: InsightStatus, report: Report, retained: boolean, c
   if (status.reason === "channel_paused") return stateCard("warn", t("insights.paused.title"), t("insights.paused.body"), html`<a class="btn btn-secondary" href="/channels/${id}">Open channel</a>`);
   if (status.displayStatus === "additional_access_required") {
     if (status.state === "unsupported") return stateCard("warn", t("insights.unsupported.title"), t("insights.unsupported.body"), html`<a class="btn btn-secondary" href="/channels">Go to Channels</a>`);
-    if (status.state === "needs_reauth") return stateCard("warn", t("insights.reauth.title"), t("insights.reauth.body"), consentForm(id, "Sign in again"));
+    if (status.state === "needs_reauth") return stateCard("warn", t("insights.reauth.title"), youtube ? t("insights.youtube.reauth.body") : t("insights.reauth.body"), accessAction(channel, "Sign in again"));
     const missing = status.missingPermissions.length ? html`<ul class="ins-perms">${status.missingPermissions.map((p) => html`<li><code>${p}</code></li>`)}</ul>` : "";
-    return stateCard("warn", t("insights.permission.title"), html`${t("insights.permission.body")} ${t("insights.permission.declined")}${missing}`, consentForm(id, "Grant Insights access"));
+    return stateCard("warn", t("insights.permission.title"), youtube ? t("insights.youtube.permission.body") : html`${t("insights.permission.body")} ${t("insights.permission.declined")}${missing}`, accessAction(channel, "Grant Insights access"));
   }
-  if (status.displayStatus === "checking" && !retained && !status.lastSuccessfulSyncAt && !workerDelayed(status)) return stateCard("info", t("insights.checking.title"), t("insights.checking.body"));
+  if (status.displayStatus === "checking" && !retained && !status.lastSuccessfulSyncAt && !workerDelayed(status)) return stateCard("info", t("insights.checking.title"), youtube ? t("insights.youtube.checking.body") : t("insights.checking.body"));
   return null;
 }
 
@@ -113,6 +123,7 @@ function card(metric: ReportMetric, report: Report, earlier: Report | null, q: I
   const value = summary?.value ?? fallback;
   let note: Html;
   if (fallback !== null) note = html`<span class="ins-card-d">${periodLabel(earlier!)}</span>`;
+  else if (value === null && metric.aggregation === "latest_snapshot") note = html`<span class="ins-card-d">${t("insights.notReported")}</span>`;
   else if (value === null) note = html`<span class="ins-card-d">${summary?.reason === "unique_range_unavailable" ? t("insights.uniqueTotal") : t("insights.incomplete")}</span>`;
   else if (summary?.comparisonPercent) note = comparisonText(summary.comparisonPercent, q.range);
   else if (metric.aggregation === "latest_snapshot") note = html`<span class="ins-card-d">Latest reading</span>`;
@@ -129,8 +140,9 @@ function dataView(report: Report, earlier: Report | null, q: InsightsQuery, isIn
   const chartable = cards.filter((m) => m.chartable);
   const metric = chartable.find((m) => m.key === q.metric) ?? chartable[0];
   const inactive = report.catalog.filter((m) => !m.active).map((m) => m.label);
-  const hasRows = report.series.some((o) => o.value !== null);
-  return html`${hasRows ? "" : stateCard("info", t("insights.empty.title"), t("insights.empty.body"))}
+  const empty = !hasReading(report) && !report.series.some((o) => o.value !== null);
+  const [emptyTitle, emptyBody] = latestOnly(report) ? [t("insights.latest.empty.title"), t("insights.latest.empty.body")] : [t("insights.empty.title"), t("insights.empty.body")];
+  return html`${empty ? stateCard("info", emptyTitle, emptyBody) : ""}
     <div class="ins-cards">${cards.map((m) => card(m, report, earlier, q, metric?.key ?? ""))}</div>
     ${inactive.length ? html`<p class="ins-note">${t("insights.inactive", { metrics: inactive.join(", ") })}</p>` : ""}
     ${metric ? html`<section class="panel ins-panel">
@@ -143,7 +155,8 @@ function dataView(report: Report, earlier: Report | null, q: InsightsQuery, isIn
 
 function syncLine(status: InsightStatus | null, view: InsightsQuery["view"], extra: Html | string = ""): Html {
   const last = status?.lastSuccessfulSyncAt ? html`Last sync: ${localTime(new Date(status.lastSuccessfulSyncAt))}` : t("insights.sync.never");
-  return html`<div class="ins-meta" id="insights-sync"><span><span class="ins-live${status?.displayStatus === "connected" ? " ins-live-ok" : ""}" aria-hidden="true"></span>${last}</span>${view === "posts" ? "" : html`<span>${t("insights.sync.provisional")}</span>`}${extra}</div>`;
+  const note = status?.platform === "youtube" ? t("insights.youtube.note") : t("insights.sync.provisional");
+  return html`<div class="ins-meta" id="insights-sync"><span><span class="ins-live${status?.displayStatus === "connected" ? " ins-live-ok" : ""}" aria-hidden="true"></span>${last}</span>${view === "posts" ? "" : html`<span>${note}</span>`}${extra}</div>`;
 }
 
 const pollBlock = (channelId: string, view: InsightsQuery["view"], since: string, n: number) =>
@@ -153,7 +166,7 @@ const getForm = (cls: string, keep: Html[], control: Html, trigger = "") =>
   html`<form class="${cls}" method="get" action="${PATH}" ${hxNav} ${trigger ? html`hx-trigger="${trigger}"` : ""}>${keep}${control}</form>`;
 
 /** Brand, channel and range each submit their own GET form, so changing one keeps the rest of the URL state. */
-function filters(channels: InsightChannelOption[], q: InsightsQuery, brands: Array<{ key: string; name: string }>, selectedId: string | null): Html {
+function filters(channels: InsightChannelOption[], q: InsightsQuery, brands: Array<{ key: string; name: string }>, selectedId: string | null, ranged = true): Html {
   const form = getForm;
   const current = { ...q, channel: selectedId ?? "" };
   const brand = brands.length > 1 ? form("ins-field", hidden(current, ["brand", "channel"]), html`<label><span class="sr-only">Brand</span>
@@ -164,7 +177,7 @@ function filters(channels: InsightChannelOption[], q: InsightsQuery, brands: Arr
       ${channels.map((c) => html`<option value="${c.id}" ${c.id === selectedId ? "selected" : ""}>${c.label}</option>`)}</select>
     </label><noscript><button type="submit" class="btn btn-secondary">Show</button></noscript>`, "change, submit");
   // Post numbers are totals since publishing, so the range does not apply to them.
-  const range = q.view === "posts" ? "" : html`<div class="ins-seg" role="group" aria-label="Range">${INSIGHT_RANGES.map((r) => form("", hidden(current, ["range"]),
+  const range = q.view === "posts" || !ranged ? "" : html`<div class="ins-seg" role="group" aria-label="Range">${INSIGHT_RANGES.map((r) => form("", hidden(current, ["range"]),
     html`<button type="submit" name="range" value="${String(r)}" aria-pressed="${q.range === r ? "true" : "false"}">${r} days</button>`))}</div>`;
   return html`<div class="ins-filters">${brand}${channel}${range}</div>`;
 }
@@ -192,17 +205,17 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
   } else if (!channel || !report || !status) {
     body = html`${filters(channels, q, brands, null)}${stateCard("info", t("insights.missing.title"), t("insights.missing.body"))}`;
   } else {
-    const hasData = posts ? posts.posts.length > 0 : report.series.length > 0;
+    const hasData = posts ? posts.posts.length > 0 : report.series.length > 0 || hasReading(report);
     const access = accessState(status, report, hasData, channel, q);
     const showData = !access || (status.collectionMode === "off" && hasData) || status.displayStatus === "additional_access_required" && hasData;
     const tab = (view: InsightsQuery["view"], label: string) => screenLink({ ...q, view, sort: "", cursor: "" }, label, "ins-tab", q.view === view);
     const tabs = hasPosts ? html`<nav class="ins-tabs" aria-label="Insights views">${tab("", "Account")}${tab("posts", "Posts")}</nav>` : "";
     const platform = PLATFORM_LABELS[channel.platform] ?? channel.platform;
     const view = () => posts
-      ? postsView(posts, q, platform, channel.platform === "instagram" ? "Meta" : platform,
+      ? postsView(posts, q, platform, channel.platform === "youtube" ? null : channel.platform === "instagram" ? "Meta" : platform,
         (control) => getForm("ins-field ins-sort", hidden(q), control, "change, submit"))
       : dataView(report, earlier, q, channel.platform === "instagram");
-    body = html`${filters(channels, q, brands, channel.id)}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
+    body = html`${filters(channels, q, brands, channel.id, !latestOnly(report))}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
   }
   return html`<div class="page ins-page" id="insights-root">${head}${notice(noticeCode)}${body}</div>`;
 }
@@ -357,19 +370,19 @@ const DISPLAY_LABEL: Record<InsightStatus["displayStatus"], string> = {
 };
 
 /** Insights status on the channel detail page; empty for platforms without the capability. */
-export async function channelInsightsPanel(workspaceId: string, channel: { id: string; platform: string }, licensed: boolean): Promise<Html | string> {
+export async function channelInsightsPanel(workspaceId: string, channel: ReconnectTarget, licensed: boolean): Promise<Html | string> {
   const platform = platformEnum.enumValues.find((p): p is Platform => p === channel.platform);
   if (!platform || !getInsightsConnector(platform)) return "";
   if (!licensed) return html`<section class="panel ins-channel-panel"><div class="panel-head"><h3>Insights</h3></div><div class="set-body"><p class="set-lead" style="margin:0">Account Insights are a PRO feature.</p></div></section>`;
   const status = await getInsightStatus({ workspaceId, channelId: channel.id });
   const tone = status.displayStatus === "connected" ? "ok" : status.displayStatus === "additional_access_required" ? "warn" : "neutral";
-  const cta = status.displayStatus === "additional_access_required" && status.state !== "unsupported" ? consentForm(channel.id, status.state === "needs_reauth" ? "Sign in again" : "Grant Insights access") : "";
+  const cta = status.displayStatus === "additional_access_required" && status.state !== "unsupported" ? accessAction(channel, status.state === "needs_reauth" ? "Sign in again" : "Grant Insights access") : "";
   return html`<section class="panel ins-channel-panel">
     <div class="panel-head"><h3>Insights</h3><a class="panel-more" href="/insights?channel=${channel.id}">Open Insights →</a></div>
     <div class="set-body">
       <p class="set-lead" style="margin:0 0 8px"><span class="badge tone-${tone}">${DISPLAY_LABEL[status.displayStatus]}</span>
         ${status.lastSuccessfulSyncAt ? html` Last sync: ${localTime(new Date(status.lastSuccessfulSyncAt))}` : ""}</p>
-      ${status.displayStatus === "additional_access_required" ? html`<p class="small" style="margin:0 0 8px">${t("insights.permission.declined")}</p>` : ""}
+      ${status.displayStatus === "additional_access_required" ? html`<p class="small" style="margin:0 0 8px">${platform === "youtube" ? t("insights.youtube.reconnect") : t("insights.permission.declined")}</p>` : ""}
       ${cta}
     </div>
   </section>`;

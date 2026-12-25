@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, expect, it, vi } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 vi.mock("@/lib/license/gate",()=>({requireFeature:vi.fn()}));
@@ -186,4 +186,99 @@ it("erases YouTube channel data after 30 days without a read, after 6 without ac
     expect((await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,workspaceId))).map(p=>p.subject_key).sort()).toEqual(kept);
     expect((await db.select().from(s.insightObservations).where(eq(s.insightObservations.workspace_id,workspaceId))).map(o=>o.subject_key).sort()).toEqual(kept);
   } finally {await db.delete(s.workspaces).where(eq(s.workspaces.id,workspaceId));}
+});
+
+it("erases a YouTube video not seen for 30 days with its readings, and keeps Instagram posts and other workspaces",async()=>{
+  const workspaceId=randomUUID(), outsider=randomUUID(), now=new Date("2026-12-25T12:00:00Z");
+  const age=(days:number)=>new Date(now.getTime()-days*86400000);
+  await db.insert(s.workspaces).values([{id:workspaceId,name:"Videos",slug:workspaceId},{id:outsider,name:"Outsider",slug:outsider}]);
+  const channel=async(workspace:string,platform:"youtube"|"instagram",videos:Array<[string,number]>)=>{
+    const id=randomUUID();
+    await db.insert(s.channels).values({id,workspace_id:workspace,platform,platform_id:id,webhook_secret:"test",token_encrypted:"test"});
+    await db.insert(s.insightConnections).values({workspace_id:workspace,channel_id:id,platform,collection_mode:"on",access_state:"ready",last_success_at:age(1)});
+    const reading=(level:"account"|"post",subject:string,days:number)=>({workspace_id:workspace,channel_id:id,platform,metric_key:"views",level,subject_key:subject,grain:"snapshot" as const,period:"lifetime" as const,metric_type:"media_lifetime" as const,window_start:age(days+1),window_end:age(days),snapshot_day:age(days).toISOString().slice(0,10),fetched_at:age(days),scalar:"1",response_state:"available" as const,boundary_basis:"read_day_utc",transport:platform,api_version:"v3",definition_version:"test",coverage_basis:"test",query_key:"a".repeat(64)});
+    await db.insert(s.insightObservations).values(reading("account",id,40));
+    for(const [subject,days] of videos) {
+      await db.insert(s.insightPosts).values({workspace_id:workspace,channel_id:id,platform,kind:"video",subject_key:subject,published_at:age(60),last_seen_at:age(days)});
+      await db.insert(s.insightObservations).values(reading("post",subject,days));
+    }
+  };
+  const left=async(workspace:string)=>({
+    posts:(await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,workspace))).map(p=>`${p.platform}:${p.subject_key}`).sort(),
+    readings:(await db.select().from(s.insightObservations).where(eq(s.insightObservations.workspace_id,workspace))).filter(o=>o.level==="post").map(o=>`${o.platform}:${o.subject_key}`).sort(),
+    account:(await db.select().from(s.insightObservations).where(eq(s.insightObservations.workspace_id,workspace))).filter(o=>o.level==="account").length,
+  });
+  try {
+    await channel(workspaceId,"youtube",[["gone",31],["seen",1]]);
+    await channel(workspaceId,"instagram",[["gone",31]]);
+    await channel(outsider,"youtube",[["gone",31]]);
+    await repo.pruneInsights(workspaceId,now);
+    expect(await left(workspaceId)).toEqual({posts:["instagram:gone","youtube:seen"],readings:["instagram:gone","youtube:seen"],account:2});
+    expect(await left(outsider)).toEqual({posts:["youtube:gone"],readings:["youtube:gone"],account:1});
+  } finally {await db.delete(s.workspaces).where(eq(s.workspaces.id,workspaceId)); await db.delete(s.workspaces).where(eq(s.workspaces.id,outsider));}
+});
+
+describe("lifetime readings in the reports",()=>{
+  const workspaceId=randomUUID();
+  const utcDay=(offset:number)=>new Date(Date.parse(new Date().toISOString().slice(0,10))+offset*86400000).toISOString().slice(0,10);
+  beforeAll(async()=>{await db.insert(s.workspaces).values({id:workspaceId,name:"Readings",slug:workspaceId});});
+  afterAll(async()=>{await db.delete(s.workspaces).where(eq(s.workspaces.id,workspaceId));});
+
+  async function channel(platform:"youtube"|"instagram") {
+    const id=randomUUID();
+    await db.insert(s.channels).values({id,workspace_id:workspaceId,platform,platform_id:id,webhook_secret:"test",token_encrypted:"test"});
+    const {getInsightsConnector}=await import("./catalog");
+    const connector=getInsightsConnector(platform)!;
+    /** One stored read `offset` days from today: only the numbers the platform returned. */
+    const read=async(offset:number,level:"account"|"post",values:Record<string,string>,subject:string=id)=>{
+      const catalog=level==="account" ? connector.catalog() : connector.posts!.catalog();
+      const start=new Date(`${utcDay(offset)}T00:00:00Z`);
+      await db.insert(s.insightObservations).values(Object.entries(values).map(([key,value])=>({
+        workspace_id:workspaceId,channel_id:id,platform,metric_key:key,level,subject_key:subject,grain:"snapshot" as const,period:"lifetime" as const,metric_type:"profile_field" as const,
+        window_start:start,window_end:new Date(start.getTime()+86400000),snapshot_day:utcDay(offset),fetched_at:new Date(start.getTime()+1000),scalar:value,response_state:"available" as const,
+        boundary_basis:"read_day_utc",transport:platform,api_version:"v3",definition_version:catalog.find(m=>m.key===key)!.definitionVersion,coverage_basis:"test",query_key:"a".repeat(64),
+      })));
+    };
+    const video=(subject:string)=>db.insert(s.insightPosts).values({workspace_id:workspaceId,channel_id:id,platform,kind:"video",subject_key:subject,published_at:new Date("2026-01-01T00:00:00Z"),last_seen_at:new Date()});
+    const report=()=>service.readAccountReport({workspaceId,channelId:id},{from:utcDay(-7),to:utcDay(0)});
+    const posts=(sort?:string)=>service.readPostReport({workspaceId,channelId:id},{sort});
+    return {read,video,report,posts};
+  }
+  const values=(report: import("./service").AccountReport)=>Object.fromEntries(report.summary.map(m=>[m.metricKey,m.value]));
+
+  it("shows the newest stored reading whether it is from today or older than the report window",async()=>{
+    const today=await channel("youtube"), old=await channel("youtube");
+    await today.read(0,"account",{subscribers:"1230",views:"45"});
+    await old.read(-20,"account",{subscribers:"10",views:"20"});
+    expect(values(await today.report())).toEqual({subscribers:"1230",views:"45"});
+    expect(values(await old.report())).toEqual({subscribers:"10",views:"20"});
+  });
+
+  it("never compares two readings",async()=>{
+    const c=await channel("youtube");
+    await c.read(-10,"account",{subscribers:"100",views:"100"});
+    await c.read(-1,"account",{subscribers:"200",views:"200"});
+    expect((await c.report()).summary.map(m=>m.comparisonPercent)).toEqual([null,null]);
+  });
+
+  it("gives no value for a number the newest YouTube reading no longer carries",async()=>{
+    const c=await channel("youtube");
+    await c.read(-2,"account",{subscribers:"100",views:"100"});
+    await c.read(-1,"account",{views:"150"});
+    expect(values(await c.report())).toEqual({subscribers:null,views:"150"});
+    await c.video("hidden"); await c.video("shown");
+    await c.read(-2,"post",{views:"5",likes:"900",comments:"1"},"hidden");
+    await c.read(-1,"post",{views:"6",comments:"2"},"hidden");
+    await c.read(-1,"post",{views:"1",likes:"3",comments:"0"},"shown");
+    const sorted=await c.posts("likes");
+    expect(sorted.posts.map(p=>[p.id,p.metrics.likes,p.metrics.views])).toEqual([["shown","3","1"],["hidden",null,"6"]]);
+  });
+
+  it("keeps the earlier stored value of an Instagram post",async()=>{
+    const c=await channel("instagram");
+    await c.video("post");
+    await c.read(-2,"post",{views:"5",likes:"900"},"post");
+    await c.read(-1,"post",{views:"6"},"post");
+    expect((await c.posts()).posts[0].metrics).toMatchObject({views:"6",likes:"900"});
+  });
 });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, gte, lte, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, lte, ne, or, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { channels, accountSources, insightConnections, insightObservations, insightPosts } from "@/db/schema";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/api/response";
@@ -35,12 +35,12 @@ function observation(row: typeof insightObservations.$inferSelect): InsightObser
     transport: row.transport, apiVersion: row.api_version, definitionVersion: row.definition_version, coverageBasis: row.coverage_basis };
 }
 
-export type PostSort = { metricKey: string | null; after: { value: string | null; subjectKey: string } | null; limit: number };
+export type PostSort = { metricKey: string | null; after: { value: string | null; subjectKey: string } | null; limit: number; currentReadOnly?: boolean };
 export type PostRow = { subject_key: string; kind: InsightPost["kind"]; published_at: string; caption: string | null; permalink: string | null;
   last_seen_at: string; updated_at: string | null; metrics: Record<string, string> | null; sort_value: string | null };
 
 /** One query: the newest stored value of every metric per post, ordered and paged by keyset (`metricKey` null = by publish time). */
-export async function readPosts(ref: ChannelRef, platform: Platform, metrics: readonly InsightMetric[], { metricKey, after, limit }: PostSort): Promise<PostRow[]> {
+export async function readPosts(ref: ChannelRef, platform: Platform, metrics: readonly InsightMetric[], { metricKey, after, limit, currentReadOnly }: PostSort): Promise<PostRow[]> {
   const column = metricKey === null ? sql`published_at` : sql`sort_value`;
   const value = after?.value == null ? null : metricKey === null ? sql`${after.value}::timestamptz` : sql`${after.value}::numeric`;
   const beyond = !after ? sql`true` : value === null ? sql`sort_value IS NULL AND subject_key > ${after.subjectKey}`
@@ -56,6 +56,7 @@ export async function readPosts(ref: ChannelRef, platform: Platform, metrics: re
         SELECT scalar, fetched_at FROM ${insightObservations}
         WHERE workspace_id = ${ref.workspaceId} AND channel_id = ${ref.channelId} AND platform = ${platform} AND level = 'post' AND grain = 'snapshot'
           AND subject_key = p.subject_key AND metric_key = m.key AND definition_version = m.version
+          ${currentReadOnly ? sql`AND fetched_at = ${newestRead(ref, "post", sql`p.subject_key`)}` : sql``}
         ORDER BY fetched_at DESC NULLS LAST, id LIMIT 1
       ) o ON true
       WHERE p.workspace_id = ${ref.workspaceId} AND p.channel_id = ${ref.channelId}
@@ -65,13 +66,23 @@ export async function readPosts(ref: ChannelRef, platform: Platform, metrics: re
   return result.rows;
 }
 
-/** Both comparison windows are read in one bounded query. */
-export async function readObservations(ref: ChannelRef, query: InsightQuery): Promise<InsightObservation[]> {
+/** When the newest snapshot of one subject was read; all numbers of one read share that time. */
+function newestRead(ref: ChannelRef, level: InsightQuery["level"], subject: SQL | string, metric: SQL = sql``): SQL {
+  return sql`(SELECT max(n.fetched_at) FROM ${insightObservations} n WHERE n.workspace_id = ${ref.workspaceId} AND n.channel_id = ${ref.channelId}
+    AND n.level = ${level} AND n.subject_key = ${subject} AND n.grain = 'snapshot' ${metric})`;
+}
+
+/** Both comparison windows are read in one bounded query; lifetime snapshots count from any day, newest only. */
+export async function readObservations(ref: ChannelRef, query: InsightQuery, currentReadOnly = false): Promise<InsightObservation[]> {
   const previous = new Date(Date.parse(query.from) - (Date.parse(query.to) - Date.parse(query.from)));
   const rows = await db.select().from(insightObservations).where(and(
     eq(insightObservations.workspace_id, ref.workspaceId), eq(insightObservations.channel_id, ref.channelId),
     inArray(insightObservations.metric_key, [...query.metrics]), eq(insightObservations.level, query.level), eq(insightObservations.subject_key, query.subjectKey),
-    gte(insightObservations.window_start, previous), lte(insightObservations.window_end, new Date(query.to)),
+    or(
+      and(ne(insightObservations.grain, "snapshot"), gte(insightObservations.window_start, previous), lte(insightObservations.window_end, new Date(query.to))),
+      and(eq(insightObservations.grain, "snapshot"), sql`${insightObservations.fetched_at} = ${newestRead(ref, query.level, query.subjectKey,
+        currentReadOnly ? sql`` : sql`AND n.metric_key = ${insightObservations.metric_key}`)}`),
+    ),
   ));
   return rows.map(observation);
 }
@@ -181,7 +192,8 @@ export async function pruneInsights(workspaceId: string, now: Date, limit = 1000
 
 /**
  * YouTube channel data leaves 30 days after the last successful read, and after 6 days when access
- * needs a new sign-in or the channel is removed (the daily run makes that at most 7).
+ * needs a new sign-in or the channel is removed (the daily run makes that at most 7). A single
+ * video leaves 30 days after it was last seen.
  */
 async function pruneYouTubeInsights(workspaceId: string, now: Date): Promise<number> {
   // An hour of slack: a run starting seconds earlier than the read must not wait another day.
@@ -193,5 +205,13 @@ async function pruneYouTubeInsights(workspaceId: string, now: Date): Promise<num
   for (const table of [insightObservations, insightPosts]) {
     removed += (await db.execute(sql`DELETE FROM ${table} WHERE workspace_id = ${workspaceId} AND channel_id IN (${lapsed})`)).rowCount ?? 0;
   }
-  return removed;
+  // A video the channel no longer lists leaves with its readings, although the channel is still read.
+  const unseen = await db.execute(sql`WITH gone AS (
+    DELETE FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND platform = 'youtube' AND last_seen_at < ${readBefore(30)}
+    RETURNING channel_id, subject_key
+  ), readings AS (
+    DELETE FROM ${insightObservations} o USING gone WHERE o.workspace_id = ${workspaceId} AND o.channel_id = gone.channel_id
+      AND o.level = 'post' AND o.subject_key = gone.subject_key RETURNING 1
+  ) SELECT 1 FROM gone UNION ALL SELECT 1 FROM readings`);
+  return removed + unseen.rows.length;
 }
