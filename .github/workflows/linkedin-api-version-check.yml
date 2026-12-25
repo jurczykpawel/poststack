@@ -1,0 +1,54 @@
+name: LinkedIn API Version Check
+
+on:
+  schedule:
+    - cron: "15 9 * * 1"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: linkedin-api-version-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check months until the first anniversary
+        id: check
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^export const LINKEDIN_API_VERSION = "([0-9]+)";$/\1/p' src/lib/providers/linkedin.ts)
+          if [[ ! $version =~ ^20[0-9]{2}(0[1-9]|1[0-2])$ ]]; then
+            echo "::error::Cannot read LINKEDIN_API_VERSION as YYYYMM"
+            exit 1
+          fi
+          today=$(date -u +%Y%m)
+          left=$((12 * (${version:0:4} + 1 - ${today:0:4}) + 10#${version:4} - 10#${today:4}))
+          echo "$version in $today: $left months until the first anniversary"
+          due=false
+          if (( left <= 3 )); then due=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
+      - name: Open one upgrade reminder per version
+        if: steps.check.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          title="Upgrade LinkedIn API version $VERSION"
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request == null and .title == \"$title\") | .number")
+          if [[ -n $existing ]]; then exit 0; fi
+          gh issue create --title "$title" --label dependencies --body-file - <<'BODY'
+          LinkedIn guarantees at least one year of support. This reminder uses the release month.
+          - [ ] Check the actual sunset date and review breaking changes through the target version in [Migrations](https://learn.microsoft.com/linkedin/marketing/integrations/migrations).
+          - [ ] Update `LINKEDIN_API_VERSION` in `src/lib/providers/linkedin.ts`.
+          - [ ] Run `npm test -- linkedin` and `npm run typecheck`.
+          - [ ] Publish a sample post on TEST and verify it appears on LinkedIn.
+          BODY

@@ -375,6 +375,13 @@ has the same guide in-app (**Connecting Instagram — what works, and when**).
 > Instagram account it can reach, and keeps them in sync. Full guide:
 > **[docs/META_SYSTEM_USER_SETUP.md](docs/META_SYSTEM_USER_SETUP.md)**.
 
+### LinkedIn API version reminder (maintainers)
+
+Every Monday, **LinkedIn API Version Check** opens a single `dependencies` issue per version
+if no matching issue is open and three months or less remain until its first anniversary.
+LinkedIn [supports versions for at least a year](https://learn.microsoft.com/linkedin/marketing/versioning).
+Check [Migrations](https://learn.microsoft.com/linkedin/marketing/integrations/migrations) for exact sunset dates.
+
 ### Meta API version-update verification (maintainers)
 
 The scheduled **Meta API Version Check** is deliberately detection-only: when Meta releases a
