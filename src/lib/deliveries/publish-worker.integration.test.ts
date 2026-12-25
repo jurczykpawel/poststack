@@ -1453,6 +1453,31 @@ describe("problem alert for a failed post", () => {
     return vi.spyOn(tiktokProvider, "publish").mockRejectedValue(new errs.PermanentError(message));
   }
 
+  it.each(["held", "failed"])("keeps a cancellation before the %s transition", async target => {
+    const { cancelPendingDelivery } = await import("./service");
+    const { postId, channelId } = await scenario("disabled");
+    if (target === "failed") {
+      await db.update(schema.channels).set({ deleted_at: new Date() }).where(eq(schema.channels.id, channelId));
+    }
+    const original = db.query.channels.findFirst.bind(db.query.channels);
+    const lookup = vi.spyOn(db.query.channels, "findFirst").mockImplementationOnce((...args) => {
+      const query = original(...args);
+      const execute = query.execute.bind(query);
+      query.execute = async () => {
+        const channel = await execute();
+        expect(await db.transaction(tx => cancelPendingDelivery(postId, WS, tx))).toBe(true);
+        return channel;
+      };
+      return query;
+    });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("canceled");
+      expect(alerts()).toEqual([]);
+      expect(await db.query.events.findMany({ where: eq(schema.events.workspace_id, WS) })).toEqual([]);
+    } finally { lookup.mockRestore(); }
+  });
+
   it("alerts once when the channel was removed, naming that channel", async () => {
     const { postId, channelId } = await scenario();
     await db.update(schema.channels).set({ deleted_at: new Date(), display_name: "Shop" }).where(eq(schema.channels.id, channelId));
