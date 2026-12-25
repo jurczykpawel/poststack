@@ -142,3 +142,20 @@ it("accepts only the current worker claim after collection is enabled again",asy
   expect(await store(ref,selectedRevision,batch,currentClaim)).toBe(1);
   expect((await service.getInsightStatus(ref)).state).toBe("ready");
 });
+
+it("removes posts not seen for 400 days, bounded and scoped to the workspace",async()=>{
+  await db.delete(s.insightObservations).where(eq(s.insightObservations.workspace_id,ws));
+  const row={workspace_id:ws,channel_id:channelId,platform:"instagram" as const,kind:"image" as const,published_at:new Date("2024-01-01T00:00:00Z")};
+  await db.insert(s.insightPosts).values([
+    {...row,subject_key:"old-1",last_seen_at:new Date("2025-01-01T00:00:00Z")},
+    {...row,subject_key:"old-2",last_seen_at:new Date("2025-01-02T00:00:00Z")},
+    {...row,subject_key:"kept",last_seen_at:new Date("2025-10-04T12:00:00Z")},
+  ]);
+  const now=new Date("2026-11-08T12:00:00Z");
+  expect(await repo.pruneInsights(other,now)).toBe(0);
+  expect(await repo.pruneInsights(ws,now,1)).toBe(1);
+  expect(await repo.pruneInsights(ws,now)).toBe(1);
+  expect((await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,ws))).map(p=>p.subject_key)).toEqual(["kept"]);
+  await expect(db.insert(s.insightPosts).values({...row,subject_key:"link",permalink:"http://example.test/",last_seen_at:now})).rejects.toThrow();
+  await expect(db.insert(s.insightPosts).values({...row,subject_key:"long",caption:"x".repeat(281),last_seen_at:now})).rejects.toThrow();
+});

@@ -45,6 +45,7 @@ it("freshAndExistingDeploymentAgree", async () => {
     const original = await readFile(join(legacy, "drizzle", folded), "utf8");
     await writeFile(join(legacy, "drizzle", folded), original.split(marker)[0]);
     await rm(join(legacy, "drizzle/reconcile/0026_insights.sql"), { force: true });
+    await rm(join(legacy, "drizzle/reconcile/0040_insight_posts.sql"), { force: true });
     for (const mode of ["fresh", "existing", "partial"]) {
       const name = `insights_${randomUUID().replaceAll("-", "")}`;
       names.push(name);

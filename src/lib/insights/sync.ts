@@ -9,7 +9,7 @@ import { getInsightsConnector } from "./catalog";
 import { loadInsightContext } from "./repository";
 import { storeInsightBatch } from "./service";
 import { collectionQueries, dailyDue, DAY, retryDue, sharedBudgetKey, usageDue, readSyncCursor, syncCheckpoint, attemptRevision } from "./schedule";
-import type { ChannelRef, InsightCredential, InsightFailure, InsightQuery } from "./types";
+import type { ChannelRef, InsightCredential, InsightFailure, InsightPostPage, InsightQuery } from "./types";
 
 const scope=(ref:ChannelRef)=>and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId));
 const owned=(ref:ChannelRef,claim:string)=>and(scope(ref),eq(insightConnections.claim_token,claim),sql`${insightConnections.claim_until} > now()`,eq(insightConnections.collection_mode,"on"));
@@ -86,17 +86,59 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
     requests++;
     return connector.fetch(credential,query);
   };
+  // Post pages have their own bound, so history keeps its ten requests. False ends the job.
+  let postsRead=false;
+  const collectPosts=async():Promise<boolean>=>{
+    postsRead=true;
+    if(!connector.posts) return true;
+    const oldest=now.getTime()-90*DAY;
+    let cursor:string|null=null;
+    try {
+      for(let page=0;page<4;page++) {
+        let batch:InsightPostPage;
+        if(!await reserve(ref,credential,claim)) return false;
+        try { batch=await connector.posts.fetch(credential,cursor,true); }
+        catch(error) {
+          const {kind,retryAfterSeconds}=error as InsightFailure;
+          if((kind!=="unsupported_metric" && kind!=="unknown") || retryAfterSeconds) throw error;
+          if(!await reserve(ref,credential,claim)) return false;
+          batch=await connector.posts.fetch(credential,cursor,false);
+        }
+        if(!await eligible(ref,credential)) return false;
+        const posts=batch.posts.filter(post=>Date.parse(post.publishedAt)>=oldest);
+        const kept=new Set(posts.map(post=>post.subjectKey));
+        await storeInsightBatch(ref,credential.revision,{...batch,posts,observations:batch.observations.filter(o=>kept.has(o.subjectKey))},claim);
+        const usage=usageDue(new Date(),batch.usage.percent,batch.usage.regainAfterSeconds);
+        if(usage) { await deferGroup(ref,credential,claim,usage,batch.usage.percent); return false; }
+        const last=batch.posts.at(-1);
+        cursor=batch.cursor;
+        if(!cursor || !last || Date.parse(last.publishedAt)<oldest) break;
+      }
+    } catch(error) {
+      const {kind,retryAfterSeconds}=(error ?? {}) as Partial<InsightFailure>;
+      if(kind==="invalid_token" || kind==="missing_permission" || kind==="rate_limited") throw error;
+      // Account statistics and the connection state do not depend on posts; a wait asked by the provider still applies.
+      console.warn(`[insights] post results not collected: ${kind ?? "storage"}`);
+      const wait=usageDue(new Date(),null,retryAfterSeconds ?? null);
+      if(wait) { await deferGroup(ref,credential,claim,wait,null); return false; }
+    }
+    return true;
+  };
   try {
     const saved=readSyncCursor(claimed[0].checkpoint);
     const unsupported=saved.revision===credential.revision ? saved.unsupported : [];
     const metrics=connector.catalog().filter(m=>m.level==="account" && m.grain==="day").map(m=>m.key);
     const queries=collectionQueries(now,credential.accountKey,metrics.filter(m=>!unsupported.includes(m)),claimed[0].checkpoint,{timeZone:connector.dayTimeZone,rangeMetrics:(connector.rangeMetrics ?? []).filter(m=>!unsupported.includes(m))})
-      .map((query,index)=>({query,advance:index>=4 && query.grain==="day" ? query.from : undefined}));
+      .map((query,index)=>{
+        const history=index>=4 && query.grain==="day";
+        return {query,history,advance:history ? query.from : undefined};
+      });
     if(!queries[0]?.query.metrics.length) return;
     if(claimed[0].access_state==="unknown" && claimed[0].failure_count>=3 && context.connection && attemptRevision(context.connection)===credential.revision) return;
     let splitUsed=false;
     for(let i=0;i<queries.length && requests<10;i++) {
-      const {advance}=queries[i];
+      const {advance,history}=queries[i];
+      if(history && !postsRead && !await collectPosts()) return;
       const query={...queries[i].query,metrics:queries[i].query.metrics.filter(m=>!unsupported.includes(m))};
       if(!query.metrics.length) continue;
       let batch;
@@ -106,14 +148,14 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
         if(query.metrics.length>1) {
           if(splitUsed) throw error;
           splitUsed=true;
-          queries.splice(i+1,0,...query.metrics.map((metric,index)=>({query:{...query,metrics:[metric]},advance:index===query.metrics.length-1 ? advance : undefined})));
+          queries.splice(i+1,0,...query.metrics.map((metric,index)=>({query:{...query,metrics:[metric]},history,advance:index===query.metrics.length-1 ? advance : undefined})));
           continue;
         }
         if(query.grain === "range") continue;
         unsupported.push(query.metrics[0]);
         const checkpoint=syncCheckpoint(claimed[0].checkpoint,readSyncCursor(claimed[0].checkpoint).before,credential.revision,unsupported);
         const allUnsupported=metrics.every(m=>unsupported.includes(m));
-        await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint,next_due_at:dailyDue(now),...(allUnsupported?{access_state:"unsupported" as const,reason:"permission_required" as const}:{})});
+        await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint,next_due_at:dailyDue(now,connector.dayTimeZone),...(allUnsupported?{access_state:"unsupported" as const,reason:"permission_required" as const}:{})});
         claimed[0].checkpoint=checkpoint;
         if(allUnsupported) return;
         continue;
@@ -123,7 +165,7 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
       const checkedAt=new Date();
       // A successful Insights probe confirms access for this login and credential only.
       const grants={version:1 as const,names:[...(connector.requiredPermissions?.(credential.transport) ?? [])],checkedAt:checkedAt.toISOString(),revision:credential.revision};
-      await storeInsightBatch(ref,credential.revision,batch,claim,{checkpoint,access_state:"ready",access_checked_at:checkedAt,failure_count:0,reason:"none",next_due_at:i===queries.length-1?dailyDue(now):new Date(Date.now()+900000),
+      await storeInsightBatch(ref,credential.revision,batch,claim,{checkpoint,access_state:"ready",access_checked_at:checkedAt,failure_count:0,reason:"none",next_due_at:i===queries.length-1?dailyDue(now,connector.dayTimeZone):new Date(Date.now()+900000),
         ...(credential.transport==="instagram_business"?{ig_grants:grants}:{fb_grants:grants}),
       });
       claimed[0].checkpoint=checkpoint;
@@ -131,8 +173,9 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
       const usage=usageDue(new Date(),batch.usage.percent,batch.usage.regainAfterSeconds);
       if(usage) { await deferGroup(ref,credential,claim,usage,batch.usage.percent); return; }
     }
+    if(!postsRead && !await collectPosts()) return;
     if(!await eligible(ref,credential)) return;
-    await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint:claimed[0].checkpoint,access_state:"ready",access_checked_at:new Date(),failure_count:0,reason:"none",next_due_at:dailyDue(now)});
+    await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint:claimed[0].checkpoint,access_state:"ready",access_checked_at:new Date(),failure_count:0,reason:"none",next_due_at:dailyDue(now,connector.dayTimeZone)});
   } catch(error) {
     if(!await eligible(ref,credential).catch(()=>null)) return;
     const failure=error as InsightFailure;

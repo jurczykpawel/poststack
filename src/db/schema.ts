@@ -96,6 +96,7 @@ export const insightGrain = pgEnum("insight_grain", ["day", "range", "snapshot",
 export const insightPeriod = pgEnum("insight_period", ["day", "lifetime"])
 export const insightMetricType = pgEnum("insight_metric_type", ["time_series", "total_value", "profile_field", "media_lifetime"])
 export const insightResponseState = pgEnum("insight_response_state", ["available", "not_available", "insufficient_audience", "unsupported"])
+export const insightPostKind = pgEnum("insight_post_kind", ["image", "video", "reel", "carousel", "short", "unknown"])
 
 export type InsightGrantEvidence = { version: 1; names: string[]; checkedAt: string | null; revision: string | null }
 export type InsightCheckpoint = { version: 1; from?: string; to?: string; cursor?: string }
@@ -1862,6 +1863,7 @@ export const insightObservations = pgTable("insight_observations", {
 	uniqueIndex("insight_observations_identity_key").on(table.workspace_id, table.channel_id, table.platform, table.level, table.subject_key, table.metric_key, table.query_key, table.snapshot_day),
 	index("insight_observations_channel_window_idx").on(table.workspace_id, table.channel_id, table.window_start, table.window_end),
 	index("insight_observations_retention_idx").on(table.workspace_id, table.grain, table.snapshot_day),
+	index("insight_observations_post_latest_idx").on(table.workspace_id, table.channel_id, table.subject_key, table.metric_key, table.fetched_at.desc()).where(sql`${table.level} = 'post'`),
 	check("insight_observations_window_check", sql`${table.window_end} > ${table.window_start}`),
 	check("insight_observations_scalar_check", sql`${table.scalar} >= 0 AND ${table.scalar} NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)`),
 	check("insight_observations_response_check", sql`(${table.response_state} = 'available' AND ${table.scalar} IS NOT NULL) OR (${table.response_state} <> 'available' AND ${table.scalar} IS NULL)`),
@@ -1870,3 +1872,23 @@ export const insightObservations = pgTable("insight_observations", {
 	check("insight_observations_dimensions_check", insightStringMapValid(table.dimensions)),
 	check("insight_observations_query_params_check", insightStringMapValid(table.query_params)),
 ]);
+
+/** Posts whose results are collected; their metrics live in `insight_observations` at level `post`. */
+export const insightPosts = pgTable("insight_posts", {
+	workspace_id: uuid("workspace_id").notNull(),
+	channel_id: uuid("channel_id").notNull(),
+	platform: platform().notNull(),
+	subject_key: text("subject_key").notNull(),
+	kind: insightPostKind().notNull(),
+	published_at: timestamp("published_at", {withTimezone: true}).notNull(),
+	caption: text(),
+	permalink: text(),
+	last_seen_at: timestamp("last_seen_at", {withTimezone: true}).notNull(),
+}, table => [
+	primaryKey({name: "insight_posts_pkey", columns: [table.workspace_id, table.channel_id, table.subject_key]}),
+	foreignKey({name: "insight_posts_workspace_fk", columns: [table.workspace_id], foreignColumns: [workspaces.id]}).onDelete("cascade"),
+	foreignKey({name: "insight_posts_channel_fk", columns: [table.workspace_id, table.channel_id, table.platform], foreignColumns: [channels.workspace_id, channels.id, channels.platform]}).onDelete("cascade"),
+	index("insight_posts_published_idx").on(table.workspace_id, table.channel_id, table.published_at),
+	check("insight_posts_strings_check", sql`length(${table.subject_key}) BETWEEN 1 AND 255 AND length(${table.caption}) <= 280 AND length(${table.permalink}) <= 2048 AND ${table.permalink} LIKE 'https://%'`),
+]);
+

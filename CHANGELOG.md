@@ -9,9 +9,20 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- API: `GET /api/v1/channels/{channelId}/insights/posts` lists the stored results of Instagram posts and Reels, newest first or sorted by one number (PRO, `stats:read`).
+
+### Changed
+- YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.
+
 ### Fixed
 - An expired session now keeps the page and the typed text when you save, and asks you to sign in again in a new tab.
 - On a phone, messages now appear mid-screen and no longer cover the reply box or the Send button.
+- Newly added videos that are rotated by their metadata, such as portrait phone recordings, are now measured as they are displayed.
+- Auto-Story in media mode now checks a rotated recording by its displayed size, so a portrait phone recording can be published as video.
+- Compose and the API now say in plain words how many photos or videos a carousel needs.
+- Insights now collects each day's numbers shortly after the platform's day changes, so the 7 and 30 day Reach totals are no longer missing for most of the day.
+- Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
 
 ## [0.27.26] - 2026-12-25
 

@@ -10,8 +10,11 @@ import { getInsightsConnector } from "./catalog";
 import type { ChannelRef, InsightQuery } from "./types";
 
 export const DAY = 86400000;
-export function dailyDue(now: Date, rng = Math.random): Date {
-  return new Date(now.getTime() + DAY + Math.floor(rng()*3600000));
+/** 5–35 minutes into the provider's next day, so the closed day is read early; never later than a day and an hour ahead. */
+export function dailyDue(now: Date, timeZone?: string, rng = Math.random): Date {
+  const spread = rng();
+  const dayStart = Date.parse(providerDayStart(shiftInsightDay(providerToday(timeZone, now), 1), timeZone));
+  return new Date(Math.min(dayStart + 300000 + Math.floor(spread*1800000), now.getTime() + DAY + Math.floor(spread*3600000)));
 }
 export function retryDue(now: Date, failures: number, retrySeconds: number | null, rng = Math.random): Date {
   const base = [60000,300000,900000,3600000][failures-1] ?? DAY;
@@ -87,7 +90,7 @@ export async function enqueueInsights(ref: ChannelRef, reason: "enable"|"consent
     if (floor>now.getTime()) return {queued:false,nextRetryAt:new Date(floor).toISOString()};
     if (["missing_permission","needs_reauth","unsupported"].includes(connection.access_state) && connection.credential_revision===credential.revision) return {queued:false,nextRetryAt:null};
     if(reason!=="refresh" && connection.access_state==="unknown" && connection.failure_count>=3 && attemptRevision(connection)===credential.revision) {
-      await tx.update(insightConnections).set({next_due_at:dailyDue(now)}).where(and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId)));
+      await tx.update(insightConnections).set({next_due_at:dailyDue(now,getInsightsConnector(channel.platform)?.dayTimeZone)}).where(and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId)));
       return {queued:false,nextRetryAt:null};
     }
     // Database clock: the worker claims with `next_due_at <= now()`, so an app clock running ahead would skip this sync.

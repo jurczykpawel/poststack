@@ -513,7 +513,7 @@ it("shows that scheduled TikTok will require send-time confirmation when enabled
 it.each([1, 11])("rejects a Compose carousel with %s slides before authoring", async count => {
   const response = await app.request("/compose", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title: "Invalid carousel", contentType: "carousel", mediaUrl: "https://cdn.example.test/tt3.mp4", mediaUrls: Array(count).fill("https://cdn.example.test/tt3.mp4"), posts: [{ platform: "instagram" }] }) }) });
   expect(response.status).toBe(422);
-  expect(await response.text()).toContain(count === 1 ? "format &#39;carousel&#39; needs &gt;= 2 media" : "format &#39;carousel&#39; allows &lt;= 10 media");
+  expect(await response.text()).toContain(count === 1 ? "Add at least 2 photos or videos for a carousel." : "A carousel can have up to 10 photos or videos.");
 });
 
 it("rejects unsupported Compose carousel destinations without creating content", async () => {

@@ -3,6 +3,7 @@ import series from "../__fixtures__/instagram/account-series.json";
 import denied from "../__fixtures__/instagram/facebook-denied.json";
 import igDenied from "../__fixtures__/instagram/instagram_business-denied.json";
 import { instagramInsightsConnector, readUsage, classifyInsightError } from "./transport";
+import mediaKinds from "../__fixtures__/instagram/media-reel-carousel.json";
 import type { InsightCredential, InsightQuery } from "../types";
 const credential: InsightCredential = { transport: "facebook", token: "private-token", accountKey: "account", revision: "rev", budgetKey: "budget" };
 const query: InsightQuery = { level: "account", subjectKey: "account", from: "2018-01-10T08:00:00Z", to: "2018-01-12T08:00:00Z", metrics: ["reach"], grain: "day" };
@@ -116,4 +117,49 @@ it.each([
   [503, {code:10,is_transient:true}, "transient"],
 ] as const)("classifies HTTP %s %j as %s", (status,error,kind)=>{
   expect(classifyInsightError(status,error,null)).toEqual({kind,retryAfterSeconds:null});
+});
+
+describe("Instagram post requests", () => {
+  const posts = instagramInsightsConnector.posts!;
+  const respond = (body: unknown, status = 200) => {
+    const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body), { status })); vi.stubGlobal("fetch", fetcher);
+    return fetcher;
+  };
+  it.each([["facebook", "graph.facebook.com"], ["instagram_business", "graph.instagram.com"]])("reads one page of 25 with expanded metrics from the fixed %s host", async (transport, host) => {
+    const fetcher = respond(mediaKinds);
+    const page = await posts.fetch({ ...credential, transport }, null, true);
+    expect(page.posts).toHaveLength(2);
+    const url = new URL(fetcher.mock.calls[0][0]);
+    expect([url.hostname, url.pathname.split("/").slice(-2).join("/")]).toEqual([host, "account/media"]);
+    expect(url.searchParams.get("fields")).toBe("id,media_type,media_product_type,timestamp,permalink,caption,insights.metric(views,reach,likes,comments,saved,shares,total_interactions)");
+    expect(url.searchParams.get("limit")).toBe("25");
+    expect(url.searchParams.has("after")).toBe(false);
+    expect(String(url)).not.toContain(credential.token);
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ method: "GET", redirect: "error", headers: { Authorization: `Bearer ${credential.token}` } });
+    // The provider's next address is never requested; the cursor goes onto the fixed address.
+    await posts.fetch({ ...credential, transport }, page.cursor, false);
+    const next = new URL(fetcher.mock.calls[1][0]);
+    expect([next.hostname, next.searchParams.get("after")]).toEqual([host, "a"]);
+    expect(next.searchParams.get("fields")).toBe("id,media_type,media_product_type,timestamp,permalink,caption,like_count,comments_count");
+  });
+  it("classifies an unsupported media metric and shares the transport bounds", async () => {
+    respond({ error: { code: 100, type: "IGApiException", message: "The Media Insights API does not support the navigation metric for this media product type." } }, 400);
+    await expect(posts.fetch(credential, null, true)).rejects.toEqual({ kind: "unsupported_metric", retryAfterSeconds: null });
+    respond({ error: { code: 190 } }, 400);
+    await expect(posts.fetch(credential, null, true)).rejects.toEqual({ kind: "invalid_token", retryAfterSeconds: null });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("x".repeat(2 * 1024 * 1024 + 1))));
+    await expect(posts.fetch(credential, null, true)).rejects.toEqual({ kind: "unknown", retryAfterSeconds: null });
+  });
+  it("accepts a page of long escaped captions", async () => {
+    const data = Array.from({ length: 25 }, (_, i) => ({ ...mediaKinds.data[0], id: `${i}`, caption: "\u0105".repeat(2200) }));
+    const text = JSON.stringify({ data }).replaceAll("\u0105", "\\u0105");
+    expect(text.length).toBeGreaterThan(256 * 1024);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(text)));
+    expect((await posts.fetch(credential, null, true)).posts).toHaveLength(25);
+  });
+  it("rejects a cursor that is not a plain bounded value before fetching", async () => {
+    const fetcher = respond({ data: [] });
+    await expect(posts.fetch(credential, "x".repeat(2049), true)).rejects.toBeDefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

@@ -26,7 +26,7 @@ export type MediaIngestion = "pull_url" | "resumable_upload" | "chunked_upload";
 export interface FormatCapability {
   format: string;
   media: { min: number; max: number; kinds: ("video" | "image")[] };
-  video?: { maxDurationSec?: number; aspectRatios?: string[]; maxSizeMB?: number };
+  video?: { maxDurationSec?: number; aspectRatios?: string[]; orientation?: "square_or_vertical"; maxSizeMB?: number };
   image?: { maxSizeMB?: number; aspectRatios?: string[] };
   caption?: { maxLength: number; required: boolean };
   title?: { maxLength: number; required: boolean };

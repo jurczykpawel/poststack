@@ -467,7 +467,12 @@ describe("YouTube film format at delivery and provider boundaries", () => {
     [null, 1080, 1920, "video"],
     [45, null, null, "video"],
     [60, 1080, 1920, "short"],
-    [61, 1080, 1920, "video"],
+    [61, 1080, 1920, "short"],
+    [180, 1080, 1920, "short"],
+    [181, 1080, 1920, "video"],
+    [180, 1080, 1080, "short"],
+    [180, 1080, 1350, "short"],
+    [180, 1081, 1080, "video"],
   ])("%s seconds %sx%s produces %s", async (duration, width, height, expected) => {
     const { delivery } = await film(duration, width, height);
     expect(delivery.format).toBe(expected);
@@ -498,7 +503,7 @@ describe("YouTube film format at delivery and provider boundaries", () => {
   });
 
   it.each([[1080, 1920, 1080], [45, 1920, 1080], [null, 1080, 1920]])("rejects explicit short with incompatible or unknown metadata: %s %sx%s", async (duration, width, height) => {
-    await expect(film(duration, width, height, false, "short")).rejects.toMatchObject({ status: 422, message: expect.stringMatching(/YouTube short.*60.*9:16/) });
+    await expect(film(duration, width, height, false, "short")).rejects.toMatchObject({ status: 422, message: expect.stringMatching(/YouTube Shorts must be square or vertical and up to 3 minutes/) });
     expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
   });
 
@@ -524,7 +529,7 @@ describe("YouTube film format at delivery and provider boundaries", () => {
       const saved = await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, delivery.id) });
       if (expected === "failed") {
         expect(send).not.toHaveBeenCalled();
-        expect(saved).toMatchObject({ status: "failed", last_error: expect.stringMatching(/YouTube short.*60.*9:16/) });
+        expect(saved).toMatchObject({ status: "failed", last_error: expect.stringMatching(/YouTube Shorts must be square or vertical and up to 3 minutes/) });
       } else {
         expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request: expect.objectContaining({ format: expected }) }));
         expect(saved).toMatchObject({ status: "sent", format: expected, payload: expect.objectContaining({ format: expected }) });

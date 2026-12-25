@@ -20,8 +20,13 @@ describe("validate(provider, request)", () => {
   it("rejects an unknown format", () => {
     expect(validate(fakeProvider, { format: "nope", media: media(1) }).ok).toBe(false);
   });
+  it("says in plain words what a carousel is missing", () => {
+    expect(validate(fakeProvider, { format: "carousel", media: media(1) })).toEqual({ ok: false, errors: ["Add at least 2 photos or videos for a carousel."] });
+    const photosOnly = { ...fakeProvider, capabilities: () => [{ ...caps[1]!, media: { min: 2, max: 10, kinds: ["image" as const] } }] };
+    expect(validate(photosOnly, { format: "carousel", media: media(1) })).toEqual({ ok: false, errors: ["Add at least 2 photos for a carousel."] });
+  });
   it("rejects too many carousel items (>10)", () => {
-    expect(validate(fakeProvider, { format: "carousel", media: media(11) }).ok).toBe(false);
+    expect(validate(fakeProvider, { format: "carousel", media: media(11) })).toEqual({ ok: false, errors: ["A carousel can have up to 10 photos or videos."] });
   });
   it("rejects too few media for reel (0)", () => {
     expect(validate(fakeProvider, { format: "reel", media: media(0) }).ok).toBe(false);

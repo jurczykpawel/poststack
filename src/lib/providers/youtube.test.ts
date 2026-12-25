@@ -26,6 +26,7 @@ vi.mock("@/lib/net/safe-fetch", async (importOriginal) => {
 });
 
 import { youtubeProvider } from "./youtube";
+import { youtubeFormat } from "./youtube-format";
 import ytRec from "./__fixtures__/recorded/youtube-upload-unlisted.json";
 // PROVFIX1: the videos.insert resource YouTube returned on 2026-11-04 (resumable upload, final PUT).
 const YT_VIDEO = JSON.stringify(ytRec.exchanges.find((e) => e.method === "PUT")!.body);
@@ -340,5 +341,34 @@ describe("youtube provider", () => {
         mediaUrls: ["https://cdn/x.mp4"],
       }),
     ).rejects.toBeInstanceOf(RateLimitedError);
+  });
+});
+
+describe("youtubeFormat", () => {
+  const rule = "YouTube Shorts must be square or vertical and up to 3 minutes long; choose video instead";
+  const request = (format: string, auto = false) => ({ format, media: [{ mediaId: "m" }], options: auto ? { youtubeFormatMode: "auto" } : {} });
+  const film = (durationSec: number | null, width: number | null, height: number | null) => [{ durationSec, width, height }];
+
+  it.each([
+    [60, 1080, 1920, "short"],
+    [61, 1080, 1920, "short"],
+    [180, 1080, 1920, "short"],
+    [180.1, 1080, 1920, "video"],
+    [181, 1080, 1920, "video"],
+    [180, 1080, 1080, "short"],
+    [180, 1080, 1350, "short"],
+    [180, 1081, 1080, "video"],
+    [45, 1920, 1080, "video"],
+    [null, 1080, 1920, "video"],
+    [45, null, null, "video"],
+  ])("%s seconds %sx%s: auto picks %s, explicit short agrees", (duration, width, height, expected) => {
+    const media = film(duration, width, height);
+    expect(youtubeFormat(request("video", true), media)).toBe(expected);
+    if (expected === "short") expect(youtubeFormat(request("short"), media)).toBe("short");
+    else expect(() => youtubeFormat(request("short"), media)).toThrow(rule);
+  });
+
+  it("keeps an explicit video", () => {
+    expect(youtubeFormat(request("video"), film(45, 1080, 1920))).toBe("video");
   });
 });

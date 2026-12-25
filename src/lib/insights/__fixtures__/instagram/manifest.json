@@ -49,6 +49,22 @@
       },
       "sha256": "8815b0d703dc9530b6f342ceb0a21552fc317dd64ce5693841d6cbf94a633836",
       "note": "Account identifier redacted. Seven and thirty provider days returned total_value.value=0; zero values do not establish numerical deduplication."
+    },
+    {
+      "file": "media-page.json",
+      "provenance": "recorded",
+      "readAt": "2026-12-25",
+      "host": "graph.instagram.com",
+      "note": "One FEED image. List fields and expanded insights of the same post, taken from two responses of one read-only probe and merged; identifiers, permalink, caption and cursors replaced; metric titles and descriptions dropped."
+    },
+    {
+      "file": "media-reel-carousel.json",
+      "provenance": "documentation",
+      "url": "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media",
+      "readAt": "2026-12-25",
+      "note": "Meta publishes no list example for a Reel or a carousel. Built on the recorded response shape with the documented media_type and media_product_type values; numbers are invented. Not live verified.",
+      "quote": "Can be `CAROUSEL_ALBUM`, `IMAGE`, or `VIDEO`.",
+      "liveVerified": false
     }
   ],
   "recipes": {
