@@ -1,5 +1,5 @@
 import { authenticateWithScope } from "@/lib/auth";
-import { ok, created, ApiErrors, zodDetails } from "@/lib/api/response";
+import { ok, created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { createEndpoint, listEndpoints } from "@/lib/webhooks/endpoints";
 import { serializeEndpoint, serializeEndpointWithSecret } from "./serialize";
@@ -8,7 +8,7 @@ import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
-const createSchema = z.object({
+const createSchema = z.strictObject({
   url: z.string().min(1).max(2000),
   // Subscribe to specific event types, or omit/empty for ALL. Names are validated against the
   // catalog in the service (a 422 with the offending types), so the schema only bounds shape/size.
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
 
   const body = await readJsonBody(request, null);
   const parsed = createSchema.safeParse(body);
-  if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, { events: "Use event_types instead." }));
 
   // createEndpoint throws ApiError(422) for a bad url / unknown event type — mapped by app.onError.
   const ep = await createEndpoint(auth.workspaceId, {

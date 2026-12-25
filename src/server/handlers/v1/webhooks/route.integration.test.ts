@@ -70,6 +70,20 @@ async function createOne(body: Record<string, unknown> = { url: "https://hook.ex
 }
 
 describe.skipIf(!TEST_DB)("/api/v1/webhooks", () => {
+  it.each(["POST", "PATCH"])("rejects unknown fields without writing on %s", async (method) => {
+    const post = method === "POST";
+    const path = post ? "/webhooks" : `/webhooks/${(await createOne()).json.data.id}`;
+    const list = async () => (await (await call("GET", "/webhooks")).json()).data;
+    const before = await list();
+    const field = post ? "events" : "eventTypes";
+    const res = await call(method, path, { url: "https://hook.example.com/new", [field]: ["contact.created"] });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.details).toEqual([
+      { path: field, message: expect.stringContaining(post ? "event_types" : field) },
+    ]);
+    expect(await list()).toEqual(before);
+  });
+
   it.each([
     { "Host": "hooks.example.com" },
     { "Bad Name": "value" },
