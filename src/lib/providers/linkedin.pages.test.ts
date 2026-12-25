@@ -23,12 +23,11 @@ function stubLinkedIn(over: (url: string) => Response | undefined = () => undefi
     if (url.includes("/organizationAcls")) return Response.json(pages.organizationAcls.body, { status: pages.organizationAcls.status });
     const org = /\/rest\/organizations\/(\d+)$/.exec(url)?.[1];
     if (org) { const r = pages.organizations[org as keyof typeof pages.organizations]; return Response.json(r.body, { status: r.status }); }
-    if (url.includes("registerUpload")) return Response.json({ value: { asset: "urn:li:digitalmediaAsset:A1", uploadMechanism: { "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest": { uploadUrl: "https://www.linkedin.com/dms-uploads/A1" } } } });
     if (url.includes("/rest/images?action=initializeUpload")) return Response.json(article.imageUpload);
     if (url.includes("/rest/videos?action=initializeUpload")) return Response.json({ value: { video: "urn:li:video:V1", uploadToken: "", uploadInstructions: [{ firstByte: 0, lastByte: 2, uploadUrl: "https://www.linkedin.com/dms-uploads/V1" }] } });
     if (url.includes("finalizeUpload")) return new Response(null);
+    if (url.includes("/rest/videos/")) return Response.json({ status: "AVAILABLE" });
     if (url.includes("dms-uploads")) return new Response(null, { status: 201, headers: { etag: '"p1"' } });
-    if (url.endsWith("/ugcPosts")) return Response.json(pages.ugcPostAsOrganization.body, { status: pages.ugcPostAsOrganization.status, headers: pages.ugcPostAsOrganization.headers });
     if (url.endsWith("/rest/posts")) return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:ugcPost:7390000000000000001" } });
     // media source: HEAD size + ranged bytes
     if (init?.method === "HEAD") return new Response(null, { headers: { "content-length": "3" } });
@@ -39,7 +38,7 @@ function stubLinkedIn(over: (url: string) => Response | undefined = () => undefi
 
 const owners = (calls: Call[]) => calls.filter((c) => c.method === "POST" && c.body).map((c) => {
   const b = JSON.parse(c.body);
-  return b.author ?? b.registerUploadRequest?.owner ?? b.initializeUploadRequest?.owner;
+  return b.author ?? b.initializeUploadRequest?.owner;
 }).filter(Boolean);
 
 const FORMATS = [
@@ -113,7 +112,7 @@ describe("LinkedIn Company Pages", () => {
   });
 
   it("a refused page post names the required role; a refused profile post keeps the generic text", async () => {
-    stubLinkedIn((u) => u.endsWith("/ugcPosts") ? Response.json({ message: "Not enough permissions" }, { status: 403 }) : undefined);
+    stubLinkedIn((u) => u.endsWith("/rest/posts") ? Response.json({ message: "Not enough permissions" }, { status: 403 }) : undefined);
     const req = { format: "text", caption: "x", media: [] };
     const page = linkedinProvider.publish({ tokens, accountId: ORG, channelMetadata: PAGE, request: req, mediaUrls: [] });
     await expect(page).rejects.toBeInstanceOf(PermissionError);
@@ -122,7 +121,7 @@ describe("LinkedIn Company Pages", () => {
   });
 
   it("a dead token on a page post stays a reauth error", async () => {
-    stubLinkedIn((u) => u.endsWith("/ugcPosts") ? Response.json({ message: "expired" }, { status: 401 }) : undefined);
+    stubLinkedIn((u) => u.endsWith("/rest/posts") ? Response.json({ message: "expired" }, { status: 401 }) : undefined);
     await expect(linkedinProvider.publish({ tokens, accountId: ORG, channelMetadata: PAGE, request: { format: "text", caption: "x", media: [] }, mediaUrls: [] })).rejects.toBeInstanceOf(TokenInvalidError);
   });
 });

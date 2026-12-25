@@ -9,10 +9,10 @@ vi.mock("@/lib/net/safe-fetch", async (original) => {
 });
 import { linkedinProvider } from "./linkedin";
 import { isProvider } from "./index";
-import { TokenInvalidError } from "./errors";
+import { PermanentError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const tokens = { accessToken: "AT", refreshToken: "RT" };
 
 describe("linkedin provider", () => {
@@ -36,82 +36,158 @@ describe("linkedin provider", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "x" }), { status: 401 })));
     await expect(linkedinProvider.healthCheck(tokens)).rejects.toBeInstanceOf(TokenInvalidError);
   });
+});
 
-  it("publish a text post returns the ugcPost id", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(docs.linkedin.ugcPost.body, { status: docs.linkedin.ugcPost.status, headers: docs.linkedin.ugcPost.headers })));
-    const h = await linkedinProvider.publish({ tokens, accountId: "li_1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] });
-    expect(h.providerHandle).toBe(docs.linkedin.ugcPost.body.id);
+type Call = { url: string; method: string; body: string };
+
+/** Posts, Images and Videos API stub; `over` replaces single answers. */
+function stubRest(over: (url: string, method: string) => Response | undefined = () => undefined): Call[] {
+  const calls: Call[] = [];
+  let images = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
+    const forced = over(url, method);
+    if (forced) return forced;
+    if (url.endsWith("/rest/images?action=initializeUpload")) { images++; return Response.json({ value: { image: `urn:li:image:I${images}`, uploadUrl: `https://www.linkedin.com/dms-uploads/I${images}` } }); }
+    if (url.endsWith("/rest/videos?action=initializeUpload")) return Response.json({ value: { video: "urn:li:video:V1", uploadToken: "", uploadInstructions: [{ firstByte: 0, lastByte: 2, uploadUrl: "https://www.linkedin.com/dms-uploads/V1" }] } });
+    if (url.endsWith("finalizeUpload")) return new Response(null);
+    if (url.includes("dms-uploads")) return new Response(null, { status: 201, headers: { etag: '"p1"' } });
+    if (url.includes("/rest/videos/")) return Response.json(docs.linkedin.video.body);
+    if (url.endsWith("/rest/posts")) return new Response(null, docs.linkedin.restPost);
+    if (method === "HEAD") return new Response(null, { headers: { "content-length": "3" } });
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-length": "3" } });
+  }));
+  return calls;
+}
+
+function publish(format: string, { caption = "hi", count = 0, page = false } = {}) {
+  return linkedinProvider.publish({
+    tokens, accountId: "li_1", channelMetadata: page ? { subKind: "organization" } : {},
+    request: { format, caption, title: "A (title) #1", media: Array.from({ length: count }, () => ({ mediaId: "m" })), options: { articleUrl: "https://example.com/a" } },
+    mediaUrls: Array.from({ length: count }, (_, i) => `https://cdn.example/${i}`),
+    mediaKinds: Array.from({ length: count }, () => (format === "video" ? "video" : "image")),
+  });
+}
+
+const posts = (calls: Call[]) => calls.filter((c) => c.url === "https://api.linkedin.com/rest/posts").map((c) => JSON.parse(c.body));
+const envelope = (author: string, commentary: string) => ({
+  author, commentary, visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
+  distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+});
+const MEMBER = "urn:li:person:li_1";
+
+describe("linkedin Posts and Images API", () => {
+  it("sends a text post to rest/posts and returns x-restli-id", async () => {
+    const calls = stubRest();
+    expect((await publish("text")).providerHandle).toBe(docs.linkedin.restPost.headers["x-restli-id"]);
+    expect(calls).toHaveLength(1);
+    expect(posts(calls)).toEqual([envelope(MEMBER, "hi")]);
   });
 
-  // LIPUB1 (Fix B): media publishing via the Assets API — registerUpload → upload bytes → ugcPost.
-  type Call = { url: string; method: string; body: string };
-  function stubMediaFetch(): Call[] {
-    const calls: Call[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const u = String(url);
-        calls.push({ url: u, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
-        if (u.includes("registerUpload")) {
-          return new Response(
-            JSON.stringify({
-              value: {
-                asset: "urn:li:digitalmediaAsset:AST1",
-                uploadMechanism: { "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest": { uploadUrl: "https://www.linkedin.com/dms-uploads/AST1" } },
-              },
-            }),
-            { status: 200 },
-          );
-        }
-        if (u.startsWith("https://cdn/")) return new Response(new Uint8Array([1, 2, 3]), { status: 200 }); // media bytes
-        if (u.startsWith("https://www.linkedin.com/dms-uploads/")) return new Response(null, { status: 201 }); // upload accepted
-        if (u.endsWith("/ugcPosts")) return Response.json(docs.linkedin.ugcPost.body, { status: docs.linkedin.ugcPost.status, headers: docs.linkedin.ugcPost.headers });
-        return new Response("{}", { status: 404 });
-      }),
-    );
-    return calls;
-  }
-
-  it("publish an image: registerUpload (image recipe) → upload bytes → IMAGE share with the asset", async () => {
-    const calls = stubMediaFetch();
-    const h = await linkedinProvider.publish({
-      tokens,
-      accountId: "li_1",
-      request: { format: "image", media: [{ mediaId: "m" }], caption: "pic!" },
-      mediaUrls: ["https://cdn/pic.jpg"],
-    });
-    expect(h.providerHandle).toBe(docs.linkedin.ugcPost.body.id);
-
-    const reg = calls.find((c) => c.url.includes("registerUpload"))!;
-    expect(reg.body).toContain("feedshare-image");
-    expect(calls.some((c) => c.url === "https://www.linkedin.com/dms-uploads/AST1")).toBe(true); // bytes uploaded
-    const ugc = calls.find((c) => c.url.endsWith("/ugcPosts"))!;
-    const share = JSON.parse(ugc.body).specificContent["com.linkedin.ugc.ShareContent"];
-    expect(share.shareMediaCategory).toBe("IMAGE");
-    expect(share.media[0].media).toBe("urn:li:digitalmediaAsset:AST1");
-    expect(share.media[0].status).toBe("READY");
+  it.each([
+    { count: 1, page: false, content: { media: { id: "urn:li:image:I1" } } },
+    { count: 9, page: false, content: { multiImage: { images: Array.from({ length: 9 }, (_, i) => ({ id: `urn:li:image:I${i + 1}` })) } } },
+    { count: 1, page: true, content: { media: { id: "urn:li:image:I1" } } },
+  ])("uploads $count image(s) before one post (page: $page)", async ({ count, page, content }) => {
+    const calls = stubRest();
+    const author = page ? "urn:li:organization:li_1" : MEMBER;
+    await publish("image", { count, page });
+    expect(posts(calls)).toEqual([{ ...envelope(author, "hi"), content }]);
+    const inits = calls.filter((c) => c.url.includes("/rest/images?")).map((c) => JSON.parse(c.body));
+    expect(inits).toEqual(Array.from({ length: count }, () => ({ initializeUploadRequest: { owner: author } })));
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(count);
+    expect(calls.at(-1)!.url).toBe("https://api.linkedin.com/rest/posts");
   });
 
-  it("a media format with no mediaUrls is a permanent error (nothing to upload)", async () => {
-    stubMediaFetch();
-    await expect(
-      linkedinProvider.publish({ tokens, accountId: "li_1", request: { format: "image", media: [], caption: "x" }, mediaUrls: [] }),
-    ).rejects.toThrow(/needs media/);
+  const typed = "Test (a) [b] {c} a_b *d* ~e @f <g> h|i C:\\x #ai #żółw # 1";
+  const little = "Test \\(a\\) \\[b\\] \\{c\\} a\\_b \\*d\\* \\~e \\@f \\<g\\> h\\|i C:\\\\x #ai #żółw \\# 1";
+
+  it.each([["text", 0], ["image", 1], ["video", 1], ["article", 1]] as const)("shows a %s description as typed and keeps hashtags", async (format, count) => {
+    const calls = stubRest();
+    await publish(format, { caption: typed, count });
+    expect(posts(calls)[0].commentary).toBe(little);
+    if (format === "article") expect(posts(calls)[0].content.article).toMatchObject({ title: "A (title) #1", description: typed });
   });
 
-  it("a registerUpload failure surfaces as an error (no share created)", async () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) => {
-        calls.push(String(url));
-        if (String(url).includes("registerUpload")) return new Response(JSON.stringify({ message: "nope" }), { status: 500 });
-        return new Response("{}", { status: 200 });
-      }),
-    );
-    await expect(
-      linkedinProvider.publish({ tokens, accountId: "li_1", request: { format: "image", media: [{ mediaId: "m" }], caption: "x" }, mediaUrls: ["https://cdn/pic.jpg"] }),
-    ).rejects.toThrow();
-    expect(calls.some((u) => u.endsWith("/ugcPosts"))).toBe(false); // never reached the share step
+  it.each([
+    ["#2027 #Łódź2", "#2027 #Łódź2"],
+    ["## #, C# end#", "\\#\\# \\#, C\\# end\\#"],
+    ["#web_dev", "{hashtag|\\#|web\\_dev}"],
+  ])("formats %s", async (caption, expected) => {
+    const calls = stubRest();
+    await publish("text", { caption });
+    expect(posts(calls)[0].commentary).toBe(expected);
+  });
+
+  it.each(["text", "image", "video", "article"])("treats an accepted %s post without x-restli-id as uncertain and sends it once", async (format) => {
+    const calls = stubRest((u) => u.endsWith("/rest/posts") ? new Response(null, { status: 201 }) : undefined);
+    const error = await publish(format, { count: format === "text" ? 0 : 1 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransientError);
+    expect((error as TransientError).phase).toBe("commit_uncertain");
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it.each([
+    [429, "initializeUpload", RateLimitedError], [500, "initializeUpload", TransientError],
+    [429, "dms-uploads", RateLimitedError], [503, "dms-uploads", TransientError],
+  ] as const)("retries %i at %s without creating a post", async (status, step, type) => {
+    const calls = stubRest((u) => u.includes(step) ? Response.json({ message: "no" }, { status }) : undefined);
+    const error = await publish("image", { count: 1 }).catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(type);
+    expect(error.phase).toBe("pre_commit");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("an image format with no mediaUrls is a permanent error", async () => {
+    stubRest();
+    await expect(publish("image")).rejects.toThrow(/needs media/);
+  });
+});
+
+describe("linkedin video processing", () => {
+  const status = (value: string) => Response.json({ ...docs.linkedin.video.body, status: value });
+  const isStatus = (url: string) => url === "https://api.linkedin.com/rest/videos/urn%3Ali%3Avideo%3AV1";
+  const fast = () => { vi.stubEnv("LINKEDIN_PUBLISH_POLL_DELAY_MS", "0"); vi.stubEnv("LINKEDIN_PUBLISH_POLL_ATTEMPTS", "3"); };
+
+  it("waits until the video is AVAILABLE before creating the post", async () => {
+    fast();
+    let checks = 0;
+    const calls = stubRest((u) => isStatus(u) && ++checks < 3 ? status("PROCESSING") : undefined);
+    await publish("video", { count: 1 });
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(3);
+    expect(posts(calls)).toEqual([{ ...envelope(MEMBER, "hi"), content: { media: { id: "urn:li:video:V1" } } }]);
+    expect(calls.at(-1)!.url).toBe("https://api.linkedin.com/rest/posts");
+  });
+
+  it("PROCESSING_FAILED is permanent, in words for the customer", async () => {
+    fast();
+    const calls = stubRest((u) => isStatus(u) ? status("PROCESSING_FAILED") : undefined);
+    const error = await publish("video", { count: 1 }).catch((e: unknown) => e) as Error;
+    expect(error).toBeInstanceOf(PermanentError);
+    expect(error.message).toBe("LinkedIn could not process this video. Check the file format and size, then upload it again.");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it.each([
+    ["still processing", () => status("PROCESSING")],
+    ["unreachable", () => { throw new TypeError("fetch failed"); }],
+  ])("a status that stays %s is retried later, before any post", async (_name, answer) => {
+    fast();
+    const calls = stubRest((u) => isStatus(u) ? answer() : undefined);
+    const error = await publish("video", { count: 1 }).catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.phase).toBe("pre_commit");
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(3);
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it.each([401, 403])("publishes right away when reading the status answers %i", async (code) => {
+    fast();
+    const calls = stubRest((u) => isStatus(u) ? Response.json({ message: "forbidden" }, { status: code }) : undefined);
+    await publish("video", { count: 1 });
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(1);
+    expect(posts(calls)).toHaveLength(1);
   });
 });

@@ -9,6 +9,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- LinkedIn: text and photo posts are now published through LinkedIn's current posting interface.
+
+### Fixed
+- LinkedIn: brackets, asterisks, underscores, "@" and similar characters in a description now appear as you typed them, and #hashtags stay clickable.
+- LinkedIn: a video is posted only after LinkedIn has processed it (where LinkedIn lets the channel check this), and a video it cannot process is shown as failed with the reason.
+- LinkedIn: when LinkedIn accepts a post but does not confirm which post it created, it is no longer marked as failed; check LinkedIn before sending it again.
+
 ## [0.28.1] - 2026-12-25
 
 ### Fixed
