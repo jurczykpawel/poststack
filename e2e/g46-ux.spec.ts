@@ -23,6 +23,8 @@ for (const timezoneId of ["Europe/Warsaw", "Pacific/Auckland"]) {
         const second = (await db.query("INSERT INTO conversations (workspace_id,channel_id,contact_id,platform,thread_ref,last_message_at) VALUES ($1,$2,$3,'facebook','second',now()) RETURNING id", [ws, channel, contact])).rows[0].id;
         await db.query("INSERT INTO messages (conversation_id,direction,text,created_at) VALUES ($1,'inbound','Second thread','2026-10-26T18:00:00Z')", [second]);
         await gotoOk(page, "/inbox");
+        await expect(page.locator(".inbox")).toHaveAttribute("data-view-tz", timezoneId);
+        await expect(page.locator("#conv-panel")).toHaveJSProperty("inert", false);
         const row = page.locator(`.conv-item[hx-get="/inbox/${conv}"]`);
         await row.focus();
         await row.press("Enter");

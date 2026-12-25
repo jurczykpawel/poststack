@@ -216,6 +216,19 @@ describe("publish-story worker (STORY1)", () => {
     expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, deliveryId) }))?.status).toBe("sent");
   });
 
+  it.each([[1, " We will try again automatically."], [3, ""]])("promises a Story retry only while one is left (attempt %i of 3)", async (attempts, promise) => {
+    if (!TEST_DB) return;
+    const { channelId, deliveryId } = await seed();
+    fakeRenderer();
+    const { classifyHttp } = await import("@/lib/providers/http");
+    vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockRejectedValue(classifyHttp(503, undefined, "pre_commit", { provider: "meta" }));
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    await expect(processPublishStory(args, { ...helpers, job: { attempts, max_attempts: 3 } } as unknown as JobHelpers)).rejects.toThrow("Meta is temporarily");
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(row?.last_error).toBe(`Meta is temporarily unavailable (503).${promise}`);
+  });
+
   it("keeps the published post sent when its Story fails", async () => {
     const { channelId, deliveryId } = await seed();
     fakeRenderer();

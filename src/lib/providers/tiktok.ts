@@ -144,6 +144,7 @@ export const tiktokProvider: Provider = {
       : await oauthCredentials("tiktok");
     try {
       return await oauth2Refresh({
+        provider: "tiktok",
         tokenUrl: `${API}/oauth/token/`,
         ...credentials,
         refreshToken: tokens.refreshToken ?? "",

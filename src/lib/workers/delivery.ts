@@ -11,6 +11,7 @@ import { recordFirstResponse } from "@/lib/metrics/capture";
 import { approvalIdFromDelivery, recordApprovalFailure } from "@/lib/approvals/delivery";
 import { isContactSubscribed } from "@/lib/contacts/consent";
 import { redactSecrets, publicErrorText } from "@/lib/redact";
+import { RETRY_PROMISE } from "@/lib/providers/http";
 import { truncateCodePoints } from "@/lib/text";
 
 /** Stop re-enqueueing a perpetually rate-limited delivery once the ledger has counted this many
@@ -467,7 +468,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
     const detail = deliveryErrorText(e);
-    if (!await recordFailure(detail)) return "skipped_terminal";
+    if (!await recordFailure(finalAttempt ? detail.replace(RETRY_PROMISE, "") : detail)) return "skipped_terminal";
     throw e;
   }
 

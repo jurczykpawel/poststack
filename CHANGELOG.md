@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - LinkedIn: brackets, asterisks, underscores, "@" and similar characters in a description now appear as you typed them, and #hashtags stay clickable.
 - LinkedIn: a video is posted only after LinkedIn has processed it (where LinkedIn lets the channel check this), and a video it cannot process is shown as failed with the reason.
 - LinkedIn: when LinkedIn accepts a post but does not confirm which post it created, it is no longer marked as failed; check LinkedIn before sending it again.
+- When a platform has a temporary outage, you now see which one it is instead of "upstream 503", and whether PostStack will try again on its own.
 
 ## [0.28.1] - 2026-12-25
 

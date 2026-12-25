@@ -10,6 +10,7 @@ import { can } from "@/lib/channels/capabilities";
 import { provisionAutoReply } from "@/lib/autoreply/provision";
 import { hasFeature } from "@/lib/license/gate";
 import { ConfirmationRequiredError, TokenInvalidError, PermanentError, TransientError, RateLimitedError } from "@/lib/providers/errors";
+import { RETRY_PROMISE } from "@/lib/providers/http";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { tryConsume } from "@/lib/channels/rate-limit";
 import { addJob, addJobTx } from "@/lib/queue/client";
@@ -335,7 +336,9 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     try {
       await processTokenRefresh({ channelId: channel.id }, helpers);
     } catch (err) {
-      await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
+      const last = helpers.job?.attempts >= helpers.job?.max_attempts;
+      const reason = last ? publicErrorText(err).replace(RETRY_PROMISE, "") : publicErrorText(err);
+      await db.update(deliveries).set({ last_error: redactSecrets(reason), updated_at: new Date() })
         .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, post.status)));
       throw err;
     }
