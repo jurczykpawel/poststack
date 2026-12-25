@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -10,6 +10,7 @@ let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let PATCH: typeof import("./route").PATCH;
 let DELETE: typeof import("./route").DELETE;
+let postFacts: typeof import("@/server/ui/sections/engagement-data").postFacts;
 
 const WS = "c0ffee00-0000-4000-8000-000000000c01";
 const CT = "c0ffee00-0000-4000-8000-000000000c02";
@@ -24,6 +25,7 @@ beforeAll(async () => {
   ({ db } = await import("@/lib/db"));
   s = await import("@/db/schema");
   ({ PATCH, DELETE } = await import("./route"));
+  ({ postFacts } = await import("@/server/ui/sections/engagement-data"));
   await licenseInstance();
 });
 
@@ -186,5 +188,45 @@ describe.skipIf(!TEST_DB)("DELETE /api/v1/contacts/:id — queued jobs", () => {
     expect((await del(CT2)).status).toBe(404);
     expect(await db.$count(s.contacts, eq(s.contacts.id, CT2))).toBe(1);
     expect(await queued()).toEqual(["theirs"]);
+  });
+});
+
+describe.skipIf(!TEST_DB)("DELETE /api/v1/contacts/:id — post reactions", () => {
+  beforeEach(async () => {
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, WS2));
+    await db.insert(s.workspaces).values({ id: WS2, name: "C2", slug: `c-${WS2}` });
+    await db.insert(s.contacts).values([{ id: CT2, workspace_id: WS2 }, { id: CT3, workspace_id: WS }]);
+  });
+  afterAll(async () => {
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, WS2));
+  });
+
+  const react = (workspace_id: string, channel_id: string, post_id: string, reactor_id: string, day: number) =>
+    db.insert(s.postReactions).values({ workspace_id, channel_id, post_id, reactor_id, reactor_name: reactor_id, reaction_type: "like", created_at: new Date(Date.UTC(2026, 0, day)) });
+
+  const remaining = async () =>
+    (await db.select().from(s.postReactions).where(inArray(s.postReactions.workspace_id, [WS, WS2])))
+      .map((r) => `${r.workspace_id === WS ? "ws" : "ws2"}:${r.post_id}:${r.reactor_id}`).sort();
+
+  it("turns the contact's reactions into totals and keeps everyone else's", async () => {
+    const ch = await channel(WS, "facebook", "contdel-page-a", CT);
+    const otherCh = await channel(WS, "facebook", "contdel-page-b", CT3);
+    const ch2 = await channel(WS2, "facebook", "contdel-page-c", CT2);
+    await react(WS, ch, "p1", SENDER, 2);
+    await react(WS, ch, "p2", SENDER, 3);
+    await react(WS, ch, "p1", "someone-else", 4);
+    await react(WS, otherCh, "p1", SENDER, 5);
+    await react(WS2, ch2, "p1", SENDER, 6);
+    await db.insert(s.postReactionStats).values({ workspace_id: WS, channel_id: ch, post_id: "p2", reaction_type: "like", count: 4, last_reacted_at: new Date(Date.UTC(2026, 0, 1)) });
+    const totals = async () => [...(await postFacts(WS, [{ channelId: ch, postId: "p1" }, { channelId: ch, postId: "p2" }]))]
+      .map(([id, f]) => [id.split("~")[1], f.total, f.lastAt.toISOString()]).sort();
+    const before = await totals();
+
+    expect((await del(CT)).status).toBe(204);
+
+    expect(await totals()).toEqual(before);
+    expect(await remaining()).toEqual(["ws2:p1:contdel-sender-1", "ws:p1:contdel-sender-1", "ws:p1:someone-else"]);
+    const stats = await db.select().from(s.postReactionStats).where(eq(s.postReactionStats.channel_id, ch));
+    expect(stats.map((r) => [r.post_id, r.count]).sort()).toEqual([["p1", 1], ["p2", 5]]);
   });
 });

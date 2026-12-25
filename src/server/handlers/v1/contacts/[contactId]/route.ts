@@ -1,9 +1,10 @@
 import { and, eq, or, inArray, sql } from "drizzle-orm";
 import { authenticateWithScope } from "@/lib/auth";
 import { db, isForeignKeyViolation } from "@/lib/db";
-import { contacts, commentLogs, conversations, sequenceEnrollments, webhookEvents, tags, contactTags } from "@/db/schema";
+import { contacts, commentLogs, postReactions, conversations, sequenceEnrollments, webhookEvents, tags, contactTags } from "@/db/schema";
 import { ok, noContent, ApiErrors } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
+import { foldPostReactions } from "@/lib/history/compaction";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { emitEvent } from "@/lib/events";
 import { z } from "zod";
@@ -195,6 +196,15 @@ export async function DELETE(
     );
     if (pairs.length > 0) {
       await tx.delete(commentLogs).where(and(eq(commentLogs.workspace_id, auth.workspaceId), or(...pairs)));
+    }
+    // Post reactions name the person too: keep them only as anonymous per-post totals.
+    const reactionPairs = contact.contact_channels.map((cc) =>
+      and(eq(postReactions.channel_id, cc.channel_id), eq(postReactions.reactor_id, cc.platform_sender_id)),
+    );
+    if (reactionPairs.length > 0) {
+      const reactions = await tx.select().from(postReactions)
+        .where(and(eq(postReactions.workspace_id, auth.workspaceId), or(...reactionPairs))).for("update");
+      await foldPostReactions(tx, reactions);
     }
     // Queued/dead-letter graphile jobs carry the contact's PSID + message text in their
     // payload and aren't reached by any table cascade or TTL prune — scrub them by the

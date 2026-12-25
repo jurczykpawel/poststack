@@ -14,6 +14,11 @@ export default defineConfig({
     // Playwright browser suite (`npm run test:e2e`) — its *.spec.ts use Playwright's runner, not
     // vitest, so exclude it (vitest's default include matches *.spec.ts too).
     exclude: [...configDefaults.exclude, "**/*.integration.test.ts", "e2e/**", ".claude/**", "landing/**", "priv/**"],
+    // One worker per core starves on a busy machine: files that import the whole app took over 30s and
+    // failed the pre-push run. Four workers finish the suite sooner there. Limits match the integration config.
+    maxWorkers: 4,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     coverage: {
       reporter: ["text", "lcov"],
     },
