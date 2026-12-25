@@ -2,9 +2,10 @@ import { INSIGHT_RANGES, providerToday, shiftInsightDay } from "@/lib/insights/c
 export { INSIGHT_RANGES } from "@/lib/insights/calendar";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { channels, platform as platformEnum, type Platform } from "@/db/schema";
+import { ApiError } from "@/lib/api/response";
 import { db } from "@/lib/db";
 import { getInsightsConnector } from "@/lib/insights/catalog";
-import { readAccountReport, type AccountReport } from "@/lib/insights/service";
+import { readAccountReport, readPostReport, type AccountReport, type PostReport } from "@/lib/insights/service";
 import type { ChannelRef } from "@/lib/insights/types";
 import { hasFeature } from "@/lib/license/gate";
 import { PLATFORM_LABELS } from "../components/platform";
@@ -14,7 +15,8 @@ export type InsightRange = (typeof INSIGHT_RANGES)[number];
 
 export type InsightChannelOption = { id: string; platform: Platform; label: string; brandKey: string | null };
 /** Normalized URL state of the screen: everything the page needs is in the query string. */
-export type InsightsQuery = { brand: string; channel: string; range: InsightRange; metric: string };
+export type InsightsQuery = { brand: string; channel: string; range: InsightRange; metric: string; view: "" | "posts"; sort: string; cursor: string };
+const QUERY_KEYS = ["brand", "channel", "range", "metric", "view", "sort", "cursor"] as const;
 
 export function readInsightsQuery(params: URLSearchParams): InsightsQuery {
   const clip = (name: string, max: number) => (params.get(name) ?? "").trim().slice(0, max);
@@ -24,13 +26,17 @@ export function readInsightsQuery(params: URLSearchParams): InsightsQuery {
     channel: UUID_RE.test(channel) ? channel : channel ? "invalid" : "",
     range: params.get("range") === "30" ? 30 : 7,
     metric: clip("metric", 128),
+    view: params.get("view") === "posts" ? "posts" : "",
+    sort: clip("sort", 128),
+    // One past the service's limit, so an oversized cursor stays invalid instead of being cut to a shorter one.
+    cursor: clip("cursor", 1025),
   };
 }
 
 /** Query string for the screen; empty values are left out so URLs stay short. */
 export function insightsHref(q: Partial<InsightsQuery>, path = "/insights"): string {
   const params = new URLSearchParams();
-  for (const key of ["brand", "channel", "range", "metric"] as const) {
+  for (const key of QUERY_KEYS) {
     const value = q[key];
     if (value !== undefined && value !== "") params.set(key, String(value));
   }
@@ -53,6 +59,16 @@ async function insightChannels(workspaceId: string): Promise<InsightChannelOptio
   }));
 }
 
+/** A sort or cursor the list cannot use opens the default first page instead of an error. */
+async function loadPosts(ref: ChannelRef, { sort, cursor }: InsightsQuery): Promise<{ report: PostReport; cursor: string }> {
+  try {
+    return { report: await readPostReport(ref, { sort: sort || undefined, cursor: cursor || undefined }), cursor };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400) return { report: await readPostReport(ref), cursor: "" };
+    throw e;
+  }
+}
+
 /**
  * Everything the account screen renders. A requested channel outside the (brand-filtered) list is
  * reported as missing (`selected: null`), never silently swapped for the first channel. Reads only
@@ -60,14 +76,19 @@ async function insightChannels(workspaceId: string): Promise<InsightChannelOptio
  */
 export async function loadInsightsPage(workspaceId: string, params: URLSearchParams): Promise<{
   channels: InsightChannelOption[]; selected: ChannelRef | null; report: AccountReport | null; query: InsightsQuery;
+  hasPosts: boolean; posts: PostReport | null;
 }> {
   const query = readInsightsQuery(params);
   const all = await insightChannels(workspaceId);
   const options = query.brand ? all.filter((c) => c.brandKey === query.brand) : all;
   const chosen = query.channel ? options.find((c) => c.id === query.channel) : options[0];
   const selected = chosen ? { workspaceId, channelId: chosen.id } : null;
-  if (!chosen || !selected || !(await hasFeature("insights"))) return { channels: options, selected, report: null, query };
-  const to = providerToday(getInsightsConnector(chosen.platform)?.dayTimeZone);
+  if (!chosen || !selected || !(await hasFeature("insights"))) return { channels: options, selected, report: null, query, hasPosts: false, posts: null };
+  const connector = getInsightsConnector(chosen.platform);
+  const hasPosts = !!connector?.posts;
+  const view = hasPosts ? query.view : "";
+  const to = providerToday(connector?.dayTimeZone);
   const report = await readAccountReport(selected, { from: shiftInsightDay(to, -query.range), to });
-  return { channels: options, selected, report, query };
+  const posts = view === "posts" ? await loadPosts(selected, query) : null;
+  return { channels: options, selected, report, query: { ...query, view, cursor: posts?.cursor ?? "" }, hasPosts, posts: posts?.report ?? null };
 }

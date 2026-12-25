@@ -61,6 +61,8 @@ export type SeedOptions = {
   /** Provider backoff / quota hold: minutes until the next attempt. */
   backoffInMinutes?: number;
   withData?: boolean;
+  /** Stored Instagram posts, newest first; views grow with age so sorting reverses the list. */
+  posts?: number;
 };
 
 export async function seedInsights(options: "ready" | "missing_permission" | SeedOptions = {}): Promise<InsightsFixture> {
@@ -98,6 +100,26 @@ export async function seedInsights(options: "ready" | "missing_permission" | See
          'facebook', 'v26.0', 'instagram-reach-v1', 'provider_end_time', $9)`,
       [ws.workspace_id, channel.id, platformId, dayStart(day), dayStart(next), day, lastSuccess ?? new Date(now - 2 * 3600000), value, createHash("sha256").update(`e2e-reach-${day}`).digest("hex")],
     );
+  }
+  const fetched = new Date(now - 2 * 3600000);
+  for (let i = 1; i <= (opts.posts ?? 0); i++) {
+    const caption = i === 2 ? null : `Post ${i}. Behind the scenes of this week in the studio, with a caption long enough to wrap onto a second line.`;
+    await db.query(
+      `INSERT INTO insight_posts (workspace_id, channel_id, platform, subject_key, kind, published_at, caption, permalink, last_seen_at)
+       VALUES ($1, $2, 'instagram', $3, $4, $5, $6, $7, $8)`,
+      [ws.workspace_id, channel.id, `post-${i}`, i % 2 ? "reel" : "carousel", new Date(now - i * DAY), caption, `https://www.instagram.com/p/e2e-${i}/`, fetched],
+    );
+    for (const [metric, value] of [["views", 1000 + i * 37], ["reach", 800 + i], ["likes", i === 1 ? 0 : i * 3], ["comments", i], ["shares", 2], ["total_interactions", i * 7]] as const) {
+      await db.query(
+        `INSERT INTO insight_observations (workspace_id, channel_id, platform, metric_key, level, subject_key, grain, period, metric_type,
+           window_start, window_end, boundary_basis, snapshot_day, fetched_at, scalar, response_state, transport, api_version,
+           definition_version, coverage_basis, query_key)
+         VALUES ($1, $2, 'instagram', $3, 'post', $4, 'snapshot', 'lifetime', 'media_lifetime', $5, $6, 'read_time', $7, $8, $9, 'available',
+           'facebook', 'v26.0', 'instagram-media-v1', 'lifetime', $10)`,
+        [ws.workspace_id, channel.id, metric, `post-${i}`, dayStart(providerDay(-1)), dayStart(providerDay(0)), providerDay(-1), fetched, String(value),
+          createHash("sha256").update(`e2e-post-${i}-${metric}`).digest("hex")],
+      );
+    }
   }
   return {
     channelId: channel.id,

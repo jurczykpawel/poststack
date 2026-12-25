@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 - API: `GET /api/v1/channels/{channelId}/insights/posts` lists the stored results of Instagram posts and Reels, newest first or sorted by one number (PRO, `stats:read`).
+- Insights: a "Posts" tab lists Instagram posts and Reels with their numbers since publishing, sortable by any of them, with a link to each post (PRO).
 
 ### Changed
 - YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.

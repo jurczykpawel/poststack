@@ -11,7 +11,7 @@ Insights is a **PRO** feature (the `insights` entitlement in the publishing area
 | Instagram **account** level, one metric: **Reach** per day | Stories, watch-time metrics |
 | Both Instagram logins (see below) | Audience demographics |
 | Dashboard screen, REST API, local history | Facebook Page insights, results for a period on YouTube, TikTok, LinkedIn, X |
-| Results of single posts and Reels (REST API only, see below) | A dashboard screen for them |
+| Results of single posts and Reels (**Posts** tab and REST API, see below) | |
 
 The Reach request follows the platform's published documentation; confirming it against a real account that has granted the additional permission is still pending, so treat the first numbers on your instance as the check. Connecting Facebook for Instagram does not give you Facebook Page statistics. A metric with the same name on another platform will not necessarily mean the same thing; the catalog the API returns states each metric's definition.
 
@@ -86,6 +86,8 @@ The same collection also reads recent posts and Reels, published up to **90 days
 
 - The numbers can lag up to **48 hours**, and `reach` is **estimated** by the platform.
 - A number the platform did not send is `null`, not `0`, and never replaces a value stored earlier.
+
+On the dashboard, **Insights → Posts** (shown for channels with post results) lists them: type, start of the caption, publish date, every number above and a link to the post. A missing number shows as "—". The list starts with the newest post and can be sorted by any number, 25 posts per page. The 7/30 day range does not apply here, because the numbers are totals since publishing. Opening the tab never calls the platform.
 
 ## Collection schedule and limits
 
