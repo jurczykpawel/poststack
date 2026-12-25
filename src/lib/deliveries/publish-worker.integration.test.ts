@@ -862,6 +862,24 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  it("a Facebook text post gets its first comment but no auto-Story", async () => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await igScenario({ defaultAutoStory: true, defaultFirstComment: "Link below" });
+    await db.update(schema.channels).set({ platform: "facebook" }).where(eq(schema.channels.id, channelId));
+    await db.update(schema.deliveries).set({ format: "text", payload: { format: "text", media: [], caption: "hi" } }).where(eq(schema.deliveries.id, postId));
+    const enqueue = await spyFirstCommentEnqueue();
+    const spy = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publish").mockResolvedValue({ providerHandle: "PAGE_1" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(await storyJob(postId)).toBeNull();
+      expect((firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>)?.payload as { postId: string }).postId).toBe("PAGE_1");
+    } finally {
+      spy.mockRestore();
+      enqueue.mockRestore();
+    }
+  });
+
   it("per-post autoStory=true overrides a channel default of off", async () => {
     if (!TEST_DB) return;
     const { postId } = await igScenario({ defaultAutoStory: false, autoStoryOverride: true });

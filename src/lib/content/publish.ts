@@ -360,9 +360,11 @@ export async function preparePublishRequest(
     };
   } else {
     // LIPUB1: no media file. Allowed only when the target provider advertises a text format that needs
-    // no media (LinkedIn / X / Threads); media-only platforms (IG/FB/YouTube/TikTok) still 422 here.
+    // no media; media-only platforms (IG/YouTube/TikTok) still 422 here. Facebook takes text alone, but
+    // a post typed as media has most likely lost its file.
     // The rest of the capability rules (incl. "caption required") are enforced downstream by validate().
-    if (!supportsTextOnly(post.platform)) throw new ApiError("invalid_request", "Post has no media to publish", 422);
+    const kind = format || content?.content_type?.trim().toLowerCase() || "text";
+    if (!supportsTextOnly(post.platform) || (post.platform === "facebook" && kind !== "text")) throw new ApiError("invalid_request", "Post has no media to publish", 422);
     request = {
       format: format ?? "text",
       media: [],

@@ -279,7 +279,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       const channel = await tx.query.channels.findFirst({ where: and(eq(channels.id, delivery.channel_id), eq(channels.workspace_id, workspaceId)) });
       await validateDeliveryRequest(payload, workspaceId, updated.platform, true, channel);
     } else {
-      const checked = validate(getProviderForPlatform(updated.platform), payload);
+      const checked = validate(getProviderForPlatform(updated.platform), payload, { platform: updated.platform });
       if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
     }
     await lockDeliveryMedia(tx, workspaceId, payload.media.map(m => m.mediaId), payload.options.coverUrl);
@@ -315,7 +315,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
     const [channel] = await tx.select({ platform: channels.platform }).from(channels)
       .where(and(eq(channels.id, delivery.channel_id), eq(channels.workspace_id, workspaceId)));
     const payload = { ...(delivery.payload as PublishRequest), caption: value || undefined };
-    const checked = validate(getProviderForPlatform(channel!.platform), payload);
+    const checked = validate(getProviderForPlatform(channel!.platform), payload, { platform: channel!.platform });
     if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
     await tx.update(deliveries).set({ payload, updated_at: new Date() })
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));

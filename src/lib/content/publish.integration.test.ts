@@ -6,6 +6,7 @@ const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
 let schema: typeof import("@/db/schema");
 let encryptTokens: typeof import("@/lib/crypto").encryptTokens;
+let editDeliveryText: typeof import("./service").editDeliveryText;
 let publishPost: typeof import("./publish").publishPost;
 type PublishPostDeps = import("./publish").PublishPostDeps;
 let seedWorkspace: typeof import("../../../tests/helpers/workspace").seedWorkspace;
@@ -23,6 +24,7 @@ beforeAll(async () => {
   schema = await import("@/db/schema");
   ({ encryptTokens } = await import("@/lib/crypto"));
   ({ publishPost } = await import("./publish"));
+  ({ editDeliveryText } = await import("./service"));
   ({ seedWorkspace } = await import("../../../tests/helpers/workspace"));
   WS = await seedWorkspace(db, schema, { slug: `publish-${Date.now()}` });
 
@@ -300,9 +302,49 @@ describe("publishPost — text-only, no media [LIPUB1]", () => {
     expect(called).toBe(false);
   });
 
-  it("still 422s a media-only platform (facebook) published without media", async () => {
+  async function typed(contentType: string) {
+    const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "T", content_type: contentType }).returning();
+    return c!.id;
+  }
+
+  it.each([undefined, "text"])("publishes a Facebook post without media as text (content type %s)", async (type) => {
     if (!TEST_DB) return;
-    const { channelId, postId } = await textFixtures("facebook");
+    const { channelId, postId } = await textFixtures("facebook", type ? { content_id: await typed(type) } : {});
+    const { delivery } = await publishPost({ postId, channelId, when: "now" }, WS, fakeRegister);
+    expect(delivery.format).toBe("text");
+    expect((delivery.payload as { media?: unknown[] }).media).toEqual([]);
+  });
+
+  it.each(["image", "photo", "post", "feed_post", "video", "reel", "short", "carousel", "story"])("422s a Facebook %s post without its file and creates no delivery", async (type) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await textFixtures("facebook", { content_id: await typed(type) });
+    await expect(publishPost({ postId, channelId, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422, message: "Post has no media to publish" });
+    expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
+  });
+
+  it("accepts a 5000 character caption on a Facebook photo and refuses it on Instagram", async () => {
+    if (!TEST_DB) return;
+    const long = { description: "a".repeat(5000), media_url: "https://cdn/photo.jpg" };
+    const fb = await textFixtures("facebook", long);
+    await expect(publishPost({ ...fb, when: "now" }, WS, fakeRegister)).resolves.toMatchObject({ delivery: { format: "feed_post" } });
+    const ig = await textFixtures("instagram", long);
+    await expect(publishPost({ ...ig, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422, message: "caption exceeds 2200 chars" });
+  });
+
+  it("lets a scheduled Facebook text post be reworded, past 2200 characters too", async () => {
+    if (!TEST_DB) return;
+    const linked = await textFixtures("facebook");
+    const { delivery } = await publishPost({ ...linked, when: "now" }, WS, fakeRegister);
+    await editDeliveryText(delivery.id, WS, "b".repeat(3000));
+    await db.update(schema.posts).set({ delivery_id: null }).where(eq(schema.posts.id, linked.postId));
+    await editDeliveryText(delivery.id, WS, "c".repeat(3000));
+    const row = await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, delivery.id) });
+    expect((row!.payload as { caption?: string }).caption).toBe("c".repeat(3000));
+  });
+
+  it("still 422s a media-only platform (instagram) published without media", async () => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await textFixtures("instagram");
     await expect(publishPost({ postId, channelId, when: "now" }, WS, fakeRegister)).rejects.toThrow(/no media to publish/);
   });
 

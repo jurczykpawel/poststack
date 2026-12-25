@@ -55,3 +55,48 @@ test("Compose allows a text-only Telegram post and blocks channels without text 
     await client.end();
   }
 });
+
+// Nothing is published: the post is only scheduled a year ahead and removed again.
+test("Compose schedules a Facebook text post with the Facebook limit", async ({ page }, testInfo) => {
+  const { errors } = watchConsole(page);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  let channelId = "";
+  try {
+    const { rows: [channel] } = await client.query("select id from channels where brand_key='e2e-brand' and platform='facebook' and deleted_at is null");
+    channelId = channel.id;
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/compose");
+      await page.getByRole("button", { name: "Brand", exact: true }).click();
+      await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+      await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
+      await page.getByRole("option", { name: "Text", exact: true }).click();
+      const others = page.locator(".target.on").filter({ hasNotText: "Facebook" });
+      while (await others.count()) await others.first().click();
+      await expect(page.locator(".target.on")).toHaveText(/Facebook/);
+      await page.getByLabel("Title (internal)").fill("Facebook text");
+      await page.getByPlaceholder("Write the caption every channel shares…").fill("News: https://example.com/a?b=1.");
+      const counter = page.locator(".cap-foot .compose-counter");
+      await expect(counter).toHaveText("32 / 20000");
+      await expect(page.locator(".pv-cap")).toHaveText("News: https://example.com/a?b=1.");
+      await expect(page.locator(".pv-media")).toBeHidden();
+      await expect(page.locator(".pv-foot .compose-counter")).toHaveText("32 / 20000");
+      await testInfo.attach(`facebook-text-${width}`, { body: await page.screenshot({ fullPage: true, path: `${process.env.E2E_SHOTS ?? testInfo.outputDir}/facebook-text-${width}.png` }), contentType: "image/png" });
+    }
+
+    await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
+    const at = new Date(Date.now() + 300 * 86_400_000).toISOString().slice(0, 16);
+    await page.locator("input[type='datetime-local']").fill(at);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect.poll(async () => (await client.query("select format from deliveries where channel_id=$1", [channelId])).rows).toEqual([{ format: "text" }]);
+    expect(errors).toEqual([]);
+  } finally {
+    const { rows } = await client.query("select d.id from deliveries d join posts p on p.delivery_id = d.id join content c on c.id = p.content_id where c.title='Facebook text'");
+    await client.query("delete from posts where content_id in (select id from content where title='Facebook text')");
+    await client.query("delete from content where title='Facebook text'");
+    await client.query("delete from deliveries where id = any($1)", [rows.map(r => r.id)]);
+    await client.end();
+  }
+});

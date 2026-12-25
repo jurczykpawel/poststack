@@ -218,6 +218,7 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   const aiDisclosureSent = await buildAiDisclosureSent(post.id, post.workspace_id, request);
   const sentAt = new Date();
   const autoStory = (request.autoStory ?? channel.default_auto_story)
+    && request.media.length > 0 // a text post has nothing to put in a Story
     && getProviderForPlatform(channel.platform).publishStory
     && await hasFeature("auto_story").catch(() => false);
   const storyKey = `auto-story:${post.id}`;
