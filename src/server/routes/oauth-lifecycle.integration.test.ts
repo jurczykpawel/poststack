@@ -245,8 +245,6 @@ it("checks the license and consent budgets before reading metadata", async () =>
   const url = `/oauth/authorize?${new URLSearchParams({ ...p.params, client_id: "https://client.example/budget.json" })}`;
   try {
     await licenseInstance("free");
-    expect((await app.request(url, { headers: { cookie } })).status).toBe(403);
-    await licenseInstance("pro");
     for (const [key, count] of [[`rl:oauth-consent-user:${USER}`, 30], ["rl:oauth-authorize:unknown", 60]] as const) {
       await db.delete(s.rateLimitCounters).where(like(s.rateLimitCounters.key, "rl:oauth-%"));
       await db.insert(s.rateLimitCounters).values({ key, count, window_start: new Date() });

@@ -349,3 +349,87 @@ describe.skipIf(!TEST_DB)("OAuth for /mcp (real app + Postgres)", () => {
     expect((await res.json()).error).toBe("invalid_grant");
   });
 });
+
+describe.skipIf(!TEST_DB)("OAuth sign-in on an instance without API access", () => {
+  const EXPLAIN = "Connecting apps needs API access, a PRO feature of this instance.";
+  const dropLicense = async () => { await db.delete(s.instanceLicense); gate.invalidateLicenseCache(); };
+  const get = (path: string) => app.request(path, { headers: { cookie } });
+  const returnLink = (page: string) => {
+    const href = page.match(/<a [^>]*href="([^"]+)"[^>]*>Return to the app<\/a>/)?.[1];
+    return href ? new URL(href.replace(/&amp;/g, "&")) : null;
+  };
+  /** Signs in while licensed (for the form fields), then removes the license and posts directly. */
+  async function directPost(clientId: string, over: Record<string, string> = {}) {
+    const { challenge } = verifierPair();
+    const page = await (await get(authorizeUrl(clientId, challenge))).text();
+    const hidden = Object.fromEntries([...page.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2].replace(/&amp;/g, "&")]));
+    await dropLicense();
+    return app.request("/oauth/authorize", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ ...hidden, access: "read", workspace_id: WS_A, decision: "approve", ...over }) });
+  }
+  const grants = () => db.select().from(s.oauthGrants);
+
+  it("explains and offers the way back to the app with access_denied and the state", async () => {
+    const { body } = await register();
+    await dropLicense();
+    const res = await get(authorizeUrl(body.client_id, verifierPair().challenge));
+    expect(res.status).toBe(403);
+    const page = await res.text();
+    expect(page).toContain(EXPLAIN);
+    const back = returnLink(page)!;
+    expect(back.origin + back.pathname).toBe(REDIRECT);
+    expect(Object.fromEntries(back.searchParams)).toEqual({ error: "access_denied", state: "st-1", iss: APP });
+  });
+
+  it("works without a state and encodes a state with special characters", async () => {
+    const { body } = await register();
+    await dropLicense();
+    const { challenge } = verifierPair();
+    const none = returnLink(await (await get(authorizeUrl(body.client_id, challenge, { state: "" }))).text())!;
+    expect(none.searchParams.has("state")).toBe(false);
+    const state = `a b&c="d"<e>#f%g+h`;
+    const page = await (await get(authorizeUrl(body.client_id, challenge, { state }))).text();
+    expect(page).not.toContain("<e>");
+    expect(returnLink(page)!.searchParams.get("state")).toBe(state);
+  });
+
+  it("never links or redirects for an unregistered address or an unknown client", async () => {
+    const { body } = await register();
+    await dropLicense();
+    const { challenge } = verifierPair();
+    for (const url of [authorizeUrl(body.client_id, challenge, { redirect_uri: "https://elsewhere.example/cb" }), authorizeUrl("unknown-client", challenge)]) {
+      const res = await get(url);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("location")).toBeNull();
+      const page = await res.text();
+      expect(page).not.toContain("Return to the app");
+      expect(page).not.toContain("elsewhere.example");
+    }
+  });
+
+  it("returns the usual protocol error to the client when PKCE is missing", async () => {
+    const { body } = await register();
+    await dropLicense();
+    const res = await get(authorizeUrl(body.client_id, "short"));
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("invalid_request");
+  });
+
+  it("a direct approval POST gets the same page and no code", async () => {
+    const { body } = await register();
+    const res = await directPost(body.client_id);
+    expect(res.status).toBe(403);
+    const page = await res.text();
+    expect(page).toContain(EXPLAIN);
+    expect(returnLink(page)!.searchParams.get("error")).toBe("access_denied");
+    expect(returnLink(page)!.searchParams.has("code")).toBe(false);
+    expect(await grants()).toEqual([]);
+  });
+
+  it("a direct POST with an unregistered address gets only the error page", async () => {
+    const { body } = await register();
+    const res = await directPost(body.client_id, { redirect_uri: "https://elsewhere.example/cb" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("Return to the app");
+    expect(await grants()).toEqual([]);
+  });
+});
