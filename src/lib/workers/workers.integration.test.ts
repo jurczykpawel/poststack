@@ -2584,6 +2584,143 @@ describe("alert triggers (real Postgres)", () => {
   });
 });
 
+describe("unclear send outcome", () => {
+  const timeout = () => Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+  const reset = () => Object.assign(new TypeError("socket closed"), { code: "ECONNRESET" });
+  let alerts: Array<{ type: string; detail?: string }>;
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    process.env.CHANNEL_ALERT_WEBHOOK_URL = "https://hooks.example/alert";
+    await db.execute(sql`delete from rate_limit_counters where key like 'alert:%'`);
+    alerts = [];
+    safeFetchWebhookMock.mockReset();
+    safeFetchWebhookMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      alerts.push(JSON.parse(init.body as string));
+      return new Response("ok", { status: 200 });
+    });
+  });
+  afterEach(() => { delete process.env.CHANNEL_ALERT_WEBHOOK_URL; });
+
+  const dm = { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" } };
+  const comment = { channelId: CH, workspaceId: WS, conversationId: CONV, contactId: CONTACT, commentId: "cmt-unclear", text: "hi", manualReplyAt: new Date().toISOString() };
+  const roads = [
+    ["manual message", "sendMessage", (key: string) => w.processOutgoingMessage({ ...dm, isManual: true, idempotencyKey: key } as never, helpers)],
+    ["manual comment", "sendComment", (key: string) => w.processOutgoingComment({ ...comment, idempotencyKey: key } as never, helpers)],
+    ["rule or sequence message", "sendMessage", (key: string) => w.processOutgoingMessage({ ...dm, idempotencyKey: key } as never, helpers)],
+    ["rule comment", "sendComment", (key: string) => w.processOutgoingComment({ channelId: CH, commentId: "cmt-unclear", text: "hi", idempotencyKey: key } as never, helpers)],
+    ["private reply", "sendPrivateReply", (key: string) => w.processOutgoingPrivateReply({ channelId: CH, conversationId: CONV, contactId: CONTACT, commentId: "cmt-unclear", text: "hi", idempotencyKey: key } as never, helpers)],
+    ["first comment", "commentOnPost", (key: string) => w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: key } as never, helpers)],
+  ] as const;
+
+  it.each(roads)("sends a %s once after a timeout or a reset and raises an alert", async (_name, method, run) => {
+    if (!TEST_DB) return;
+    for (const [i, error] of [timeout(), reset()].entries()) {
+      provider[method].mockClear();
+      provider[method].mockRejectedValueOnce(error);
+      await run(`unclear-${i}`);
+      await run(`unclear-${i}`);
+      expect(provider[method]).toHaveBeenCalledTimes(1);
+      const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, `unclear-${i}`) });
+      expect(row?.status).toBe("unknown");
+    }
+    expect(alerts.map((a) => a.type)).toEqual(["delivery_failed"]);
+    expect(alerts[0]!.detail).toContain("Delivery unknown");
+  });
+
+  it.each(["ECONNREFUSED", "ENOTFOUND"])("tries again when the request never left (%s)", async (code) => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValueOnce(Object.assign(new TypeError("fetch failed"), { code }));
+    const run = () => w.processOutgoingMessage({ ...dm, isManual: true, idempotencyKey: "not-sent" } as never, helpers);
+    await expect(run()).rejects.toThrow("fetch failed");
+    await run();
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the manual reply's entry waiting as the unclear one", async () => {
+    if (!TEST_DB) return;
+    const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+    provider.sendMessage.mockRejectedValueOnce(timeout());
+    await w.processOutgoingMessage({ ...dm, isManual: true, heldMessageId: entry!.id, idempotencyKey: "unclear-entry" } as never, helpers);
+    expect(await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { id: true, status: true } })).toEqual([{ id: entry!.id, status: "pending" }]);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "unclear-entry") });
+    expect([row?.status, (row?.payload as { heldMessageId?: string }).heldMessageId]).toEqual(["unknown", entry!.id]);
+  });
+
+  it("tells the integrator the first comment's outcome is unclear", async () => {
+    if (!TEST_DB) return;
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+    provider.commentOnPost.mockRejectedValueOnce(timeout());
+    await w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: `first-comment:${delivery!.id}` }, helpers);
+    const [event] = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
+    expect(event!.payload).toMatchObject({ firstComment: { status: "failed", reason: expect.stringContaining("Delivery unknown") } });
+  });
+
+  const row = (key: string) => db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+  const interrupted = (key: string) => db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {} });
+
+  it.each(roads)("raises the alert once for an interrupted %s", async (_name, method, run) => {
+    if (!TEST_DB) return;
+    await interrupted("cut");
+    await run("cut");
+    await run("cut");
+    expect(provider[method]).not.toHaveBeenCalled();
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "Delivery unknown: interrupted after dispatch"]]);
+  });
+
+  it("raises no alert for an interrupted approved draft", async () => {
+    if (!TEST_DB) return;
+    const key = "approval:eeeeeeee-0000-4000-8000-0000000000a1";
+    await interrupted(key);
+    await w.processOutgoingMessage({ ...dm, idempotencyKey: key } as never, helpers);
+    expect([(await row(key))?.status, alerts]).toEqual(["unknown", []]);
+  });
+
+  it("tells the integrator once that an interrupted first comment is unclear", async () => {
+    if (!TEST_DB) return;
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+    const key = `first-comment:${delivery!.id}`;
+    await interrupted(key);
+    const run = () => w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: key }, helpers);
+    await run();
+    await run();
+    const events = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
+    expect(events.map((e) => e.payload)).toMatchObject([{ firstComment: { status: "failed", reason: expect.stringContaining("Delivery unknown, check the post: ") } }]);
+  });
+
+  it.each(["a timeout", "an interruption"])("stops counting a held message as held after %s", async (how) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await w.processOutgoingMessage({ ...dm, idempotencyKey: "parked" } as never, helpers);
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    const replay = (await row("parked"))!.payload;
+    if (how === "a timeout") provider.sendMessage.mockRejectedValueOnce(timeout());
+    else await db.update(s.outboundDeliveries).set({ status: "sending" }).where(eq(s.outboundDeliveries.delivery_key, "parked"));
+    await w.processOutgoingMessage(replay as never, helpers);
+    expect((await row("parked"))?.status).toBe("unknown");
+    expect(await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true } })).toEqual([{ status: "pending" }]);
+    const { pruneWorkspaceMessages } = await import("@/lib/retention");
+    expect((await pruneWorkspaceMessages(WS, 1, new Date(Date.now() + 100 * 86_400_000))).deletedMessages).toBe(1);
+  });
+
+  it.each([
+    ["queued message", "sendMessage", () => w.processOutgoingMessage({ ...dm, isManual: true, heldMessageId: "eeeeeeee-0000-4000-8000-0000000000e1", idempotencyKey: "gone" } as never, helpers)],
+    ["rule message", "sendMessage", () => w.processOutgoingMessage({ ...dm, idempotencyKey: "gone" } as never, helpers)],
+    ["manual comment", "sendComment", () => w.processOutgoingComment({ ...comment, idempotencyKey: "gone" } as never, helpers)],
+    ["private reply", "sendPrivateReply", () => w.processOutgoingPrivateReply({ channelId: CH, conversationId: CONV, contactId: CONTACT, commentId: "cmt-unclear", text: "hi", idempotencyKey: "gone" } as never, helpers)],
+  ] as const)("records a %s as sent when its conversation is removed during the send", async (_name, method, run) => {
+    if (!TEST_DB) return;
+    provider[method].mockImplementationOnce(async () => {
+      await db.delete(s.conversations).where(eq(s.conversations.id, CONV));
+      return { platformMessageId: "GONE" };
+    });
+    await run();
+    expect((await row("gone"))?.status).toBe("sent");
+    expect(await db.$count(s.messages, eq(s.messages.platform_message_id, "GONE"))).toBe(0);
+  });
+});
+
 describe("incoming-echo worker (THREADSYNC1)", () => {
   it("records a page-sent echo as an outbound message in the thread, idempotently", async () => {
     if (!TEST_DB) return;
@@ -2622,7 +2759,7 @@ describe("a queued reply and the platform's own copy of it", () => {
     const common = { channelId: CH, contactId: CONTACT, conversationId: CONV, heldMessageId: entry!.id, idempotencyKey: "d-copy", manualReplyAt: new Date().toISOString() };
     return {
       id: entry!.id,
-      dm: () => w.processOutgoingMessage({ ...common, recipientPlatformId: PSID, content: { text: "hi" }, isManual: true } as never, helpers),
+      dm: (manualReplyAt = common.manualReplyAt) => w.processOutgoingMessage({ ...common, manualReplyAt, recipientPlatformId: PSID, content: { text: "hi" }, isManual: true } as never, helpers),
       comment: () => w.processOutgoingComment({ ...common, workspaceId: WS, commentId: "cmt-copy", text: "hi" } as never, helpers),
     };
   }
@@ -2688,13 +2825,62 @@ describe("a queued reply and the platform's own copy of it", () => {
     expect((await thread()).map((m) => [m.status, m.created_at])).toEqual([["sent", created]]);
   });
 
-  it("finishes the delivery when the entry was removed meanwhile", async () => {
+  it.each([["dm", "PMID-1"], ["comment", "CMT-PMID"]] as const)("shows the reply as one sent entry when its queued entry was removed meanwhile (%s)", async (kind, mid) => {
     if (!TEST_DB) return;
     const reply = await queued();
     await db.delete(s.messages).where(eq(s.messages.id, reply.id));
-    await reply.dm();
-    expect(await thread()).toEqual([]);
+    await reply[kind]();
+    expect((await thread()).map((m) => [m.direction, m.text, m.status, m.platform_message_id])).toEqual([["outbound", "hi", "sent", mid]]);
     expect(await ledger()).toBe("sent");
+  });
+
+  it("keeps one sent entry when the removed entry's copy is already stored", async () => {
+    if (!TEST_DB) return;
+    const reply = await queued();
+    await db.delete(s.messages).where(eq(s.messages.id, reply.id));
+    await db.insert(s.messages).values(copy("PMID-1"));
+    await reply.dm();
+    expect((await thread()).map((m) => [m.status, m.platform_message_id])).toEqual([["sent", "PMID-1"]]);
+    expect(await ledger()).toBe("sent");
+  });
+
+  it.each([["first", false], ["parallel", false], ["first", true]] as const)("leaves Needs reply when the entry was removed and the copy came %s (newer customer message: %s)", async (order, newer) => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ needs_manual_reply: true, last_message_at: minutesAgo(10), last_inbound_at: minutesAgo(10) }).where(eq(s.conversations.id, CONV));
+    const reply = await queued();
+    await db.delete(s.messages).where(eq(s.messages.id, reply.id));
+    let storing: Promise<void> | undefined;
+    provider.sendMessage.mockImplementationOnce(async () => {
+      if (order === "first") await w.processIncomingEcho({ platform: "facebook", pageId: PAGE, recipientId: PSID, mid: "PMID-1", text: "hi", timestamp: ts() + 5 } as never, helpers);
+      else await new Promise<void>((inserted) => {
+        storing = db.transaction(async (tx) => {
+          await tx.insert(s.messages).values(copy("PMID-1"));
+          await tx.update(s.conversations).set({ last_message_at: new Date(Date.now() + 5000) }).where(eq(s.conversations.id, CONV));
+          inserted();
+          await new Promise((r) => setTimeout(r, 300));
+        });
+      });
+      if (newer) await w.processIncomingMessage({ platform: "facebook", pageId: PAGE, senderId: PSID, recipientId: PAGE, mid: "newer", text: "wait", timestamp: ts() + 10 } as never, helpers);
+      return { platformMessageId: "PMID-1" };
+    });
+    await reply.dm(minutesAgo(10).toISOString());
+    await storing;
+    expect((await thread()).filter((m) => m.direction === "outbound").map((m) => m.status)).toEqual(["sent"]);
+    expect((await db.query.conversations.findFirst({ where: eq(s.conversations.id, CONV) }))!.needs_manual_reply).toBe(newer);
+  });
+
+  it.each([[false, false], [true, true]])("after the copy arrived first, a newer customer message (%s) decides Needs reply", async (newer, expected) => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ needs_manual_reply: true, last_message_at: minutesAgo(10), last_inbound_at: minutesAgo(10) }).where(eq(s.conversations.id, CONV));
+    const reply = await queued();
+    provider.sendMessage.mockImplementationOnce(async () => {
+      await w.processIncomingEcho({ platform: "facebook", pageId: PAGE, recipientId: PSID, mid: "PMID-1", text: "hi", timestamp: ts() + 5 } as never, helpers);
+      if (newer) await w.processIncomingMessage({ platform: "facebook", pageId: PAGE, senderId: PSID, recipientId: PAGE, mid: "newer", text: "wait", timestamp: ts() + 10 } as never, helpers);
+      return { platformMessageId: "PMID-1" };
+    });
+    await reply.dm(minutesAgo(10).toISOString());
+    const conversation = await db.query.conversations.findFirst({ where: eq(s.conversations.id, CONV) });
+    expect(conversation!.needs_manual_reply).toBe(expected);
   });
 });
 

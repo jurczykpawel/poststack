@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { outboundDeliveries } from "@/db/schema";
+import { channels, outboundDeliveries } from "@/db/schema";
 import { emitPostEvent } from "@/lib/deliveries/post-events";
 import { redactSecrets } from "@/lib/redact";
 import type { JobHelpers } from "graphile-worker";
@@ -26,14 +26,16 @@ export async function processOutgoingFirstComment(
 
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
   const publishDeliveryId = deliveryKey.startsWith("first-comment:") ? deliveryKey.slice("first-comment:".length) : null;
-  let workspaceId: string | undefined;
+  // Known before the send: an interrupted job reports without reaching it.
+  const workspaceId = (await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }))?.workspace_id;
   const notifyFailure = async () => {
     if (!publishDeliveryId || !workspaceId) return;
     const ledger = await db.query.outboundDeliveries.findFirst({ where: and(
       eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, workspaceId),
     ) });
-    if (ledger && ["failed", "expired"].includes(ledger.status)) await emitPostEvent(workspaceId, "post.first_comment", publishDeliveryId, {
-      providerHandle: postId, firstComment: { status: "failed", commentId: null, reason: redactSecrets(ledger.last_error ?? "Comment failed") },
+    const unclear = ledger?.status === "unknown" ? "Delivery unknown, check the post: " : "";
+    if (ledger && ["failed", "expired", "unknown"].includes(ledger.status)) await emitPostEvent(workspaceId, "post.first_comment", publishDeliveryId, {
+      providerHandle: postId, firstComment: { status: "failed", commentId: null, reason: unclear + redactSecrets(ledger.last_error ?? "Comment failed") },
     });
   };
   try {
@@ -44,7 +46,6 @@ export async function processOutgoingFirstComment(
       payload: payload as unknown as Record<string, unknown>,
       helpers,
       send: async (channel: DeliveryChannel) => {
-        workspaceId = channel.workspace_id;
         const tokens = decryptChannelToken(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
         const provider = getProvider(channel.platform);
         if (!provider.commentOnPost) {
@@ -60,7 +61,7 @@ export async function processOutgoingFirstComment(
         }, tx);
       },
     });
-    if (result === "dropped_policy") await notifyFailure();
+    if (result === "dropped_policy" || result === "skipped_unknown") await notifyFailure();
   } catch (err) {
     // Transient attempts will retry; notify only when the queue has exhausted its budget.
     if ((helpers.job?.attempts ?? 1) >= (helpers.job?.max_attempts ?? 8)) await notifyFailure();

@@ -10,10 +10,15 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- When the platform does not confirm a send in time or the connection drops, it is not repeated automatically: the delivery shows as unknown and you decide whether to send again. This also covers a send cut off by a restart: you get the delivery alert, and unclear replies count as failed on Overview.
+- A reply sent again after its conversation entry was removed now appears in the conversation.
+- A conversation leaves "Needs reply" when the platform's copy of your reply arrives first.
 - Inbox: a reply you send now appears in the conversation right away as "Sending…" and turns into the sent, held or not delivered message, instead of showing up only after the platform answers.
 - MCP sign-in: an app that sends an optional setting such as `scope` with no value can now connect.
 - Content: when there is nothing to publish, the message now also covers posts that are already scheduled.
 - Content: a post whose channel was removed no longer offers "Reschedule", and the page says why.
+- Queue: a post whose channel was removed no longer offers editing its text, and the API answers that the channel was removed.
+- Content: rescheduling a whole content item at the same moment as one of its posts now answers both requests.
 
 ## [0.27.23] - 2026-12-25
 

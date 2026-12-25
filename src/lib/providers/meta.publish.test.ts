@@ -417,6 +417,24 @@ describe("meta.publishStory (STORY1)", () => {
     expect(story?.body).toContain(`photo_id=${REC.fbStoryPhotoId}`);
   });
 
+  it.each([
+    ["instagram", "image", "/IGID/media", true], ["instagram", "image", "?fields=status_code", true], ["instagram", "image", "/media_publish", false],
+    ["facebook_page", "image", "/photos", true], ["facebook_page", "image", "/photo_stories", false],
+    ["facebook_page", "video", "upload_phase=start", true], ["facebook_page", "video", "upload_phase=finish", false],
+  ] as const)("marks a dropped connection on %s %s at %s as not yet published: %s", async (subKind, mediaKind, failAt, beforePublish) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(failAt) && !(failAt === "/IGID/media" && url.includes("media_publish"))) throw Object.assign(new TypeError("socket closed"), { code: "ECONNRESET" });
+      if (url.includes("upload_phase=start")) return Response.json({ video_id: "1", upload_url: "https://rupload.facebook.com/x" });
+      if (url.includes("?fields=status")) return Response.json({ status_code: "FINISHED", status: { video_status: "ready", uploading_phase: { status: "complete" }, processing_phase: { status: "complete" } } });
+      return Response.json({ id: "1", success: true });
+    }));
+    const error = await metaProvider.publishStory!({ tokens, accountId: "IGID", mediaUrl: "https://cdn/x", mediaKind, channelMetadata: { subKind } }).catch((e) => e);
+    const { isAmbiguousSendError } = await import("@/lib/platforms/errors");
+    expect(error).toMatchObject({ code: "ECONNRESET" });
+    expect(isAmbiguousSendError(error)).toBe(!beforePublish);
+  });
+
   it("IG: surfaces a container ERROR as a permanent failure", async () => {
     vi.stubGlobal(
       "fetch",

@@ -6,6 +6,7 @@ import {
   type SentMessage,
 } from "./base";
 import type { Capability } from "@/lib/channels/capabilities";
+import { beforeSend } from "./errors";
 import { insertCommentReply, insertCommentThread, refreshGoogleAccessToken } from "@/lib/youtube/client";
 
 /**
@@ -82,7 +83,7 @@ export class YouTubeProvider extends SocialProvider {
     if (typeof tokens.access_token === "string" && tokens.access_token && expiresAt > now + 60) {
       return tokens.access_token;
     }
-    const refreshed = await this.refreshToken(tokens);
+    const refreshed = await beforeSend(this.refreshToken(tokens));
     return refreshed.access_token;
   }
 }

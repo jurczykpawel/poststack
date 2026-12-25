@@ -183,7 +183,8 @@ export class TelegramProvider extends SocialProvider {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: { message_id: number }; description?: string; error_code?: number };
+    // An accepted send whose answer breaks off stays a network error, so it is not simply repeated.
+    const body = (await res.json().catch((error) => { if (res.ok) throw error; return {}; })) as { ok?: boolean; result?: { message_id: number }; description?: string; error_code?: number };
     if (!res.ok || !body.ok || !body.result) {
       // A revoked/regenerated bot token (401) is a re-auth case — type it so the delivery state
       // machine parks + flags the channel needs_reauth instead of retrying to dead-letter.

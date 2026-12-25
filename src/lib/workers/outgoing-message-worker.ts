@@ -1,7 +1,7 @@
 import type { JobHelpers } from "graphile-worker";
 import type { OutgoingMessageJob } from "@/lib/queue/types";
 import { truncateCodePoints } from "@/lib/text";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, type AnyColumn } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, conversations, contacts } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
@@ -9,7 +9,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { markEntrySent, runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
+import { markEntrySent, runDelivery, recordFailedReply, threadExists, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -154,9 +154,13 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
       return { platformMessageId: sent.platformMessageId };
     },
     onSent: async (tx, platformMessageId) => {
+      // A stored copy of this reply has moved last_message_at already; then only a customer message counts.
+      let newerSince: AnyColumn = conversations.last_message_at;
       if (heldMessageId) {
-        await markEntrySent(tx, heldMessageId, conversationId, platformMessageId);
-      } else {
+        const { copyWasStored } = await markEntrySent(tx, heldMessageId, conversationId, platformMessageId,
+          { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null });
+        if (copyWasStored) newerSince = conversations.last_inbound_at;
+      } else if (await threadExists(tx, conversationId)) {
         await tx.insert(messages).values({
           conversation_id: conversationId,
           direction: "outbound",
@@ -173,7 +177,7 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
       await tx
         .update(conversations)
         .set({
-          ...(payload.manualReplyAt ? { needs_manual_reply: sql`CASE WHEN date_trunc('milliseconds', ${conversations.last_message_at}) > ${payload.manualReplyAt}::timestamptz THEN ${conversations.needs_manual_reply} ELSE false END` } : {}),
+          ...(payload.manualReplyAt ? { needs_manual_reply: sql`CASE WHEN date_trunc('milliseconds', ${newerSince}) > ${payload.manualReplyAt}::timestamptz THEN ${conversations.needs_manual_reply} ELSE false END` } : {}),
           last_message_at: new Date(),
           last_message_preview: content.text ? truncateCodePoints(content.text, 255) : null,
           ...(armCapture ? { awaiting_capture: armCapture } : {}),

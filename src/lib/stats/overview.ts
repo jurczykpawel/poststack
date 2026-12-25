@@ -71,6 +71,7 @@ export async function loadOverview(
       total: count(),
       sent: isStatus("sent"),
       failed: sql<number>`count(*) filter (where ${outboundDeliveries.status} = 'failed'
+        or (${outboundDeliveries.status} = 'unknown' and ${outboundDeliveries.delivery_key} not like ${APPROVAL_DELIVERY_PREFIX + "%"})
         or (${outboundDeliveries.status} = 'expired' and ${outboundDeliveries.delivery_key} like ${APPROVAL_DELIVERY_PREFIX + "%"}))`,
       held: isStatus("held"),
       today: sql<number>`count(*) filter (where ${outboundDeliveries.status} = 'sent' and ${today})`,

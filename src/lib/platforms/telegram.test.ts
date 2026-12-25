@@ -64,6 +64,13 @@ describe("TelegramProvider", () => {
 
   // A non-auth, non-permanent failure (unknown 400 / transient) stays a generic retryable error.
   // (Was "chat not found" — now classified permanent, see the test below.)
+  it("sendMessage keeps the network error when an accepted answer cannot be read", async () => {
+    globalThis.fetch = vi.fn(async () => new Response(new ReadableStream({
+      start: (c) => c.error(Object.assign(new TypeError("socket closed"), { code: "ECONNRESET" })),
+    }))) as typeof fetch;
+    await expect(new TelegramProvider().sendMessage({ access_token: "t" }, "1", { text: "x" })).rejects.toMatchObject({ code: "ECONNRESET" });
+  });
+
   it("sendMessage throws a generic (transient) error on an unknown non-auth Telegram failure", async () => {
     mockFetch(() => ({ status: 400, body: { ok: false, description: "Bad Request: an unexpected transient glitch" } }));
     const tg = new TelegramProvider();

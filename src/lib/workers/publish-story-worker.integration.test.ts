@@ -179,6 +179,28 @@ describe("publish-story worker (STORY1)", () => {
     expect(sent).toMatchObject({ status: "sent", platform_message_id: "S1", payload: { storyClipHandles: ["S1", "S2", "S3"] } });
   });
 
+  it("publishes a Story once when its outcome is unclear", async () => {
+    const { channelId, deliveryId } = await seed();
+    fakeRenderer();
+    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockRejectedValue(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    await processPublishStory(args, helpers);
+    await processPublishStory(args, helpers);
+    expect(pub).toHaveBeenCalledTimes(1);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(row?.status).toBe("unknown");
+  });
+
+  it("tries again when preparing the Story media times out", async () => {
+    const { channelId, deliveryId } = await seed();
+    prepareStoryMedia.mockRejectedValueOnce(Object.assign(new Error("download timed out"), { name: "TimeoutError" }));
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    await expect(processPublishStory(args, helpers)).rejects.toThrow("download timed out");
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(row?.status).toBe("failed");
+  });
+
   it("records the card fallback reason and respects the post mode", async () => {
     const { channelId, deliveryId } = await seed();
     await db.update(schema.deliveries).set({ payload: { format: "video", media: [], autoStoryMode: "media" } }).where(eq(schema.deliveries.id, deliveryId));

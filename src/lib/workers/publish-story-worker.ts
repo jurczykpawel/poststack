@@ -12,6 +12,7 @@ import { prepareStoryMedia, resolveAutoStoryMode } from "@/lib/stories/media";
 import { publishClips } from "@/lib/stories/segments";
 import { getStorage } from "@/lib/storage";
 import { getStoryRenderer } from "@/lib/stories";
+import { beforeSend } from "@/lib/platforms/errors";
 import { runDelivery, type DeliveryChannel } from "./delivery";
 
 export async function processPublishStory(payload: PublishStoryJob, helpers: JobHelpers): Promise<void> {
@@ -50,7 +51,7 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
       const publishStory = provider.publishStory.bind(provider);
 
       const mode = resolveAutoStoryMode(request.autoStoryMode, channel.default_auto_story_mode);
-      const selected = await prepareStoryMedia(request, workspaceId, channel.platform, mode, `stories/${deliveryId}`);
+      const selected = await beforeSend(prepareStoryMedia(request, workspaceId, channel.platform, mode, `stories/${deliveryId}`));
       if (selected.fallbackReason) {
         await db.update(outboundDeliveries).set({ payload: mergePayload({ storyFallbackReason: selected.fallbackReason }) }).where(ledgerWhere);
         helpers.logger.info(`auto-story card fallback delivery=${deliveryId} reason=${selected.fallbackReason}`);
@@ -73,16 +74,16 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
             columns: { language: true },
           }) : undefined;
         const language = post?.language?.trim() || source?.language?.trim() || "en";
-        const bytes = await getStoryRenderer().render(
+        const bytes = await beforeSend(getStoryRenderer().render(
           { caption, accountName, thumbnail: selected.thumbnail, language, format: request.format },
           { template: brand?.story_template ?? undefined, accent: brand?.accent ?? undefined, brandName: brand?.name ?? accountName },
-        );
+        ));
 
         // Upload the fresh card to public storage (deterministic key → idempotent re-render on retry).
         // The platform pulls the Story image from this public URL.
         const storage = getStorage();
         const key = `stories/${deliveryId}.jpg`;
-        await storage.putBytes(key, bytes, "image/jpeg", { sourceDelivery: deliveryId });
+        await beforeSend(storage.putBytes(key, bytes, "image/jpeg", { sourceDelivery: deliveryId }));
         mediaUrls = [storage.publicUrl(key)];
       }
 
