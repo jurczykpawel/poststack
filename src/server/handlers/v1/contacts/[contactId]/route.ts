@@ -156,6 +156,13 @@ export async function PATCH(
   return ok(updated);
 }
 
+// The person's id in a queued inbound job. The field depends on the task: in other tasks the same
+// field names the page or the sender, so it must not match there.
+const queuedPersonId = sql`payload->>(select case identifier
+  when 'incoming-message' then 'senderId' when 'incoming-comment' then 'senderId' when 'incoming-reaction' then 'senderId'
+  when 'incoming-echo' then 'recipientId' when 'incoming-receipt' then 'userId' when 'incoming-post-reaction' then 'reactorId'
+  end from graphile_worker._private_tasks t where t.id = task_id)`;
+
 // DELETE /api/v1/contacts/:id — erase a contact and all their data (GDPR).
 export async function DELETE(
   request: Request,
@@ -191,9 +198,9 @@ export async function DELETE(
     }
     // Queued/dead-letter graphile jobs carry the contact's PSID + message text in their
     // payload and aren't reached by any table cascade or TTL prune — scrub them by the
-    // contact id (outbound jobs) and by sender + channel (inbound jobs). A job without a
+    // contact id (outbound jobs) and by person + channel (inbound jobs). A job without a
     // channelId names the page only: it stays when another active channel now receives that page.
-    const inbound = contact.contact_channels.map((cc) => sql`(payload->>'senderId' = ${cc.platform_sender_id}
+    const inbound = contact.contact_channels.map((cc) => sql`(${queuedPersonId} = ${cc.platform_sender_id}
       and (payload->>'channelId' = ${cc.channel_id} or (payload->>'channelId' is null
         and payload->>'platform' = ${cc.channel.platform} and payload->>'pageId' = ${cc.channel.platform_id}
         and not exists (select 1 from channels c where c.id <> ${cc.channel_id} and c.status <> 'disabled'
@@ -219,7 +226,7 @@ export async function DELETE(
     // approvals, broadcast recipients and outbound_deliveries (via foreign keys).
     // workspace_id alongside the PK keeps the erase tenant-scoped.
     await tx.delete(contacts).where(and(eq(contacts.id, contactId), eq(contacts.workspace_id, auth.workspaceId)));
-    await emitEvent(tx, auth.workspaceId, "contact.erased", { type: "contact", id: contactId }, {
+    await emitEvent(tx, auth.workspaceId, "contact.erased", { type: "contact", id: locked.id }, {
       workspaceId: auth.workspaceId,
       channels: contact.contact_channels.map((cc) => ({
         channelId: cc.channel_id,
@@ -227,7 +234,7 @@ export async function DELETE(
         platformSenderId: cc.platform_sender_id,
       })),
     });
-    return true;
+    return locked.id;
   });
   if (!erased) return ApiErrors.notFound("Contact");
 
@@ -236,7 +243,7 @@ export async function DELETE(
     actor: actorFromAuth(auth),
     action: AuditAction.ContactErased,
     targetType: "contact",
-    targetId: contactId,
+    targetId: erased,
   });
 
   return noContent();
