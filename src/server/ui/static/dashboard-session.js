@@ -16,49 +16,70 @@
     url.searchParams.set("ps_account", account());
     return url.pathname + url.search + url.hash;
   }
-  function refuse() {
-    var dialog = document.getElementById("ps-account-changed");
+  var notices = {
+    account: ["X-PS-Account-Changed", "Different account signed in", "A different account is now signed in in this browser. Nothing was saved.",
+      "Reload page", function () { window.location.replace(window.location.pathname + window.location.search); }],
+    session: ["X-PS-Session-Expired", "Your session has expired", "Nothing was saved. Sign in again in a new tab, then come back and save.",
+      "Sign in", function (dialog) { dialog.close(); window.open("/login", "_blank", "noopener"); }],
+  };
+  function show(kind) {
+    var notice = notices[kind], id = "ps-refused-" + kind, dialog = document.getElementById(id);
     if (!dialog) {
       dialog = document.createElement("dialog");
-      dialog.id = "ps-account-changed";
+      dialog.id = id;
       dialog.className = "confirm-overlay";
       dialog.setAttribute("role", "alertdialog");
-      dialog.setAttribute("aria-labelledby", "ps-account-title");
-      dialog.setAttribute("aria-describedby", "ps-account-body");
-      dialog.innerHTML = '<div class="confirm-card"><h2 class="confirm-title" id="ps-account-title">Different account signed in</h2>' +
-        '<p class="confirm-body" id="ps-account-body">A different account is now signed in in this browser. Nothing was saved.</p>' +
+      dialog.setAttribute("aria-labelledby", id + "-title");
+      dialog.setAttribute("aria-describedby", id + "-body");
+      dialog.innerHTML = '<div class="confirm-card"><h2 class="confirm-title" id="' + id + '-title">' + notice[1] + '</h2>' +
+        '<p class="confirm-body" id="' + id + '-body">' + notice[2] + '</p>' +
         '<div class="confirm-acts"><button type="button" class="btn btn-ghost btn-md">Close</button>' +
-        '<button type="button" class="btn btn-primary btn-md" autofocus>Reload page</button></div></div>';
+        '<button type="button" class="btn btn-primary btn-md" autofocus>' + notice[3] + '</button></div></div>';
       var buttons = dialog.querySelectorAll("button");
       buttons[0].onclick = function () { dialog.close(); };
-      buttons[1].onclick = function () { window.location.replace(window.location.pathname + window.location.search); };
+      buttons[1].onclick = function () { notice[4](dialog); };
       document.body.append(dialog);
     }
     if (!dialog.open) dialog.showModal();
   }
-  window.fetch = async function (input, init) {
+  // Which notice, if any, the server's answer asks for.
+  function refusal(header) { return Object.keys(notices).find(function (kind) { return header(notices[kind][0]); }); }
+  async function request(input, init) {
     var method = init?.method || input?.method || "GET";
     if (!/^(get|head)$/i.test(method) && account() && new window.URL(input.url || input, window.location.href).origin === window.location.origin) {
       var headers = new window.Headers(init?.headers || input.headers);
       headers.set("X-PS-Account", account());
       init = Object.assign({}, init, { headers: headers });
     }
-    var response = await send.call(window, input, init);
-    if (response.headers.get("X-PS-Account-Changed")) refuse();
+    return send.call(window, input, init);
+  }
+  window.fetch = async function (input, init) {
+    var response = await request(input, init);
+    var kind = refusal(function (name) { return response.headers.get(name); });
+    if (kind) show(kind);
     return response;
   };
   // A navigation would lose what was typed, so ask first; offline it goes ahead and fails as before.
-  function ifSameAccount(proceed, refused) {
-    window.fetch("/session/check", { method: "POST" })
-      .then(function (r) { if (r.headers.get("X-PS-Account-Changed")) refused?.(); else proceed(); }, proceed);
+  // A clicked link with no session goes ahead too, to the sign-in page.
+  function ifSameAccount(proceed, refused, link) {
+    request("/session/check", { method: "POST" }).then(function (r) {
+      var kind = refusal(function (name) { return r.headers.get(name); });
+      if (!kind || (link && kind === "session")) return proceed();
+      show(kind);
+      refused?.();
+    }, proceed);
   }
   window.addEventListener("htmx:configRequest", function (event) {
     if (event.detail.verb !== "get" && account()) event.detail.headers["X-PS-Account"] = account();
   });
   window.addEventListener("htmx:beforeOnLoad", function (event) {
-    if (!event.detail.xhr.getResponseHeader("X-PS-Account-Changed")) return;
-    event.preventDefault();
-    refuse();
+    var xhr = event.detail.xhr, config = event.detail.requestConfig;
+    var kind = refusal(function (name) { return xhr.getResponseHeader(name); });
+    // A refresh nobody asked for must not take the page, and what is typed in it, to the sign-in page.
+    var background = config?.verb === "get" && !/^(click|submit|change|input)$/.test(config.triggeringEvent?.type) &&
+      xhr.getResponseHeader("HX-Redirect") === "/login";
+    if (kind || background) event.preventDefault();
+    if (kind) show(kind);
   });
   // Plain forms. htmx and cancelled submits have already prevented the event by now.
   window.addEventListener("submit", function (event) {
@@ -82,7 +103,7 @@
       link.setAttribute("href", withAccount(link.getAttribute("href")));
       if (type !== "click" || event.button || event.metaKey || event.ctrlKey || event.shiftKey || link.target) return;
       event.preventDefault();
-      ifSameAccount(function () { window.location.assign(link.href); });
+      ifSameAccount(function () { window.location.assign(link.href); }, undefined, true);
     });
   });
 })();

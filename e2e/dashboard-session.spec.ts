@@ -221,3 +221,141 @@ test("a tab opened under another account saves nothing and offers a reload", asy
     await db.end();
   }
 });
+
+test.describe("an expired session", () => {
+  const notice = (page: Page) => page.getByRole("alertdialog", { name: "Your session has expired" });
+  async function expectNotice(page: Page) {
+    await expect(notice(page)).toContainText("Nothing was saved. Sign in again in a new tab, then come back and save.");
+  }
+  async function signIn(page: Page, db: Client) {
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    expect((await page.request.post("/api/auth/login", { data: { email: "admin@e2e.test", password: "e2e-password-123" } })).status()).toBe(200);
+  }
+  const count = async (db: Client, sql: string) => Number((await db.query(sql)).rows[0].count);
+  let db: Client;
+  test.beforeEach(async ({ page, context }) => {
+    db = new Client({ connectionString: E2E_DATABASE_URL });
+    await db.connect();
+    // A session of its own: signing out in an earlier test ends the saved one.
+    await context.clearCookies();
+    await signIn(page, db);
+    await setPro(page.request);
+  });
+  test.afterEach(async () => {
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    await db.end();
+  });
+
+  test("keeps the open conversation and the typed reply until the same account signs in again", async ({ page, context }) => {
+    test.setTimeout(60_000);
+    const key = `expired-${crypto.randomUUID()}`;
+    const { rows: [ws] } = await db.query("SELECT workspace_id AS id FROM workspace_members WHERE user_id = (SELECT id FROM users WHERE email = 'admin@e2e.test')");
+    const channelId = (await db.query("INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status) VALUES ($1, 'facebook', $2, $2, 'x', 's', 'active') RETURNING id", [ws.id, key])).rows[0].id;
+    try {
+      const contactId = (await db.query("INSERT INTO contacts (workspace_id, display_name) VALUES ($1, $2) RETURNING id", [ws.id, key])).rows[0].id;
+      await db.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [contactId, channelId, key]);
+      const cv = (await db.query("INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, last_message_at, last_inbound_at) VALUES ($1, $2, $3, 'facebook', now(), now()) RETURNING id", [ws.id, channelId, contactId])).rows[0].id;
+      await db.query("INSERT INTO messages (conversation_id, direction, platform_message_id, text) VALUES ($1, 'inbound', $2, 'Hello')", [cv, key]);
+      const sent = () => count(db, `SELECT count(*) FROM messages WHERE conversation_id = '${cv}' AND direction = 'outbound'`);
+      await page.goto(`/inbox?open=${cv}`);
+      const reply = page.locator("#thread textarea");
+      const send = page.locator("#thread .reply-bar button[type=submit]");
+      await reply.fill("Half written reply");
+      await context.clearCookies();
+      const polled = () => page.waitForResponse((r) => r.url().includes(`/inbox/${cv}/messages`), { timeout: 8_000 });
+      await polled();
+      await polled();
+      await expect(page).toHaveURL(new RegExp(`open=${cv}`));
+      await expect(reply).toHaveValue("Half written reply");
+      await expect(page.locator("#thread-msgs")).toContainText("Hello");
+      await expect(notice(page)).toHaveCount(0);
+      await send.click();
+      await expectNotice(page);
+      await expect(reply).toHaveValue("Half written reply");
+      expect(await sent()).toBe(0);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.screenshot({ path: test.info().outputPath(`expired-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const opened = context.waitForEvent("page");
+      await notice(page).getByRole("button", { name: "Sign in" }).click();
+      const loginTab = await opened;
+      await expect(loginTab).toHaveURL(/\/login$/);
+      await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+      await loginTab.locator('[name="email"]').fill("admin@e2e.test");
+      await loginTab.locator('[name="password"]').fill("e2e-password-123");
+      await loginTab.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(loginTab).toHaveURL(/\/inbox$/);
+      await loginTab.close();
+      await send.click();
+      await expect.poll(sent).toBe(1);
+    } finally {
+      await db.query("DELETE FROM channels WHERE id = $1", [channelId]);
+      await db.query("DELETE FROM contacts WHERE display_name = $1", [key]);
+    }
+  });
+
+  test("keeps the Add brand sheet", async ({ page, context }) => {
+    const brands = () => count(db, "SELECT count(*) FROM brands WHERE key = 'expired-brand'");
+    try {
+      await page.goto("/brands");
+      await page.getByRole("button", { name: "Add brand" }).click();
+      await page.locator('.brand-new-form [name="key"]').fill("expired-brand");
+      await page.locator('.brand-new-form [name="name"]').fill("Expired brand");
+      await context.clearCookies();
+      await page.getByRole("button", { name: "Create brand" }).click();
+      await expectNotice(page);
+      await expect(page.locator('.brand-new-form [name="name"]')).toHaveValue("Expired brand");
+      expect(await brands()).toBe(0);
+      await notice(page).getByRole("button", { name: "Close" }).click();
+      await signIn(page, db);
+      await page.getByRole("button", { name: "Create brand" }).click();
+      await expect.poll(brands).toBe(1);
+    } finally {
+      await db.query("DELETE FROM brands WHERE key = 'expired-brand'");
+    }
+  });
+
+  test("refuses a media upload sent with fetch", async ({ page, context }) => {
+    const media = () => count(db, "SELECT count(*) FROM media");
+    await page.goto("/compose");
+    const before = await media();
+    await context.clearCookies();
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });
+    await expectNotice(page);
+    expect(await media()).toBe(before);
+  });
+
+  test("keeps the Compose form and saves it after signing in again", async ({ page, context }) => {
+    const content = () => count(db, "SELECT count(*) FROM content WHERE title = 'Typed before expiry'");
+    try {
+      await page.goto("/compose");
+      await page.getByRole("button", { name: "Brand", exact: true }).click();
+      await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+      await page.getByLabel("Title (internal)").fill("Typed before expiry");
+      const caption = page.getByPlaceholder("Write the caption every channel shares…");
+      await caption.fill("Caption to keep");
+      await context.clearCookies();
+      await page.locator("form.compose-form button[type='submit']").click();
+      await expectNotice(page);
+      await expect(caption).toHaveValue("Caption to keep");
+      await expect(page).toHaveURL(/\/compose$/);
+      expect(await content()).toBe(0);
+      await notice(page).getByRole("button", { name: "Close" }).click();
+      await signIn(page, db);
+      await page.locator("form.compose-form button[type='submit']").click();
+      await expect(page).toHaveURL(/\/content\/[0-9a-f-]{36}$/);
+      expect(await content()).toBe(1);
+    } finally {
+      await db.query("DELETE FROM content WHERE title = 'Typed before expiry'");
+    }
+  });
+
+  test("still sends a clicked link to the sign-in page", async ({ page, context }) => {
+    await page.goto("/overview");
+    await context.clearCookies();
+    await page.locator('.sidebar a[href="/brands"]').click();
+    await expect(page).toHaveURL(/\/login/);
+  });
+});

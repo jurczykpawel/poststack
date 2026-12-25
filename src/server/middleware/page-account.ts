@@ -7,6 +7,7 @@ import { getInstanceBrand, withBrand } from "@/lib/brand";
 
 // A dashboard page states which user and workspace it was rendered for; cookies are shared by all tabs.
 // A write sent with that value goes through only while the session still belongs to the same pair.
+// A write sent by the page's script also says when the session has ended, so the page can stay as it is.
 const MESSAGE = "A different account is now signed in in this browser. Nothing was saved.";
 const store = new AsyncLocalStorage<string>();
 const accountOf = (auth: AuthContext) => `${auth.userId}.${auth.workspaceId}`;
@@ -21,6 +22,12 @@ export const refuseOtherAccount: MiddlewareHandler = async (c, next) => {
   const writes = !["GET", "HEAD", "OPTIONS"].includes(c.req.method) || c.req.path.startsWith("/api/oauth/");
   if (sent === undefined || !writes || c.req.path.endsWith("/logout") || hasBearerCredential(c.req.raw)) return next();
   const auth = await authenticateSession(c.req.raw);
+  if (!auth && header !== undefined) {
+    const response = err("unauthorized", "Your session has expired. Nothing was saved.", 401);
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("X-PS-Session-Expired", "1");
+    return response;
+  }
   if (!auth || accountOf(auth) === sent) return next();
   const headers = { "Cache-Control": "private, no-store", "X-PS-Account-Changed": "1" };
   if (header !== undefined) {

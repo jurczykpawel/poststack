@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- An expired session now keeps the page and the typed text when you save, and asks you to sign in again in a new tab.
+
 ## [0.27.26] - 2026-12-25
 
 ### Changed

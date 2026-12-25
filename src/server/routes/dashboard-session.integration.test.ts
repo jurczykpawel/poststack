@@ -174,6 +174,15 @@ describe("a page rendered for another account", () => {
     expect(await rows()).toEqual(before);
   });
 
+  it.each(writes.filter(([, via]) => via === "header"))("reports the ended session and writes nothing for %s", async (_name, _via, path, init) => {
+    const before = await rows();
+    const res = await send(path, "header", init(), "", pageAccount());
+    expect(res.status).toBe(401);
+    expect(res.headers.get("X-PS-Session-Expired")).toBe("1");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await rows()).toEqual(before);
+  });
+
   it("refuses the same user signed in to another workspace", async () => {
     await db.insert(workspaceMembers).values({ user_id: userIds[0], workspace_id: other });
     try {
