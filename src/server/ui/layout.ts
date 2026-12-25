@@ -14,6 +14,7 @@ import { iconSprite, icon } from "./components/icons";
 import { toastRegion, confirmDialog, uiBehaviorScript } from "./components/toast";
 import { commandPalette, paletteTrigger, paletteScript } from "./shell/command-palette";
 import { assetUrl } from "./assets";
+import { currentPageAccount } from "../middleware/page-account";
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -107,6 +108,7 @@ export function renderPage(o: PageOpts): Html {
     <!-- CSS handles document navigation; fragment swaps must not overlap its transition. -->
     <meta name="htmx-config" content='{"globalViewTransitions":false,"historyCacheSize":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true},{"code":"...","swap":false}]}' />
     <title>${o.documentTitle ?? o.title}</title>
+    <meta name="ps-account" content="${currentPageAccount() ?? ""}" />
     <script src="${assetUrl("view-transitions.js")}"></script>
     <script src="${assetUrl("dashboard-session.js")}"></script>
     ${themeBootScript()}

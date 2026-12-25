@@ -23,7 +23,7 @@ test("LinkedIn Company Page: connect one Page through the picker, Page reconnect
     // Redirect hops are not routable, so intercept our own start request: keep its state cookie and
     // answer as if LinkedIn's consent was granted (straight back to our callback), never leaving the app.
     let authorize: URL | undefined;
-    await page.route("**/api/oauth/connect/linkedin?pages=1", async (route) => {
+    await page.route("**/api/oauth/connect/linkedin?pages=1*", async (route) => {
       const start = await route.fetch({ maxRedirects: 0 });
       authorize = new URL(start.headers()["location"]!);
       const back = new URL(authorize.searchParams.get("redirect_uri")!);

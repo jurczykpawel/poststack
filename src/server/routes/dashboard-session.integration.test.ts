@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { inArray } from "drizzle-orm";
-import { apiKeys, brands, content, users, workspaces, workspaceMembers } from "@/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { apiKeys, brands, content, media, users, workspaces, workspaceMembers } from "@/db/schema";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 import type { Hono } from "hono";
 
@@ -134,5 +134,83 @@ describe("dashboard session requests", () => {
       }
       expect(await auth.authenticateDashboard(new Request("http://localhost/content", { headers: { cookie: freshCookie } }))).not.toBeNull();
     }
+  });
+});
+
+describe("a page rendered for another account", () => {
+  const sessionFor = async (user: string, ws: string) => `session=${await auth.signSession(user, ws)}`;
+  const pageAccount = () => `${userIds[0]}.${own}`;
+  const rows = async () => ({
+    brands: (await db.select().from(brands).where(inArray(brands.workspace_id, [own, other]))).length,
+    content: (await db.select().from(content).where(inArray(content.workspace_id, [own, other]))).length,
+    media: (await db.select().from(media).where(inArray(media.workspace_id, [own, other]))).length,
+    names: (await db.select().from(workspaces).where(inArray(workspaces.id, [own, other]))).map(w => w.name).sort(),
+  });
+  const form = (fields: Record<string, string>) => new URLSearchParams(fields).toString();
+  const urlencoded = { "content-type": "application/x-www-form-urlencoded" };
+  const composed = JSON.stringify({ brand: "session-first", title: "Stale post", mediaUrl: "", baseDescription: "Body", posts: [], publish: { mode: "draft" } });
+  const writes: Array<[string, string, string, () => RequestInit]> = [
+    ["htmx form", "header", "/brands", () => ({ method: "POST", headers: { ...urlencoded, "HX-Request": "true" }, body: form({ key: "stale-htmx", name: "Stale htmx" }) })],
+    ["json-enc form", "header", "/settings/workspace", () => ({ method: "POST", headers: { "content-type": "application/json", "HX-Request": "true" }, body: JSON.stringify({ name: "Stale name" }) })],
+    ["htmx delete", "header", "/brands/session-first/delete", () => ({ method: "POST", headers: { "HX-Request": "true" } })],
+    ["plain form", "query", "/compose", () => ({ method: "POST", headers: urlencoded, body: form({ payload: composed }) })],
+    ["fetch upload", "header", "/api/v1/media", () => ({ method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) })],
+    ["connect start", "query", "/api/oauth/facebook", () => ({ method: "GET" })],
+    ["connect start (generic)", "query", "/api/oauth/connect/x", () => ({ method: "GET" })],
+    ["account check", "header", "/session/check", () => ({ method: "POST" })],
+  ];
+  const send = (path: string, via: string, init: RequestInit, cookieHeader: string, value: string) =>
+    app.request(via === "query" ? `${path}?ps_account=${value}` : path, {
+      ...init, headers: { ...(init.headers as Record<string, string>), cookie: cookieHeader, ...(via === "header" ? { "X-PS-Account": value } : {}) },
+    });
+
+  it.each(writes)("writes nothing for %s", async (_name, via, path, init) => {
+    const before = await rows();
+    const res = await send(path, via, init(), await sessionFor(userIds[1], other), pageAccount());
+    expect(res.status).toBe(409);
+    expect(res.headers.get("X-PS-Account-Changed")).toBe("1");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await res.text()).toContain("A different account is now signed in");
+    expect(await rows()).toEqual(before);
+  });
+
+  it("refuses the same user signed in to another workspace", async () => {
+    await db.insert(workspaceMembers).values({ user_id: userIds[0], workspace_id: other });
+    try {
+      const before = await rows();
+      const res = await send("/brands", "header", writes[0][3](), await sessionFor(userIds[0], other), pageAccount());
+      expect(res.status).toBe(409);
+      expect(await rows()).toEqual(before);
+    } finally {
+      await db.delete(workspaceMembers).where(and(eq(workspaceMembers.user_id, userIds[0]), eq(workspaceMembers.workspace_id, other)));
+    }
+  });
+
+  it("saves after the same account signs in again, and without the page value", async () => {
+    for (const headers of [{ "X-PS-Account": pageAccount() }, {}] as Record<string, string>[]) {
+      const before = await rows();
+      const res = await app.request("/brands", { method: "POST", headers: { ...urlencoded, ...headers, "HX-Request": "true", cookie: await sessionFor(userIds[0], own) }, body: form({ key: `again-${crypto.randomUUID()}`, name: "Again" }) });
+      expect(res.status).toBeLessThan(300);
+      expect((await rows()).brands).toBe(before.brands + 1);
+      const posted = await app.request("X-PS-Account" in headers ? `/compose?ps_account=${pageAccount()}` : "/compose", { method: "POST", headers: { ...urlencoded, cookie: await sessionFor(userIds[0], own) }, body: form({ payload: composed }) });
+      expect(posted.status).toBe(303);
+      expect((await rows()).content).toBe(before.content + 1);
+    }
+  });
+
+  it("leaves API keys and sign out unchanged", async () => {
+    const res = await app.request("/api/v1/brands", { headers: { Authorization: `Bearer ${key}`, "X-PS-Account": pageAccount() } });
+    expect(res.status).toBe(200);
+    const denied = await app.request("/api/v1/brands", { method: "POST", headers: { Authorization: `Bearer ${key}`, "X-PS-Account": pageAccount(), "content-type": "application/json" }, body: "{}" });
+    expect(denied.headers.get("X-PS-Account-Changed")).toBeNull();
+    for (const path of ["/logout", "/api/auth/logout"]) {
+      const out = await app.request(path, { method: "POST", headers: { cookie: await sessionFor(userIds[1], other), "X-PS-Account": pageAccount() } });
+      expect(out.headers.get("Clear-Site-Data")).toBe('"cache", "storage"');
+    }
+  });
+
+  it("states the account each dashboard page was rendered for", async () => {
+    const res = await app.request("/brands", { headers: { cookie: await sessionFor(userIds[0], own) } });
+    expect(await res.text()).toContain(`<meta name="ps-account" content="${pageAccount()}"`);
   });
 });

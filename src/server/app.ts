@@ -1,6 +1,7 @@
 import { getInstanceBrand, withBrand } from "@/lib/brand";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { refuseOtherAccount } from "./middleware/page-account";
 import { securityHeaders } from "./middleware/security-headers";
 import { requireSameOriginForSessionWrites } from "./middleware/same-origin";
 import { publicRoutes } from "./routes/public";
@@ -41,6 +42,9 @@ export function buildApp(): Hono {
     if (asset || operationalApi || instanceWrite) return next();
     return withBrand(await getInstanceBrand(), next);
   });
+  app.use("*", refuseOtherAccount);
+  // Lets a page ask before it navigates; the answer comes from refuseOtherAccount.
+  app.post("/session/check", (c) => c.body(null, 204));
   app.use("/api/v1", corsMiddleware);
   app.use("/api/v1/*", corsMiddleware);
   app.use("/api/v1/*", requireSameOriginForSessionWrites);
