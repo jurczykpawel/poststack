@@ -178,7 +178,7 @@ export async function DELETE(
       columns: { id: true },
       with: { contact_channels: {
         columns: { channel_id: true, platform_sender_id: true },
-        with: { channel: { columns: { platform: true } } },
+        with: { channel: { columns: { platform: true, platform_id: true } } },
       } },
     });
     if (!contact) return false;
@@ -190,15 +190,15 @@ export async function DELETE(
     }
     // Queued/dead-letter graphile jobs carry the contact's PSID + message text in their
     // payload and aren't reached by any table cascade or TTL prune — scrub them by the
-    // contact id (outbound jobs) and platform sender id(s) (inbound jobs) so erasure is
-    // complete in the queue too.
-    const psids = contact.contact_channels.map((cc) => cc.platform_sender_id);
-    const senderClause =
-      psids.length > 0
-        ? sql`payload->>'senderId' in (${sql.join(psids.map((p) => sql`${p}`), sql`, `)})`
-        : sql`false`;
+    // contact id (outbound jobs) and by sender + channel (inbound jobs). A job without a
+    // channelId names the page only: it stays when another active channel now receives that page.
+    const inbound = contact.contact_channels.map((cc) => sql`(payload->>'senderId' = ${cc.platform_sender_id}
+      and (payload->>'channelId' = ${cc.channel_id} or (payload->>'channelId' is null
+        and payload->>'platform' = ${cc.channel.platform} and payload->>'pageId' = ${cc.channel.platform_id}
+        and not exists (select 1 from channels c where c.id <> ${cc.channel_id} and c.status <> 'disabled'
+          and c.platform = ${cc.channel.platform} and c.platform_id = ${cc.channel.platform_id}))))`);
     await tx.execute(
-      sql`delete from graphile_worker._private_jobs where payload->>'contactId' = ${contactId} or ${senderClause}`,
+      sql`delete from graphile_worker._private_jobs where ${sql.join([sql`payload->>'contactId' = ${locked.id}`, ...inbound], sql` or `)}`,
     );
     // The webhook_events log stores the PSID in BOTH directions (sender_id for the contact's
     // inbound events, recipient_id for echo events where the page is the sender and the contact is

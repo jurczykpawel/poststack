@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createHash } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
@@ -9,6 +9,7 @@ const RAW_KEY = "sk_live_contact_patch_key_abcd01234567";
 let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let PATCH: typeof import("./route").PATCH;
+let DELETE: typeof import("./route").DELETE;
 
 const WS = "c0ffee00-0000-4000-8000-000000000c01";
 const CT = "c0ffee00-0000-4000-8000-000000000c02";
@@ -22,7 +23,7 @@ beforeAll(async () => {
   process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
   ({ db } = await import("@/lib/db"));
   s = await import("@/db/schema");
-  ({ PATCH } = await import("./route"));
+  ({ PATCH, DELETE } = await import("./route"));
   await licenseInstance();
 });
 
@@ -66,5 +67,88 @@ describe.skipIf(!TEST_DB)("PATCH /api/v1/contacts/:id — contact.updated [APIFI
     const res = await patch({});
     expect(res.status).toBe(200);
     expect(await updatedEvents()).toHaveLength(0);
+  });
+});
+
+const WS2 = "c0ffee00-0000-4000-8000-000000000c11";
+const CT2 = "c0ffee00-0000-4000-8000-000000000c12"; // same sender, other workspace
+const CT3 = "c0ffee00-0000-4000-8000-000000000c13"; // same sender, other channel
+const SENDER = "contdel-sender-1";
+
+const del = (id: string) =>
+  DELETE(
+    new Request(`http://x/api/v1/contacts/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${RAW_KEY}` } }),
+    { params: Promise.resolve({ contactId: id }) },
+  );
+
+const channel = async (workspace_id: string, platform: "facebook" | "telegram", platform_id: string, contact_id?: string, status: "active" | "disabled" = "active") => {
+  const [ch] = await db.insert(s.channels).values({ workspace_id, platform, platform_id, status, token_encrypted: "", webhook_secret: "" }).returning({ id: s.channels.id });
+  if (contact_id) await db.insert(s.contactChannels).values({ contact_id, channel_id: ch.id, platform_sender_id: SENDER });
+  return ch.id;
+};
+
+const job = (name: string, task: string, payload: Record<string, unknown>) =>
+  db.execute(sql`select graphile_worker.add_job(${task}, ${JSON.stringify({ ...payload, contdel: name })}::json)`);
+const queued = async () =>
+  (await db.execute(sql`select payload->>'contdel' as name from graphile_worker._private_jobs where payload->>'contdel' is not null order by 1`)).rows.map((r) => r.name);
+const clearJobs = () => db.execute(sql`delete from graphile_worker._private_jobs where payload->>'contdel' is not null`);
+
+describe.skipIf(!TEST_DB)("DELETE /api/v1/contacts/:id — queued jobs", () => {
+  beforeEach(async () => {
+    await clearJobs();
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, WS2));
+    await db.insert(s.workspaces).values({ id: WS2, name: "C2", slug: `c-${WS2}` });
+    await db.insert(s.contacts).values([{ id: CT2, workspace_id: WS2 }, { id: CT3, workspace_id: WS }]);
+  });
+  afterAll(async () => {
+    await clearJobs();
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, WS2));
+  });
+
+  it("removes the contact and its jobs when the id is written in capitals", async () => {
+    await job("out", "outgoing-message", { contactId: CT });
+    await job("other", "outgoing-message", { contactId: CT3 });
+    expect((await del(CT.toUpperCase())).status).toBe(204);
+    expect(await db.$count(s.contacts, eq(s.contacts.id, CT))).toBe(0);
+    expect(await queued()).toEqual(["other"]);
+  });
+
+  it("keeps the same sender's incoming jobs for other channels and workspaces", async () => {
+    await channel(WS, "facebook", "contdel-page-a", CT);
+    await channel(WS, "facebook", "contdel-page-b", CT3);
+    await channel(WS2, "facebook", "contdel-page-c", CT2);
+    const bot = await channel(WS, "telegram", "contdel-bot-a", CT);
+    const otherBot = await channel(WS2, "telegram", "contdel-bot-b", CT2);
+    const fb = (pageId: string) => ({ platform: "facebook", pageId, senderId: SENDER });
+    for (const task of ["incoming-message", "incoming-comment", "incoming-reaction"]) await job(`mine-${task}`, task, fb("contdel-page-a"));
+    await job("mine-telegram", "incoming-message", { platform: "telegram", pageId: "contdel-bot-a", channelId: bot, senderId: SENDER });
+    await job("keep-page-b", "incoming-message", fb("contdel-page-b"));
+    await job("keep-ws2-page", "incoming-comment", fb("contdel-page-c"));
+    await job("keep-ws2-bot", "incoming-message", { platform: "telegram", pageId: "contdel-bot-b", channelId: otherBot, senderId: SENDER });
+    await job("keep-instagram", "incoming-message", { platform: "instagram", pageId: "contdel-page-a", senderId: SENDER });
+    expect((await del(CT)).status).toBe(204);
+    expect(await queued()).toEqual(["keep-instagram", "keep-page-b", "keep-ws2-bot", "keep-ws2-page"]);
+  });
+
+  it("keeps a page's incoming jobs once another workspace's channel receives them", async () => {
+    await channel(WS, "facebook", "contdel-page-moved", CT, "disabled");
+    await channel(WS2, "facebook", "contdel-page-moved", CT2);
+    await job("keep-new-owner", "incoming-message", { platform: "facebook", pageId: "contdel-page-moved", senderId: SENDER });
+    expect((await del(CT)).status).toBe(204);
+    expect(await queued()).toEqual(["keep-new-owner"]);
+  });
+
+  it("removes a job a worker is currently running", async () => {
+    await job("running", "outgoing-message", { contactId: CT });
+    await db.execute(sql`update graphile_worker._private_jobs set locked_at = now(), locked_by = 'w' where payload->>'contdel' = 'running'`);
+    expect((await del(CT)).status).toBe(204);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("leaves another workspace's contact and jobs alone", async () => {
+    await job("theirs", "outgoing-message", { contactId: CT2 });
+    expect((await del(CT2)).status).toBe(404);
+    expect(await db.$count(s.contacts, eq(s.contacts.id, CT2))).toBe(1);
+    expect(await queued()).toEqual(["theirs"]);
   });
 });
