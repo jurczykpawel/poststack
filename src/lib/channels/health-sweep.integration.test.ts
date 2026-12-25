@@ -108,6 +108,8 @@ describe("sweepChannelHealth (real Postgres)", () => {
     expect(fetch).toHaveBeenCalledWith("https://api.linkedin.com/v2/userinfo", expect.objectContaining({
       headers: { authorization: "Bearer member" },
     }));
+    const row = await db.query.channels.findFirst({ where: eq(s.channels.id, id) });
+    expect(row?.metadata).toEqual(status === 200 ? { subKind: "organization", memberId: "member" } : { subKind: "organization" });
     expect(await statusOf(id)).toBe("active");
   });
 

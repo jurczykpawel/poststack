@@ -1,4 +1,4 @@
-import { and, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { decryptTokens } from "@/lib/crypto";
@@ -14,11 +14,23 @@ import { errorText } from "@/lib/redact";
 /** Health-checked platforms (debug_token-backed). Non-Meta channels (e.g. Telegram) are skipped. */
 const META_PLATFORMS = ["facebook", "instagram"] as const;
 
+export function providerReauthReason(platform: string): string {
+  return platform === "discord" ? "Reconnect Discord with a valid webhook"
+    : `${getProviderForPlatform(platform).label} access token expired — reconnect required`;
+}
+
 /** True only when the provider confirms the stored token is dead; transient/other errors are inconclusive. */
-export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean | null> {
+export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<boolean | null> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-    await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
+    const info = await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
+    const meta = channel.metadata as Record<string, unknown> | undefined;
+    if (channel.platform === "linkedin" && meta?.subKind === "organization" && !meta.memberId) {
+      await db.update(channels).set({ metadata: sql`${channels.metadata} || ${JSON.stringify({ memberId: info.accountId })}::jsonb` })
+        .where(and(eq(channels.workspace_id, channel.workspace_id), eq(channels.platform, "linkedin"),
+          eq(channels.platform_id, channel.platform_id), eq(channels.token_encrypted, channel.token_encrypted),
+          isNull(channels.deleted_at), eq(channels.status, "active"), sql`${channels.metadata}->>'memberId' is null`));
+    }
     return false;
   } catch (err) {
     return err instanceof TokenInvalidError ? true : null;
@@ -72,13 +84,13 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
     }
   }
   const activeChannels = await db.query.channels.findMany({
-    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord"])),
-    columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true },
+    where: and(isNull(channels.deleted_at), inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord"])),
+    columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true, metadata: true },
   });
   for (const channel of activeChannels) {
     checked++;
     if (await providerTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, channel.platform === "discord" ? "Reconnect Discord with a valid webhook" : `${getProviderForPlatform(channel.platform).label} access token expired — reconnect required`).catch(() => {});
+      await markChannelNeedsReauth(channel.id, providerReauthReason(channel.platform)).catch(() => {});
       flagged++;
     }
   }

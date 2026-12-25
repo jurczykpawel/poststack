@@ -20,7 +20,7 @@ import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegr
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
-import { providerTokenDead } from "@/lib/channels/health-sweep";
+import { providerReauthReason, providerTokenDead } from "@/lib/channels/health-sweep";
 import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/channels/subscription-status";
 import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig-connection";
 import { recordGrantedScopes } from "./granted-scopes";
@@ -568,22 +568,19 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
  * Run an on-demand health check for a channel: validate the stored Meta token via debug_token and
  * flip the channel healthy / needs_reauth on a CONFIRMED bad token. A transient/inconclusive result
  * (network hiccup, no app creds) leaves the channel as-is — never flips a healthy channel down.
- * Non-Meta channels have no debug_token check → treated as healthy. Returns the resulting status.
+ * Threads, LinkedIn and Discord use their provider health checks. Returns the resulting status.
  * Mirrors `sweepChannelHealth`, scoped to one workspace-owned channel.
  */
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
-  if (ch.platform === "discord") {
+  if (["threads", "linkedin", "discord"].includes(ch.platform)) {
+    if (ch.status === "paused") return "paused";
     const dead = await providerTokenDead(ch);
     if (dead === null) return ch.status;
     if (dead) {
-      await markChannelNeedsReauth(id, "Reconnect Discord with a valid webhook");
+      await markChannelNeedsReauth(id, providerReauthReason(ch.platform));
       return "needs_reauth";
     }
-  }
-  if (ch.platform === "threads" && await providerTokenDead(ch)) {
-    await markChannelNeedsReauth(id, "Threads access token expired — reconnect required");
-    return "needs_reauth";
   }
   if (!META_HEALTH_PLATFORMS.has(ch.platform)) {
     await markChannelHealthy(id);

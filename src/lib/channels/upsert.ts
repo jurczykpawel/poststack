@@ -1,5 +1,6 @@
+import { LinkedInLimitError } from "@/lib/providers/errors";
 import { scheduleInsightCredentialCheck } from "@/lib/insights/lifecycle";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, platform as platformEnum, channelConnectionMode as connModeEnum } from "@/db/schema";
 import { encryptTokens, decryptTokens } from "@/lib/crypto";
@@ -68,6 +69,8 @@ export async function upsertChannels(
   accounts: ConnectedAccount[],
   opts: {
     connectionMode?: ChannelConnectionMode;
+    linkedinMemberId?: string;
+    grantedScopes?: string[];
     deferDrain?: boolean;
     /** Link these channels to a managed connection (account_sources.id). Stamped on derived channels. */
     sourceId?: string | null;
@@ -86,6 +89,7 @@ export async function upsertChannels(
   const sourceId = opts.sourceId ?? null;
   const dataAccessExpiresAt = opts.dataAccessExpiresAt ?? null;
   if (accounts.length > MAX_ACCOUNTS_PER_OAUTH) {
+    if (platform === "linkedin") throw new LinkedInLimitError();
     throw new Error(`Too many accounts (${accounts.length}), max ${MAX_ACCOUNTS_PER_OAUTH}`);
   }
 
@@ -93,16 +97,40 @@ export async function upsertChannels(
     return augmentMessagingTokens(workspaceId, platform, accounts, opts.augmentMessagingToken, connectionMode);
   }
 
-  // Acquire the per-account advisory locks in a stable order so two concurrent
-  // multi-account connects can't deadlock taking them in different orders.
-  const ordered = [...accounts].sort((a, b) =>
-    a.platformId < b.platformId ? -1 : a.platformId > b.platformId ? 1 : 0,
-  );
-
   // One transaction for every account: either all channels are written or none is,
   // so a later account's rejection rolls back the earlier ones instead of leaving
   // them half-connected.
   const results = await db.transaction(async (tx) => {
+    // A scope change invalidates earlier grants for this member. Lock siblings so a
+    // concurrent disconnect or Page reassignment cannot be overwritten by stale data.
+    const selected = accounts;
+    const member = opts.linkedinMemberId;
+    if (platform === "linkedin" && member && accounts.length) {
+      // Serialize overlapping selections before taking individual row locks.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"linkedin:" + workspaceId}))`);
+      const siblings = await tx.select({ platformId: channels.platform_id, displayName: channels.display_name,
+        username: channels.username, picture: channels.profile_picture }).from(channels).where(and(
+        eq(channels.workspace_id, workspaceId), eq(channels.platform, platform), isNull(channels.deleted_at),
+        inArray(channels.status, ["active", "needs_reauth"]), notInArray(channels.platform_id, accounts.map(a => a.platformId)),
+        opts.grantedScopes && !opts.grantedScopes.includes("w_organization_social")
+          ? sql`${channels.metadata}->>'subKind' IS DISTINCT FROM 'organization'` : undefined,
+        sql`case when ${channels.metadata}->>'subKind' = 'organization'
+          then ${channels.metadata}->>'memberId' else ${channels.platform_id} end = ${member}`,
+      )).orderBy(channels.platform_id).limit(MAX_ACCOUNTS_PER_OAUTH + 1).for("update");
+      if (accounts.length + siblings.length > MAX_ACCOUNTS_PER_OAUTH) {
+        throw new LinkedInLimitError();
+      }
+      // Omit metadata to preserve the existing JSON on conflict.
+      accounts = accounts.concat(siblings.map(row => ({
+        platformId: row.platformId, displayName: row.displayName ?? row.platformId, username: row.username ?? undefined,
+        profilePicture: row.picture ?? undefined, tokens: accounts[0]!.tokens,
+      })));
+    }
+    // Acquire the per-account advisory locks in a stable order so two concurrent
+    // multi-account connects can't deadlock taking them in different orders.
+    const ordered = [...accounts].sort((a, b) =>
+      a.platformId < b.platformId ? -1 : a.platformId > b.platformId ? 1 : 0,
+    );
     const out: { channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
     for (const account of ordered) {
       const lockKey = `channel:${platform}:${account.platformId}`;
@@ -185,7 +213,7 @@ export async function upsertChannels(
           target: [channels.workspace_id, channels.platform, channels.platform_id],
           setWhere: sourceId ? isNull(channels.deleted_at) : undefined,
           set: {
-            display_name: account.displayName,
+            display_name: member && !selected.includes(account) ? sql`${channels.display_name}` : account.displayName,
             // A reconnect where the provider returns no handle keeps the stored one.
             username: account.username ? account.username : sql`${channels.username}`,
             profile_picture: account.profilePicture ?? null,

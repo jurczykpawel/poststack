@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import type { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import pages from "../../../../tests/fixtures/provider-docs/linkedin-pages.json";
 
 // LinkedIn Company Pages, end to end through the app: start (?pages=1) → callback → picker → channels.
@@ -107,8 +107,48 @@ describe("LinkedIn Company Pages picker (real Postgres)", () => {
     const org = rows.find((r) => r.platform_id === "90000002")!;
     expect(org).toMatchObject({ display_name: "Example Academy", status: "active", connection_mode: "oauth", metadata: { subKind: "organization", vanityName: "example-academy" } });
     expect(decryptTokens(org.token_encrypted)).toMatchObject({ access_token: "ORG-AT", refresh_token: "ORG-RT" });
-    // regression: the existing profile channel is untouched
-    expect(rows.find((r) => r.id === person!.id)).toMatchObject({ token_encrypted: "kept", metadata: {} });
+    expect(org.metadata).toMatchObject({ memberId: "member-1" });
+    expect(decryptTokens(rows.find(r => r.id === person!.id)!.token_encrypted).access_token).toBe("ORG-AT");
+  });
+
+  it("recovers only eligible pages of the same member in this workspace", async () => {
+    const other = crypto.randomUUID();
+    await db.insert(s.workspaces).values({ id: other, name: "Other", slug: other });
+    try {
+      const cases = [
+        { status: "needs_reauth" }, { status: "paused" }, { status: "disabled" },
+        { status: "active", deleted: true }, { status: "active", member: "other" },
+        { status: "active", workspace: other },
+      ] as const;
+      const seeded = await db.insert(s.channels).values(cases.map((c, i) => ({
+        workspace_id: "workspace" in c ? c.workspace : WS, platform: "linkedin" as const,
+        platform_id: String(90000001 - i), display_name: "Existing", status: c.status,
+        deleted_at: "deleted" in c ? new Date() : null, token_encrypted: "kept", webhook_secret: "w",
+        metadata: { subKind: "organization", memberId: "member" in c ? c.member : "member-1" },
+      }))).returning();
+      const res = await pick(await authorizePages(), ["page:90000002"]);
+      expect(res.headers.get("location")).toBe("/channels?connected=linkedin&count=1");
+      for (const old of seeded) {
+        const row = await db.query.channels.findFirst({ where: and(eq(s.channels.workspace_id, old.workspace_id), eq(s.channels.id, old.id)) });
+        if (old.status === "needs_reauth") {
+          expect(row?.status).toBe("active");
+          expect(decryptTokens(row!.token_encrypted).access_token).toBe("ORG-AT");
+          expect((await db.execute(sql`select key from graphile_worker.jobs where key = ${"drain-channel:" + old.id}`)).rows).toHaveLength(1);
+        } else expect(row).toMatchObject({ token_encrypted: "kept", status: old.status, deleted_at: old.deleted_at });
+      }
+    } finally {
+      await db.delete(s.workspaces).where(eq(s.workspaces.id, other));
+    }
+  });
+
+  it("explains the combined limit without partially refreshing channels", async () => {
+    await db.insert(s.channels).values(Array.from({ length: 50 }, (_, i) => ({
+      workspace_id: WS, platform: "linkedin" as const, platform_id: String(100 + i),
+      token_encrypted: "kept", webhook_secret: "w", metadata: { subKind: "organization", memberId: "member-1" },
+    })));
+    const res = await pick(await authorizePages(), ["page:90000002"]);
+    expect(await res.text()).toContain("at most 50 channels");
+    expect((await linkedinChannels()).every(row => row.token_encrypted === "kept")).toBe(true);
   });
 
   it("connects the profile from the picker without a page marker", async () => {
@@ -122,10 +162,10 @@ describe("LinkedIn Company Pages picker (real Postgres)", () => {
   it("reconnecting a page restores it and merges its metadata", async () => {
     if (!TEST_DB) return;
     await db.insert(s.channels).values({ workspace_id: WS, platform: "linkedin", platform_id: "90000002", display_name: "Old", token_encrypted: "x",
-      webhook_secret: "w", status: "needs_reauth", needs_reauth_reason: "token_expired", connection_mode: "oauth", metadata: { subKind: "organization", note: "keep" } });
+      webhook_secret: "w", status: "needs_reauth", needs_reauth_reason: "token_expired", connection_mode: "oauth", metadata: { subKind: "organization", memberId: "previous", note: "keep" } });
     await pick(await authorizePages(), ["page:90000002"]);
     const [row] = await linkedinChannels();
-    expect(row).toMatchObject({ status: "active", needs_reauth_reason: null, display_name: "Example Academy", metadata: { subKind: "organization", note: "keep", vanityName: "example-academy" } });
+    expect(row).toMatchObject({ status: "active", needs_reauth_reason: null, display_name: "Example Academy", metadata: { subKind: "organization", memberId: "member-1", note: "keep", vanityName: "example-academy" } });
   });
 
   it("refuses the picker without the parked token, for another session, and with nothing ticked", async () => {

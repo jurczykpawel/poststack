@@ -428,6 +428,12 @@ and works with any LinkedIn app that has *Sign In with LinkedIn using OpenID Con
 **Community Management API** product. Without it LinkedIn rejects the authorization and
 PostStack shows a message; the profile connection keeps working.
 
+Use a separate LinkedIn app for each PostStack instance. A change in permissions on one
+instance can invalidate the same member’s tokens on another instance using the same app.
+Once a workspace has a Company Page that is neither disabled nor deleted, profile connections
+also request Page permissions. Reconnecting refreshes the member’s active channels and those
+awaiting reconnection. Reconnect older Pages if their tokens have already expired.
+
 After signing in, pick where to publish: your profile and/or every Page on which you are a
 **Super admin** or **Content admin**. Each ticked account becomes its own channel (the Page
 name is its display name; all formats — text, image, video, article — are published as the

@@ -1,3 +1,4 @@
+import { LinkedInLimitError } from "@/lib/providers/errors";
 import { env } from "@/lib/env";
 import { clearOAuthStateCookie, clearPkceCookie, connectOAuthFlow } from "@/lib/oauth/state";
 import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth/callback";
@@ -52,6 +53,7 @@ export async function GET(request: Request, platform: string): Promise<Response>
     const r = await completePublishOAuth(args);
     return redirect(`/channels?connected=${platform}&count=1`, r.clearCookies);
   } catch (err) {
+    if (err instanceof LinkedInLimitError) return redirect("/channels?error=linkedin_limit");
     if (err instanceof ProRequiredError) return redirect("/channels?error=pro_required");
     console.error(`[oauth-connect] ${platform} connect failed:`, errorText(err));
     return redirect("/channels?error=oauth_failed");

@@ -24,10 +24,10 @@ vi.mock("@/lib/platforms/meta-token", () => ({
 }));
 
 const markChannelHealthy = vi.fn(async (_id: string) => {});
-const markChannelNeedsReauth = vi.fn(async () => {});
+const markChannelNeedsReauth = vi.fn(async (_id: string, _reason: string) => {});
 vi.mock("@/lib/channels/health", () => ({
   markChannelHealthy: (id: string) => markChannelHealthy(id),
-  markChannelNeedsReauth: () => markChannelNeedsReauth(),
+  markChannelNeedsReauth: (id: string, reason: string) => markChannelNeedsReauth(id, reason),
 }));
 
 const reconcileChannelSubscription = vi.fn(async () => true);
@@ -102,8 +102,30 @@ describe("runHealthCheck (A10 — skip empty FB token for IG-Login-only)", () =>
   });
 });
 
-describe("runHealthCheck — Threads", () => {
+describe("runHealthCheck — Threads and LinkedIn", () => {
   const row = () => ({ id: "ch_th", platform: "threads", status: "active", token_encrypted: encryptTokens({ access_token: "TH" }) });
+
+  it.each(["linkedin", "threads"])("preserves a paused %s channel", async (platform) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+    findFirst.mockResolvedValueOnce({ ...row(), platform, status: "paused" });
+    try {
+      expect(await runHealthCheck("ws_1", "ch_th")).toBe("paused");
+      expect(markChannelNeedsReauth).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("marks a LinkedIn channel for reconnection on 401", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+    findFirst.mockResolvedValueOnce({ ...row(), platform: "linkedin" });
+    try {
+      expect(await runHealthCheck("ws_1", "ch_th")).toBe("needs_reauth");
+      expect(markChannelNeedsReauth).toHaveBeenCalledWith("ch_th", expect.stringContaining("LinkedIn"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("expired Threads token (code 190) → needs_reauth", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: 190, message: "Session has expired" } }, { status: 400 })));

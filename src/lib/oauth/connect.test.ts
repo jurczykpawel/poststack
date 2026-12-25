@@ -12,6 +12,8 @@ process.env.TIKTOK_CLIENT_SECRET ??= "tt-secret";
 process.env.X_CLIENT_ID ??= "x-id";
 process.env.X_CLIENT_SECRET ??= "x-secret";
 
+vi.mock("@/lib/db", () => ({ db: { query: { channels: { findFirst: async () => undefined } } } }));
+
 let startPublishOAuth: typeof import("./connect").startPublishOAuth;
 const SESSION: SessionAuthContext = {
   userId: "user-1",

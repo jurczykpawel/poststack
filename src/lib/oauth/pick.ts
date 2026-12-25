@@ -56,16 +56,20 @@ export async function listPickOptions(platform: string, tokens: TokenSet): Promi
     { value: PERSON, kind: "person", name: me.displayName ?? me.accountId,
       account: { platformId: me.accountId, displayName: me.displayName ?? me.accountId, username: me.handle, profilePicture: me.avatarUrl, tokens: td } },
     ...pages.map((p): PickOption => ({ value: `page:${p.providerAccountId}`, kind: "page", name: p.displayName ?? p.providerAccountId,
-      account: { platformId: p.providerAccountId, displayName: p.displayName ?? p.providerAccountId, tokens: fromTokenSet(p.token), metadata: p.metadata } })),
+      account: { platformId: p.providerAccountId, displayName: p.displayName ?? p.providerAccountId, tokens: fromTokenSet(p.token), metadata: platform === "linkedin" ? { ...p.metadata, memberId: me.accountId } : p.metadata } })),
   ];
 }
 
 /** Connect the ticked options as channels (one per account). Returns how many were connected. */
 export async function connectPicked(platform: string, tokens: TokenSet, auth: SessionAuthContext, values: string[]): Promise<number> {
-  const accounts = (await listPickOptions(platform, tokens)).filter((o) => values.includes(o.value)).map((o) => o.account);
+  const options = await listPickOptions(platform, tokens);
+  const accounts = options.filter((o) => values.includes(o.value)).map((o) => o.account);
   if (!accounts.length) return 0;
   const channelPlatform = platformForConnectId(platform) as Platform;
   await assertChannelsAllowed(auth.workspaceId, channelPlatform, accounts);
-  await upsertChannels(auth.workspaceId, channelPlatform, accounts, { connectionMode: "oauth" });
+  await upsertChannels(auth.workspaceId, channelPlatform, accounts, {
+    grantedScopes: tokens.grantedScopes,
+    connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? options[0]!.account.platformId : undefined,
+  });
   return accounts.length;
 }
