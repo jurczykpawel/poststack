@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
 import { gotoOk, setFree, setPro, watchConsole } from "./helpers";
@@ -120,4 +120,111 @@ test("webhook subscription actions stay fully on screen on a phone", async ({ pa
     if (channelId) await client.query("DELETE FROM channels WHERE id = $1", [channelId]);
     await client.end();
   }
+});
+
+async function withOpenThread(page: Page, slug: string, run: () => Promise<void>) {
+  await setPro(page.request);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  let channelId: string | undefined;
+  try {
+    const { rows: [ws] } = await client.query<{ id: string }>("SELECT id FROM workspaces ORDER BY created_at LIMIT 1");
+    channelId = (await client.query(
+      `INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status)
+       VALUES ($1, 'instagram', $2, $2, 'x', 's', 'active') RETURNING id`, [ws.id, slug])).rows[0].id;
+    const { rows: [ct] } = await client.query<{ id: string }>("INSERT INTO contacts (workspace_id, display_name) VALUES ($1, $2) RETURNING id", [ws.id, slug]);
+    await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [ct.id, channelId, slug]);
+    const { rows: [cv] } = await client.query<{ id: string }>(
+      `INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, last_message_at, last_inbound_at)
+       VALUES ($1, $2, $3, 'instagram', now(), now()) RETURNING id`, [ws.id, channelId, ct.id]);
+    await client.query("INSERT INTO messages (conversation_id, direction, platform_message_id, text) VALUES ($1, 'inbound', $2, 'Hello there')", [cv.id, slug]);
+    await gotoOk(page, `/inbox?open=${cv.id}`);
+    await expect(page.locator("#thread-msgs")).toContainText("Hello there");
+    await run();
+  } finally {
+    if (channelId) await client.query("DELETE FROM channels WHERE id = $1", [channelId]);
+    await client.end();
+  }
+}
+
+/** Hold the reply request for 2.5 s; returns the number of requests seen so far. */
+async function slowReply(page: Page, status?: number) {
+  let sent = 0;
+  await page.route("**/inbox/*/reply", async (route) => {
+    sent++;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await (status ? route.fulfill({ status, body: "failed" }) : route.continue());
+  });
+  return () => sent;
+}
+
+const replyBox = (page: Page) => page.getByRole("textbox", { name: "Reply text" });
+const submit = (page: Page) => page.locator(".reply-bar button[type=submit]");
+const replied = (page: Page) => page.waitForResponse((r) => r.url().endsWith("/reply"));
+
+test("Inbox reply: a slow send shows Sending..., sends once and returns focus to the box", async ({ page }) => {
+  await withOpenThread(page, "reply-slow", async () => {
+    const sent = await slowReply(page);
+    await replyBox(page).fill("On my way");
+    await page.keyboard.press("Tab");
+    await expect(submit(page)).toBeFocused();
+    const done = replied(page);
+    await page.keyboard.press("Enter");
+    await expect(submit(page)).toBeDisabled();
+    await expect(submit(page)).toHaveText("Sending...", { useInnerText: true });
+    await page.keyboard.press("Enter");
+    await done;
+    await expect(replyBox(page)).toHaveValue("");
+    await expect(replyBox(page)).toBeFocused();
+    await expect(submit(page)).toHaveText("Send", { useInnerText: true });
+    await expect(submit(page)).toBeEnabled();
+    expect(sent()).toBe(1);
+  });
+});
+
+test("Inbox reply: a server error brings Send back and keeps the text", async ({ page }) => {
+  await withOpenThread(page, "reply-error", async () => {
+    await slowReply(page, 500);
+    await replyBox(page).fill("Keep me");
+    const done = replied(page);
+    await submit(page).click();
+    await expect(submit(page)).toBeDisabled();
+    await done;
+    await expect(submit(page)).toBeEnabled();
+    await expect(submit(page)).toHaveText("Send", { useInnerText: true });
+    await expect(replyBox(page)).toHaveValue("Keep me");
+    await expect(replyBox(page)).toBeFocused();
+  });
+});
+
+test("Inbox reply: focus stays where the user moved it during a send", async ({ page }) => {
+  await withOpenThread(page, "reply-moved", async () => {
+    await slowReply(page);
+    await replyBox(page).fill("Later");
+    const done = replied(page);
+    await submit(page).click();
+    const elsewhere = page.getByRole("button", { name: "Toggle light or dark theme" });
+    await elsewhere.focus();
+    await done;
+    await expect(replyBox(page)).toHaveValue("");
+    await expect(elsewhere).toBeFocused();
+  });
+});
+
+test.describe("local times", () => {
+  test.use({ timezoneId: "Europe/Warsaw" });
+  test("Inbox thread refreshes never show a UTC time", async ({ page }) => {
+    await withOpenThread(page, "reply-times", async () => {
+      await page.evaluate(() => {
+        const w = window as unknown as { utcSeen: string[] };
+        w.utcSeen = [];
+        const thread = document.getElementById("thread-msgs")!;
+        new MutationObserver(() => { if (thread.textContent!.includes("UTC")) w.utcSeen.push(thread.textContent!); })
+          .observe(thread, { childList: true, subtree: true, characterData: true });
+      });
+      for (let i = 0; i < 2; i++) await page.waitForResponse((r) => r.url().endsWith("/messages"));
+      await expect(page.locator("#thread-msgs time")).toHaveText(/^\d{2}:\d{2}$/);
+      expect(await page.evaluate(() => (window as unknown as { utcSeen: string[] }).utcSeen)).toEqual([]);
+    });
+  });
 });

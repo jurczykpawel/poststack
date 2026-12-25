@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Queue says when a waiting post's channel was removed, and removing a channel tells how many scheduled posts will not be published.
 - A reply that cannot reach the platform now says "Could not connect to the platform." instead of a technical network error.
 - Deleting a contact now removes exactly that contact's queued jobs.
+- The Inbox reply box now shows that a send is in progress, keeps keyboard focus afterwards, and refreshed times no longer flash in UTC.
 - API: a request body that is not valid JSON is now reported as such.
 
 ## [0.27.25] - 2026-12-25

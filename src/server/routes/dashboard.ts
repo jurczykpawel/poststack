@@ -757,11 +757,13 @@ export function renderThread(
     ${aiDraftBar}
     ${canReply
       ? windowState.canSend && replySupported
-        ? html`<form class="reply-bar" hx-post="/inbox/${conv.id}/reply" hx-ext="json-enc" hx-target="#thread" hx-swap="innerHTML"
-          x-data x-init="$el.elements.text.setAttribute('aria-invalid', '${opts.error ? "true" : "false"}')">
+        ? html`<form class="reply-bar" hx-post="/inbox/${conv.id}/reply" hx-ext="json-enc" hx-target="#thread" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]"
+          x-data="{ refocus: null }" @htmx:before-swap.document="if ($event.detail.requestConfig.elt === $el) refocus = document.activeElement === document.body || $el.contains(document.activeElement)"
+          @htmx:after-request="if (refocus ?? document.activeElement === document.body) document.getElementById('reply-text-${conv.id}')?.focus()"
+          x-init="$el.elements.text.setAttribute('aria-invalid', '${opts.error ? "true" : "false"}')">
           <textarea id="reply-text-${conv.id}" ${opts.clearReply ? "" : "hx-preserve"} class="textarea" name="text" rows="2" aria-label="Reply text" aria-invalid="${opts.error ? "true" : "false"}" aria-describedby="reply-error" placeholder="${conv.thread_type === "comment" ? "Reply publicly to the latest comment..." : "Type a reply..."}" required>${opts.draft ?? ""}</textarea>
           ${opts.error ? html`<span id="reply-error" role="alert">${opts.error}</span>` : ""}
-          <button class="btn btn-primary" type="submit">Send</button>
+          <button class="btn btn-primary" type="submit"><span class="send-idle">Send</span><span class="send-busy">Sending...</span></button>
         </form>`
         : html`${!replySupported ? html`<p class="notice notice-warn">This channel or comment context does not support replies. Open the platform to respond.</p>` : ""}<div class="reply-bar reply-locked" data-window-closed>
           <textarea class="textarea" rows="2" placeholder="Reply unavailable" disabled></textarea>
