@@ -15,6 +15,8 @@ const request = { format: "carousel", media: [{ mediaId: "first" }, { mediaId: "
 let video: Buffer;
 let pcmVideo: Buffer;
 let jpeg: Buffer;
+// Coded size and rotation metadata: the frames stay as coded, players turn them.
+const rotated: Record<string, Buffer> = {};
 const long: Record<number, Buffer> = {};
 beforeAll(async () => {
   const directory = mkdtempSync(join(tmpdir(), "story-test-"));
@@ -25,6 +27,13 @@ beforeAll(async () => {
     const audioFile = join(directory, "pcm.mov");
     execFileSync("ffmpeg", ["-v", "error", "-i", file, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "3", "-c:v", "copy", "-c:a", "pcm_s16le", audioFile]);
     pcmVideo = readFileSync(audioFile);
+    const wide = join(directory, "wide.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=960x540:r=24", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", wide]);
+    for (const [name, source, degrees] of [["portrait90", wide, "90"], ["portrait-90", wide, "-90"], ["landscape90", file, "90"]] as const) {
+      const out = join(directory, `${name}.mp4`);
+      execFileSync("ffmpeg", ["-v", "error", "-display_rotation", degrees, "-i", source, "-c", "copy", out]);
+      rotated[name] = readFileSync(out);
+    }
     for (const seconds of [119, 121, 125]) {
       const longFile = join(directory, `${seconds}.mp4`);
       execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=540x960:r=24", "-t", String(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", longFile]);
@@ -49,6 +58,14 @@ describe("auto-Story media", () => {
     asset(kind, kind === "image" ? jpeg : video);
     expect(await prepareStoryMedia(request, "ws", "instagram", "media", "stories/d1")).toMatchObject({ mediaUrls: ["https://cdn.example/asset"], mediaKind: kind });
     expect(getMedia).toHaveBeenCalledExactlyOnceWith("first", "ws");
+  });
+  it.each(["portrait90", "portrait-90"])("sends a rotated portrait recording to Facebook as video (%s)", async name => {
+    asset("video", rotated[name]!);
+    expect(await prepareStoryMedia(request, "ws", "facebook", "media", "stories/d1")).toEqual({ mediaUrls: ["https://cdn.example/asset"], mediaKind: "video" });
+  });
+  it("sends a recording displayed as landscape to Facebook as a card", async () => {
+    asset("video", rotated.landscape90!);
+    expect((await prepareStoryMedia(request, "ws", "facebook", "media", "stories/d1")).fallbackReason).toBe("video_dimensions");
   });
   it("extracts a real video frame for the generated card", async () => {
     asset("video", video);

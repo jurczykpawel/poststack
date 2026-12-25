@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Newly added videos that are rotated by their metadata, such as portrait phone recordings, are now measured as they are displayed.
+- Auto-Story in media mode now checks a rotated recording by its displayed size, so a portrait phone recording can be published as video.
 
 ## [0.27.26] - 2026-12-25
 
