@@ -657,6 +657,9 @@ directly, subject to each platform's own developer-app setup and API access tier
 publish as your profile or as Company Pages you administer — see
 [DEPLOY → LinkedIn Company Pages](docs/DEPLOY.md#linkedin-company-pages).
 
+A YouTube video is published as a Short when it is square or vertical and up to 3 minutes long.
+YouTube blocks Shorts over 1 minute worldwide if they have an active copyright claim.
+
 ---
 
 ## Usage

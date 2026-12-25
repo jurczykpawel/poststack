@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.
+
 ## [0.27.26] - 2026-12-25
 
 ### Changed
