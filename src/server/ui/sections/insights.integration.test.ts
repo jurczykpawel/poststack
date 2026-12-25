@@ -485,3 +485,46 @@ describe("insights posts tab", () => {
     expect(off.text).toContain("caption 1.");
   });
 });
+
+describe("insights reach card before the newest reading arrives", () => {
+  /** The platform's stored unique total for provider days [from, to), as offsets from today. */
+  const total = (from: number, to: number, value: string) => observation(day(from), value, {
+    grain: "range", metricType: "total_value", windowStart: dayStart(day(from)), windowEnd: dayStart(day(to)), providerDay: null,
+  });
+  const reachCard = async (totals: InsightObservation[], range = 7) => {
+    await connect(IG, "facebook", revision);
+    await connection(IG, { access_state: "ready", reason: "none", last_success_at: new Date() });
+    await service.storeInsightBatch({ workspaceId: WS, channelId: IG }, revision, { usage, observations: totals });
+    const { text } = await page(`/insights?channel=${IG}&range=${range}`);
+    return /<button type="submit" class="ins-card"[\s\S]*?<\/button>/.exec(text)![0];
+  };
+  const parts = (offset: number) => {
+    const at = new Date(`${day(offset)}T00:00:00Z`);
+    return { day: String(at.getUTCDate()), month: at.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) };
+  };
+
+  it("shows the last full period with its dates and no percentage", async () => {
+    const card = await reachCard([total(-8, -1, "4210"), total(-15, -8, "1000")]);
+    expect(card).toMatch(/class="ins-card-v">4,210</);
+    const first = parts(-8), last = parts(-2);
+    expect(card).toMatch(new RegExp(`class="ins-card-d">${first.day}\\b[^<]*–[^<]*\\b${last.day} ${last.month}<`));
+    expect(card).not.toContain("%");
+    expect(card).not.toContain("Total not available");
+  });
+
+  it("does the same for 30 days", async () => {
+    expect(await reachCard([total(-31, -1, "9000")], 30)).toMatch(/class="ins-card-v">9,000</);
+  });
+
+  it("prefers the current period when its total is there", async () => {
+    const card = await reachCard([total(-7, 0, "55"), total(-8, -1, "4210")]);
+    expect(card).toMatch(/class="ins-card-v">55</);
+    expect(card).not.toContain("4,210");
+  });
+
+  it("keeps the dash when the newest total is two days behind", async () => {
+    const card = await reachCard([total(-9, -2, "4210")]);
+    expect(card).toMatch(/class="ins-card-v">—</);
+    expect(card).toContain("Total not available for unique metrics");
+  });
+});

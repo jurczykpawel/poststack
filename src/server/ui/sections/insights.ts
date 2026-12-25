@@ -15,7 +15,7 @@ import * as insightsApi from "@/server/handlers/v1/channels/[channelId]/insights
 import * as refreshApi from "@/server/handlers/v1/channels/[channelId]/insights/refresh/route";
 import { localTime } from "../components/format";
 import { dashboardDoc } from "../layout";
-import { formatMetricValue, insightsChart } from "./insights-chart";
+import { formatMetricValue, insightsChart, reportDays } from "./insights-chart";
 import { postsView, screenLink } from "./insights-posts";
 import { INSIGHT_RANGES, insightPlatforms, insightsHref, loadInsightsPage, readInsightsQuery, type InsightChannelOption, type InsightsQuery } from "./insights-data";
 
@@ -100,11 +100,20 @@ function comparisonText(percent: string, range: number): Html {
   return html`<span class="ins-card-d ins-${tone}">${n > 0 ? "+" : ""}${n}% vs previous ${range} days</span>`;
 }
 
-function card(metric: ReportMetric, report: Report, q: InsightsQuery, selected: string): Html {
+/** "17–23 Dec": the provider days a report covers. */
+function periodLabel(report: Report): string {
+  const days = reportDays(report);
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" })
+    .formatRange(new Date(`${days[0]}T00:00:00Z`), new Date(`${days[days.length - 1]}T00:00:00Z`));
+}
+
+function card(metric: ReportMetric, report: Report, earlier: Report | null, q: InsightsQuery, selected: string): Html {
   const summary = report.summary.find((s) => s.metricKey === metric.key);
-  const value = summary?.value ?? null;
+  const fallback = summary?.value == null ? earlier?.summary.find((s) => s.metricKey === metric.key)?.value ?? null : null;
+  const value = summary?.value ?? fallback;
   let note: Html;
-  if (value === null) note = html`<span class="ins-card-d">${summary?.reason === "unique_range_unavailable" ? t("insights.uniqueTotal") : t("insights.incomplete")}</span>`;
+  if (fallback !== null) note = html`<span class="ins-card-d">${periodLabel(earlier!)}</span>`;
+  else if (value === null) note = html`<span class="ins-card-d">${summary?.reason === "unique_range_unavailable" ? t("insights.uniqueTotal") : t("insights.incomplete")}</span>`;
   else if (summary?.comparisonPercent) note = comparisonText(summary.comparisonPercent, q.range);
   else if (metric.aggregation === "latest_snapshot") note = html`<span class="ins-card-d">Latest reading</span>`;
   else note = html`<span class="ins-card-d">${t("insights.noComparison")}</span>`;
@@ -115,14 +124,14 @@ function card(metric: ReportMetric, report: Report, q: InsightsQuery, selected: 
     <button type="submit" class="ins-card" name="metric" value="${metric.key}" aria-pressed="${metric.key === selected ? "true" : "false"}">${body}</button></form>`;
 }
 
-function dataView(report: Report, q: InsightsQuery, isInstagram: boolean): Html {
+function dataView(report: Report, earlier: Report | null, q: InsightsQuery, isInstagram: boolean): Html {
   const cards = report.catalog.filter((m) => m.active && m.cardOrder !== null).sort((a, b) => a.cardOrder! - b.cardOrder!);
   const chartable = cards.filter((m) => m.chartable);
   const metric = chartable.find((m) => m.key === q.metric) ?? chartable[0];
   const inactive = report.catalog.filter((m) => !m.active).map((m) => m.label);
   const hasRows = report.series.some((o) => o.value !== null);
   return html`${hasRows ? "" : stateCard("info", t("insights.empty.title"), t("insights.empty.body"))}
-    <div class="ins-cards">${cards.map((m) => card(m, report, q, metric?.key ?? ""))}</div>
+    <div class="ins-cards">${cards.map((m) => card(m, report, earlier, q, metric?.key ?? ""))}</div>
     ${inactive.length ? html`<p class="ins-note">${t("insights.inactive", { metrics: inactive.join(", ") })}</p>` : ""}
     ${metric ? html`<section class="panel ins-panel">
       <h3>${metric.label} per day</h3>
@@ -167,7 +176,7 @@ function notice(code: string): Html | string {
 
 /** The swappable page body (#insights-root). */
 function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands: Array<{ key: string; name: string }>, noticeCode: string): Html {
-  const { channels, selected, report, hasPosts, posts } = data;
+  const { channels, selected, report, hasPosts, posts, earlier } = data;
   const channel = selected ? channels.find((c) => c.id === selected.channelId) : undefined;
   // Every form below carries the channel actually shown, also when the URL relied on the default.
   const q = channel ? { ...data.query, channel: channel.id } : data.query;
@@ -192,7 +201,7 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
     const view = () => posts
       ? postsView(posts, q, platform, channel.platform === "instagram" ? "Meta" : platform,
         (control) => getForm("ins-field ins-sort", hidden(q), control, "change, submit"))
-      : dataView(report, q, channel.platform === "instagram");
+      : dataView(report, earlier, q, channel.platform === "instagram");
     body = html`${filters(channels, q, brands, channel.id)}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
   }
   return html`<div class="page ins-page" id="insights-root">${head}${notice(noticeCode)}${body}</div>`;

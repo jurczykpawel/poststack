@@ -77,18 +77,22 @@ async function loadPosts(ref: ChannelRef, { sort, cursor }: InsightsQuery): Prom
 export async function loadInsightsPage(workspaceId: string, params: URLSearchParams): Promise<{
   channels: InsightChannelOption[]; selected: ChannelRef | null; report: AccountReport | null; query: InsightsQuery;
   hasPosts: boolean; posts: PostReport | null;
+  /** Same-length period ending one day earlier; read only when a unique total is still missing. */
+  earlier: AccountReport | null;
 }> {
   const query = readInsightsQuery(params);
   const all = await insightChannels(workspaceId);
   const options = query.brand ? all.filter((c) => c.brandKey === query.brand) : all;
   const chosen = query.channel ? options.find((c) => c.id === query.channel) : options[0];
   const selected = chosen ? { workspaceId, channelId: chosen.id } : null;
-  if (!chosen || !selected || !(await hasFeature("insights"))) return { channels: options, selected, report: null, query, hasPosts: false, posts: null };
+  if (!chosen || !selected || !(await hasFeature("insights"))) return { channels: options, selected, report: null, query, hasPosts: false, posts: null, earlier: null };
   const connector = getInsightsConnector(chosen.platform);
   const hasPosts = !!connector?.posts;
   const view = hasPosts ? query.view : "";
   const to = providerToday(connector?.dayTimeZone);
   const report = await readAccountReport(selected, { from: shiftInsightDay(to, -query.range), to });
   const posts = view === "posts" ? await loadPosts(selected, query) : null;
-  return { channels: options, selected, report, query: { ...query, view, cursor: posts?.cursor ?? "" }, hasPosts, posts: posts?.report ?? null };
+  const pending = !posts && report.summary.some((s) => s.aggregation === "unique_range" && s.value === null);
+  const earlier = pending ? await readAccountReport(selected, { from: shiftInsightDay(to, -query.range - 1), to: shiftInsightDay(to, -1) }) : null;
+  return { channels: options, selected, report, query: { ...query, view, cursor: posts?.cursor ?? "" }, hasPosts, posts: posts?.report ?? null, earlier };
 }
