@@ -530,7 +530,10 @@ describe("YouTube",()=>{
     expect(connection).toMatchObject({transport:"youtube",access_state:"ready",reason:"none",budget_key:"youtube:project",claim_token:null});
     // channel, then two pages of one list request each; the second page is empty.
     expect(connection.usage_budget.requestTimes).toHaveLength(5);
-    expect(connection.next_due_at.getTime()).toBeGreaterThan(Date.now()+86000000);
+    // Next reading: 5 to 35 minutes into the next UTC day.
+    const nextDay=Date.parse(new Date(Date.now()+86400000).toISOString().slice(0,10));
+    expect(connection.next_due_at.getTime()-nextDay).toBeGreaterThanOrEqual(300000);
+    expect(connection.next_due_at.getTime()-nextDay).toBeLessThanOrEqual(2100000);
     expect(await service.getInsightStatus(ytRef)).toMatchObject({source:"youtube",displayStatus:"connected"});
   });
   it("collects with the token of a comments connection, whose only scope is force-ssl",async()=>{
