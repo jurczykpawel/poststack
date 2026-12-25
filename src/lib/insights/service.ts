@@ -88,10 +88,11 @@ function validateQuery(query: InsightQuery, catalog: readonly InsightMetric[]) {
 export async function readAccountInsights(ref: ChannelRef, query: InsightQuery): Promise<AccountReport> {
   await requireFeature("insights");
   const context = await repository.loadInsightContext(ref);
-  const catalog = getInsightsConnector(context.channel.platform)?.catalog() ?? [];
+  const connector = getInsightsConnector(context.channel.platform);
+  const catalog = connector?.catalog() ?? [];
   validateQuery(query, catalog);
   if (query.subjectKey !== context.channel.platform_id) throw invalidRange("Invalid insights subject");
-  const rows = await repository.readObservations(ref, query);
+  const rows = await repository.readObservations(ref, query, connector?.currentReadOnly);
   return buildAccountReport(catalog, rows, query, publicStatus(ref, context));
 }
 
@@ -147,7 +148,7 @@ export async function readPostReport(ref: ChannelRef, query: PostsQuery = {}): P
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw invalidRange("limit must be between 1 and 50");
   const metricKey = sort === "published" ? null : sort;
   const after = cursor === undefined ? null : decodePostCursor(cursor, sort);
-  const rows = await repository.readPosts(ref, platform, catalog, { metricKey, after, limit: limit + 1 });
+  const rows = await repository.readPosts(ref, platform, catalog, { metricKey, after, limit: limit + 1, currentReadOnly: connector.currentReadOnly });
   const posts = rows.slice(0, limit).map(row => ({
     id: row.subject_key, kind: row.kind, publishedAt: isoTime(row.published_at), caption: row.caption, permalink: row.permalink,
     metrics: Object.fromEntries(catalog.map(m => [m.key, row.metrics?.[m.key] ?? null])),
@@ -222,14 +223,16 @@ function latest(rows: InsightObservation[]) {
   return [...rows].sort((a,b)=>instant(b.fetchedAt)-instant(a.fetchedAt) || semantics(a).localeCompare(semantics(b)))[0];
 }
 function aggregate(metric: InsightMetric, rows: InsightObservation[], from: number, to: number): { value: string | null; complete: boolean; basis: string | null } {
-  const relevant = rows.filter(o=>instant(o.windowStart)>=from && instant(o.windowEnd)<=to && o.state === "available" && o.value !== null && !estimated(o) && Object.keys(o.dimensions).length === 0);
+  const usable = rows.filter(o=>o.state === "available" && o.value !== null && !estimated(o) && Object.keys(o.dimensions).length === 0);
+  // A lifetime total is the newest stored one, whenever it was read.
+  if (metric.aggregation === "latest_snapshot") {
+    const snapshot = latest(usable.filter(o=>o.grain === "snapshot"));
+    return {value:snapshot?.value ?? null,complete:!!snapshot,basis:snapshot?.boundaryBasis ?? null};
+  }
+  const relevant = usable.filter(o=>instant(o.windowStart)>=from && instant(o.windowEnd)<=to);
   if (metric.aggregation === "unique_range") {
     const exact = latest(relevant.filter(o=>o.grain === "range" && instant(o.windowStart)===from && instant(o.windowEnd)===to));
     return {value:exact?.value ?? null,complete:!!exact,basis:exact?.boundaryBasis ?? null};
-  }
-  if (metric.aggregation === "latest_snapshot") {
-    const snapshot = latest(relevant.filter(o=>o.grain === "snapshot"));
-    return {value:snapshot?.value ?? null,complete:!!snapshot,basis:snapshot?.boundaryBasis ?? null};
   }
   const days = relevant.filter(o=>o.grain === "day").sort((a,b)=>instant(a.windowStart)-instant(b.windowStart));
   let cursor = from;
@@ -275,7 +278,7 @@ export function buildAccountReport(catalog: readonly InsightMetric[], observatio
       {...o,windowStart:c.windowStart,providerDay:c.providerDay,snapshotDay:c.snapshotDay,boundaryBasis:c.boundaryBasis});
     const cohort = (grain: InsightObservation["grain"]) => {
       const candidates=rows.filter(o=>o.grain === grain);
-      const anchor=latest(candidates.filter(o=>o.state === "available" && instant(o.windowStart)>=from && instant(o.windowEnd)<=to));
+      const anchor=latest(candidates.filter(o=>o.state === "available" && (grain === "snapshot" || instant(o.windowStart)>=from && instant(o.windowEnd)<=to)));
       return anchor ? candidates.filter(o=>semantics(o)===semantics(anchor)) : [];
     };
     const seriesRows=cohort(query.grain);
@@ -285,7 +288,7 @@ export function buildAccountReport(catalog: readonly InsightMetric[], observatio
     const previous=aggregate(metric,aggregateRows,previousFrom,from);
     if (current.basis) bases.add(current.basis);
     return {metricKey:metric.key,aggregation:metric.aggregation,value:current.value,complete:current.complete,
-      comparisonPercent:current.complete && previous.complete && current.value!==null && previous.value!==null ? comparison(current.value,previous.value) : null,
+      comparisonPercent:metric.aggregation !== "latest_snapshot" && current.complete && previous.complete && current.value!==null && previous.value!==null ? comparison(current.value,previous.value) : null,
       reason:metric.reason ?? (current.complete ? null : metric.aggregation === "unique_range" ? "unique_range_unavailable" : "incomplete_coverage")};
   });
   const activeSummary=summary.filter(s=>entries.find(e=>e.key===s.metricKey)?.active);

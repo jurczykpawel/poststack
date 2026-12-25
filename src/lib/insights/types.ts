@@ -129,6 +129,9 @@ export interface InsightsConnector {
   readonly dayTimeZone?: string;
   readonly rangeMetrics?: readonly string[];
   requiredPermissions?(transport: string): readonly string[];
+  /** A lifetime number counts only while the newest read of its channel or post carries it: the platform
+   *  withholds a number (hidden subscribers or likes) by leaving it out, so an older value is not current. */
+  readonly currentReadOnly?: boolean;
   catalog(): readonly InsightMetric[];
   /** Bounded Insights GET; no speculative permissions endpoint. */
   access(credential: InsightCredential): Promise<InsightAccess>;

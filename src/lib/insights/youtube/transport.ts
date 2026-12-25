@@ -76,6 +76,7 @@ async function fetchVideos(credential: InsightCredential, cursor: string | null)
 
 export const youtubeInsightsConnector: InsightsConnector = {
   source: "youtube",
+  currentReadOnly: true,
   // Shown to the user only: either of the two connection scopes reads these, so Google's answer decides.
   requiredPermissions: () => ["https://www.googleapis.com/auth/youtube.readonly"],
   catalog: () => youtubeCatalog,
