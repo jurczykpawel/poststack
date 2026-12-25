@@ -1,5 +1,5 @@
 import { FACEBOOK_VIDEO_CAROUSEL_HINT, type VideoCarouselChannel } from "@/lib/platforms/facebook-video-carousel";
-import type { Provider, PublishRequest } from "./types";
+import type { FormatCapability, Provider, PublishRequest } from "./types";
 
 export type ValidateResult = { ok: true } | { ok: false; errors: string[] };
 
@@ -7,6 +7,16 @@ type CarouselMedia = { min: number; max: number; kinds: readonly ("image" | "vid
 const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos" })[kind]).join(" or ");
 export const carouselMinMessage = ({ min, kinds }: Omit<CarouselMedia, "max">) => `Add at least ${min} ${carouselItems(kinds)} for a carousel.`;
 export const carouselMaxMessage = ({ max, kinds }: Omit<CarouselMedia, "min">) => `A carousel can have up to ${max} ${carouselItems(kinds)}.`;
+
+/** Most photos one `image` post takes where there is no carousel format; 0 when it takes at most one. */
+export function photoLimit(caps: FormatCapability[]) {
+  const max = caps.find((c) => c.format === "image")?.media.max ?? 0;
+  return max > 1 && !caps.some((c) => c.format === "carousel") ? max : 0;
+}
+export const photoMaxMessage = (max: number) => `A post can have up to ${max} photos.`;
+export const photosOnlyMessage = (max: number) => `Several files in one post must all be photos (up to ${max}).`;
+export const photoListError = (max: number, kinds: string[]) =>
+  kinds.includes("video") ? photosOnlyMessage(max) : kinds.length > max ? photoMaxMessage(max) : undefined;
 
 export function validate(provider: Provider, request: PublishRequest, context?: { platform?: string; channel?: VideoCarouselChannel; mediaKinds?: string[] }): ValidateResult {
   const cap = provider.capabilities(context?.platform, context?.channel).find((c) => c.format === request.format);

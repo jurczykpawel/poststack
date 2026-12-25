@@ -49,7 +49,7 @@ export async function validateDeliveryRequest(request: PublishRequest, workspace
     if (ready.length) try { assertTikTokPhotoUrls(ready.map(m => m.url)); }
     catch (err) { throw new ApiError("invalid_request", err instanceof Error ? err.message : TIKTOK_PHOTO_DOMAIN_MSG, 422); }
   }
-  if (["carousel", "article", "story"].includes(request.format)) {
+  if (["carousel", "article", "story"].includes(request.format) || request.media.length > 1) {
     const checked = validate(getProviderForPlatform(platform), request, { platform, channel, mediaKinds: assets.filter(m => m.status === "ready").map(m => m.kind) });
     if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
   }

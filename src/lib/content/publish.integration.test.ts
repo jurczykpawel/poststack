@@ -747,3 +747,78 @@ describe("publishPost: carousel limit", () => {
       .rejects.toMatchObject({ status: 422, message: "A carousel can have up to 10 photos or videos." });
   });
 });
+
+// A platform whose `image` format takes several files (LinkedIn) gets all of them in one post.
+describe.skipIf(!TEST_DB)("publishPost: several photos in one post", () => {
+  const photos = (count: number) => Array.from({ length: count }, (_, i) => `https://cdn.example/photo-${count - i}.png`);
+  const byExtension: PublishPostDeps = { registerMedia: async (url, workspaceId) => {
+    const [m] = await db.insert(schema.media).values({ workspace_id: workspaceId, checksum: `c${Math.random()}`, storage_key: "k", url, kind: url.endsWith(".mp4") ? "video" : "image" }).returning();
+    return { id: m!.id };
+  } };
+  async function linkedin(urls: string[], type = "carousel") {
+    const ids = await fixtures({ platform: "linkedin", video_url: null, media_urls: urls });
+    await db.update(schema.channels).set({ platform: "linkedin" }).where(eq(schema.channels.id, ids.channelId));
+    const row = (await db.query.posts.findFirst({ where: eq(schema.posts.id, ids.postId) }))!;
+    await db.update(schema.content).set({ content_type: type }).where(eq(schema.content.id, row.content_id!));
+    return ids;
+  }
+  const publish = (ids: { postId: string; channelId: string }) => publishPost({ ...ids, when: "now" }, WS, byExtension);
+  const sentUrls = async (deliveryId: string) => {
+    const delivery = (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, deliveryId) }))!;
+    const rows = await db.query.media.findMany({ where: eq(schema.media.workspace_id, WS) });
+    return (delivery.payload as { media: { mediaId: string }[] }).media.map(ref => rows.find(row => row.id === ref.mediaId)?.url);
+  };
+
+  it("uploads three photos and posts them as one multiImage in list order", async () => {
+    const urls = photos(3);
+    const { delivery } = await publish(await linkedin(urls));
+    const ssrf = await import("@/lib/media/ssrf");
+    const downloaded: string[] = [];
+    const download = vi.spyOn(ssrf, "safeFetch").mockImplementation(async url => { downloaded.push(String(url)); return new Response(new Uint8Array([1]), { headers: { "content-length": "1" } }); });
+    let uploads = 0;
+    let body: { content?: unknown } = {};
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/rest/images?action=initializeUpload")) { uploads++; return Response.json({ value: { image: `urn:li:image:I${uploads}`, uploadUrl: `https://www.linkedin.com/dms-uploads/I${uploads}` } }); }
+      if (url.endsWith("/rest/posts")) { body = JSON.parse(String(init?.body)); return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:1" } }); }
+      return new Response(null, { status: 201 });
+    }));
+    try {
+      const { processPublish } = await import("@/lib/deliveries/publish-worker");
+      await processPublish({ postId: delivery.id }, { logger: console, job: { attempts: 1, max_attempts: 5 } } as never);
+    } finally { download.mockRestore(); vi.unstubAllGlobals(); }
+    expect(uploads).toBe(3);
+    expect(downloaded).toEqual(urls);
+    expect(body.content).toEqual({ multiImage: { images: [1, 2, 3].map(i => ({ id: `urn:li:image:I${i}` })) } });
+  });
+
+  it.each(["carousel", "image", "video"])("takes nine photos of content typed %s", async type => {
+    const urls = photos(9);
+    const { delivery } = await publish(await linkedin(urls, type));
+    expect(delivery.format).toBe("image");
+    expect(await sentUrls(delivery.id)).toEqual(urls);
+  });
+
+  it.each([
+    ["ten photos", photos(10), "A post can have up to 9 photos."],
+    ["a photo with a video", ["https://cdn.example/a.png", "https://cdn.example/b.mp4"], "Several files in one post must all be photos (up to 9)."],
+  ])("refuses %s before anything is queued", async (_name, urls, message) => {
+    await expect(publish(await linkedin(urls))).rejects.toMatchObject({ status: 422, message });
+    expect(await db.query.deliveries.findMany({ where: eq(schema.deliveries.workspace_id, WS) })).toHaveLength(0);
+  });
+
+  it("keeps every photo when the media of a scheduled post is edited", async () => {
+    const ids = await linkedin(photos(2));
+    const { delivery } = await publishPost({ ...ids, when: "2030-01-01T08:00:00Z" }, WS, byExtension);
+    const urls = photos(4);
+    const { patchPost } = await import("./service");
+    vi.stubGlobal("fetch", vi.fn());
+    // The edit registers media itself, so the new files are already in the library.
+    for (const url of urls) await byExtension.registerMedia(url, WS);
+    await patchPost(ids.postId, WS, { mediaUrls: urls });
+    vi.unstubAllGlobals();
+    expect(await sentUrls(delivery.id)).toEqual(urls);
+    await patchPost(ids.postId, WS, { description: "new words" });
+    expect(await sentUrls(delivery.id)).toEqual(urls);
+  });
+});

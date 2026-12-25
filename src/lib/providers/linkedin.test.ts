@@ -146,6 +146,18 @@ describe("linkedin Posts and Images API", () => {
   });
 });
 
+describe("linkedin several files", () => {
+  it("uploads nothing when one of them turns out to be a video", async () => {
+    const calls = stubRest();
+    await expect(linkedinProvider.publish({
+      tokens, accountId: "li_1", channelMetadata: {},
+      request: { format: "image", media: [{ mediaId: "a" }, { mediaId: "b" }] },
+      mediaUrls: ["https://cdn.example/a", "https://cdn.example/b"], mediaKinds: ["image", "video"],
+    })).rejects.toThrow("Several files in one post must all be photos (up to 9).");
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("linkedin video processing", () => {
   const status = (value: string) => Response.json({ ...docs.linkedin.video.body, status: value });
   const isStatus = (url: string) => url === "https://api.linkedin.com/rest/videos/urn%3Ali%3Avideo%3AV1";

@@ -814,3 +814,31 @@ describe("continuing a saved draft in Compose", () => {
     }
   });
 });
+
+it.skipIf(!TEST_DB)("sends LinkedIn and Instagram the whole photo list and keeps the video out of LinkedIn", async () => {
+  await db.insert(channels).values({ workspace_id: workspaceId, platform: "linkedin", platform_id: "li-compose", display_name: "TSA LI", brand_key: "techskills.academy", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "w-li", status: "active" });
+  const urls = [3, 1, 2].map(i => `https://cdn.example.test/li-${i}.jpg`);
+  await db.insert(media).values(urls.map((url, i) => ({ workspace_id: workspaceId, checksum: `li-photo-${i}`, storage_key: `li-${i}.jpg`, url, kind: "image" as const, status: "ready" as const })));
+  const submit = (mediaUrls: string[], title: string) => app.request("/compose", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title, contentType: "carousel", mediaUrl: mediaUrls[0], mediaUrls, posts: [{ platform: "linkedin" }, { platform: "instagram" }], publish: { mode: "schedule", at: "2030-01-01T08:00:00Z" } }) }) });
+
+  const response = await submit(urls, "Photos for both");
+  expect(response.status).toBe(303);
+  const item = (await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Photos for both")) }))!;
+  const rows = await db.query.posts.findMany({ where: and(eq(posts.workspace_id, workspaceId), eq(posts.content_id, item.id)) });
+  const library = await db.query.media.findMany({ where: eq(media.workspace_id, workspaceId) });
+  const sent = await Promise.all(rows.map(async row => {
+    const delivery = (await db.query.deliveries.findFirst({ where: and(eq(deliveries.workspace_id, workspaceId), eq(deliveries.id, row.delivery_id!)) }))!;
+    return [row.platform, delivery.format, (delivery.payload as { media: { mediaId: string }[] }).media.map(m => library.find(a => a.id === m.mediaId)?.url)];
+  }));
+  expect(sent.sort()).toEqual([["instagram", "carousel", urls], ["linkedin", "image", urls]]);
+
+  for (const [mediaUrls, message] of [
+    [[urls[0]!, "https://cdn.example.test/tt3.mp4"], "Several files in one post must all be photos (up to 9)."],
+    [Array(10).fill(urls[0]), "A post can have up to 9 photos."],
+  ] as const) {
+    const refused = await submit([...mediaUrls], "Refused photos");
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain(message);
+  }
+  expect(await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Refused photos")) })).toBeUndefined();
+});

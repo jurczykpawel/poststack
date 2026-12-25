@@ -253,3 +253,81 @@ for (const width of [1440, 390]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Compose takes several photos for LinkedIn and says at the channel why a video cannot join them", async ({ page }, info) => {
+  await setPro(page.request);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { errors } = watchConsole(page);
+  const urls = [1, 2, 3].map(i => `https://cdn.example/linkedin-${i}.png`);
+  await page.route("https://cdn.example/**", route => route.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#427d93"/><text x="100" y="125" text-anchor="middle" font-size="80" fill="white">${route.request().url().match(/(\d)\.png/)?.[1]}</text></svg>` }));
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  const { rows: [linkedin] } = await client.query("insert into channels(workspace_id,platform,platform_id,display_name,brand_key,token_encrypted,webhook_secret,status) select workspace_id,'linkedin','li-photos','E2E LinkedIn',brand_key,token_encrypted,'li-photos',status from channels where platform='instagram' limit 1 returning id");
+  try {
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    for (const platform of ["Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: platform }).click();
+    await page.getByLabel("Title (internal)").fill("Several photos");
+    await page.getByLabel("Media URL", { exact: true }).fill(urls[0]!);
+    const add = async (url: string) => {
+      await page.getByRole("button", { name: "Add media", exact: true }).click();
+      await page.getByLabel("Additional media URL").fill(url);
+      await page.getByRole("button", { name: "Add URL", exact: true }).click();
+    };
+    for (const url of urls.slice(1)) await add(url);
+    const linkedinTarget = page.locator(".target").filter({ hasText: "LinkedIn" });
+    await expect(page.locator("[data-compose-slide]")).toHaveCount(3);
+    await expect(linkedinTarget.locator(".carousel-notice")).toBeHidden();
+    // LinkedIn takes fewer photos than Instagram, so its limit holds.
+    await expect(page.getByText("Carousel (2–9 media)", { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("3 / 9", { exact: true })).toBeVisible();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect(page.locator(".pv-card [data-carousel-count]")).toHaveText("1 / 3");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.evaluate(() => { (document.activeElement as HTMLElement)?.blur(); window.scrollTo(0, 0); });
+      await page.screenshot({ path: info.outputPath(`linkedin-photos-${width}.png`), fullPage: true });
+    }
+    await add("https://cdn.example/clip.mp4");
+    await expect(linkedinTarget.locator(".carousel-notice")).toHaveText("Several files in one post must all be photos (up to 9).");
+    await page.screenshot({ path: info.outputPath("linkedin-video-390.png"), fullPage: true });
+    expect(errors.filter(e => !e.includes("clip.mp4"))).toEqual([]);
+  } finally {
+    await client.query("delete from channels where id=$1", [linkedin.id]);
+    await client.end();
+  }
+});
+
+test("Compose holds ten photos back once LinkedIn joins them", async ({ page }) => {
+  await setPro(page.request);
+  await page.route("https://cdn.example/**", route => route.fulfill({ contentType: "image/png", body: uploadPng }));
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  const { rows: [linkedin] } = await client.query("insert into channels(workspace_id,platform,platform_id,display_name,brand_key,token_encrypted,webhook_secret,status) select workspace_id,'linkedin','li-limit','E2E LinkedIn',brand_key,token_encrypted,'li-limit',status from channels where platform='instagram' limit 1 returning id");
+  try {
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    const target = (name: string) => page.locator(".target").filter({ hasText: name });
+    for (const platform of ["Facebook", "TikTok", "LinkedIn"]) await target(platform).click();
+    await page.getByLabel("Title (internal)").fill("Ten photos");
+    await page.getByLabel("Media URL", { exact: true }).fill("https://cdn.example/ten-1.png");
+    for (let i = 2; i <= 10; i++) {
+      await page.getByRole("button", { name: "Add media", exact: true }).click();
+      await page.getByLabel("Additional media URL").fill(`https://cdn.example/ten-${i}.png`);
+      await page.getByRole("button", { name: "Add URL", exact: true }).click();
+    }
+    const submit = page.locator(".compose-pubbar button[type=submit]");
+    await expect(submit).toBeEnabled();
+    await target("LinkedIn").click();
+    await expect(target("LinkedIn").locator(".carousel-notice")).toHaveText("A post can have up to 9 photos.");
+    await expect(target("Instagram").locator(".carousel-notice")).toBeHidden();
+    await expect(submit).toBeDisabled();
+    await target("LinkedIn").click();
+    await expect(submit).toBeEnabled();
+  } finally {
+    await client.query("delete from channels where id=$1", [linkedin.id]);
+    await client.end();
+  }
+});
