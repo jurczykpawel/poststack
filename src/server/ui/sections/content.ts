@@ -9,6 +9,7 @@ import { inArray, and, eq, asc, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
+import { isPending } from "./queue-data";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { listContent, getContent, getPost, patchPost, type PostRow } from "@/lib/content/service";
@@ -242,7 +243,7 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.scheduled_date ? html`<small class="meta-mono">${localTime(post.scheduled_date)}</small>` : ""}
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
-      ${post.delivery_id && ["scheduled", "held"].includes(post.status)
+      ${post.delivery_id && isPending(post.status)
         ? post.channelRemoved ? warning(CHANNEL_REMOVED) : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")
         : ""}
     </div>`;

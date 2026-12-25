@@ -2,6 +2,7 @@ import recordedWebhook from "../../../tests/fixtures/webhook-consumer.json";
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createHash } from "crypto";
+import { settledJobs } from "../../../tests/helpers/drain-queue";
 
 // Mock the network/crypto boundary; the DB is real.
 const provider = {
@@ -1585,10 +1586,14 @@ describe("outbound delivery state machine", () => {
   });
 
   // Runs every job that is due, the way the worker process would; `dueNow` first moves delayed jobs up.
+  // A run beside one that is held mid-send leaves the waiting for finished jobs to that one.
+  let running = 0;
   const runQueue = async (dueNow = false) => {
     if (dueNow) await db.execute(sql`update graphile_worker._private_jobs set run_at = now() where locked_at is null`);
     const { runOnce } = await import("graphile-worker");
-    await runOnce({ connectionString: TEST_DB!, taskList: { "outgoing-message": w.processOutgoingMessage as never } });
+    running++;
+    await runOnce({ connectionString: TEST_DB!, taskList: { "outgoing-message": w.processOutgoingMessage as never } }).finally(() => { running--; });
+    if (!running) await settledJobs(db.$client);
   };
   const recheckDelaySeconds = async (key: string) => {
     const r = await db.execute(sql`select extract(epoch from run_at - now())::int as s from graphile_worker.jobs where key = ${`recheck:${key}`}`);

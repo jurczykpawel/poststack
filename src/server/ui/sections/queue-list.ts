@@ -13,7 +13,7 @@ import { rescheduleForm } from "../components/reschedule";
 import { statusBadge } from "../components/status";
 import { urlLink } from "../components/url";
 import {
-  QUEUE_SECTIONS, channelOptions, getQueueItem, isQueueSection, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
+  QUEUE_SECTIONS, channelOptions, getQueueItem, isPending, isQueueSection, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
   type QueueFilters, type QueueRow, type QueueSection,
 } from "./queue-data";
 
@@ -58,7 +58,6 @@ function actionForm(id: string, verb: string, label: string, opts: { confirm?: s
 const PUBLISH_CONFIRM = "Publish this post now?";
 const RETRY_CONFIRM = "Retry publishing this post now?";
 const CANCEL_CONFIRM = "Cancel this post? It will not be published.";
-const isPending = (status: string) => status === "scheduled" || status === "held";
 
 /** One visible action and a menu; everything else lives in the post's panel. */
 function rowActions(r: QueueRow, st: ListState): Html | string {
@@ -85,6 +84,8 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
 
 const channelCell = (r: QueueRow) => html`<span class="q-chan" title="${r.channelName}">${platformGlyph(r.platform, 14, r.metadata)}<span>${r.channelName}</span></span>`;
 const textOf = (r: QueueRow) => r.text ?? html`<span class="muted">No text · ${r.format}</span>`;
+// Held posts carry their reason in the Problem column; a scheduled row has no other place for it.
+const removedNote = (r: QueueRow) => r.status === "scheduled" && r.channelRemoved ? html`<small class="q-gone dl-problem">${r.lastError}</small>` : "";
 
 function sectionRow(r: QueueRow, section: PanelSection, st: ListState, tz: string): Html {
   const stamp = section === "scheduled" ? clock(r.scheduledAt, tz) : relTime(r.scheduledAt);
@@ -96,6 +97,7 @@ function sectionRow(r: QueueRow, section: PanelSection, st: ListState, tz: strin
     <span class="q-fmt">${r.format}</span>
     <span class="q-meta">${r.channelName} · ${stamp}</span>
     <span class="q-end">${r.status === "scheduled" || r.status === "sent" || r.status === "canceled" ? "" : statusBadge(r.status)}${rowActions(r, st)}</span>
+    ${removedNote(r)}
   </li>`;
 }
 
@@ -215,7 +217,7 @@ function shared(st: ListState, channels: { id: string; label: string }[], format
 function fullListColumns(section: QueueSection, st: ListState, tz: string): ListColumn<QueueRow>[] {
   const when: ListColumn<QueueRow> = { label: "When", width: st.open && section === "attention" ? "92px" : "13%", cell: (r) => html`<span class="dl-when" data-local-title="${r.scheduledAt.toISOString()}" title="${fmtDate(r.scheduledAt)}">${section === "scheduled" ? `${shortDate(r.scheduledAt, tz)}, ${clock(r.scheduledAt, tz)}` : relTime(r.scheduledAt)}</span>` };
   const channel: ListColumn<QueueRow> = { label: "Channel", width: "18%", cell: channelCell };
-  const text: ListColumn<QueueRow> = { label: "Post", width: "33%", main: true, cell: textOf };
+  const text: ListColumn<QueueRow> = { label: "Post", width: "33%", main: true, cell: (r) => html`${textOf(r)}${removedNote(r)}` };
   const acts: ListColumn<QueueRow> = { label: "", width: section === "attention" || section === "scheduled" ? (st.open ? "130px" : "216px") : "17%", cell: (r) => rowActions(r, st) };
   const status: ListColumn<QueueRow> = { label: "Status", width: "11%", cell: (r) => statusBadge(r.status) };
   const middle: ListColumn<QueueRow> = section === "attention"

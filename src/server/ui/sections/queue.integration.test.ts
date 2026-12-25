@@ -214,6 +214,75 @@ describe("queue section", () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("posts of a removed channel", () => {
+  const SENTENCE = "The channel for this post was removed, so it cannot be published.";
+  const get = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+  /** The markup of one post's row on the sectioned page or in a full list. */
+  const rowOf = (page: string, id: string) => {
+    const at = page.search(new RegExp(`<(li|tr)[^>]*data-row="${id}"`));
+    expect(at).toBeGreaterThan(-1);
+    return page.slice(at, page.indexOf(page.startsWith("<li", at) ? "</li>" : "</tr>", at));
+  };
+  async function views(status: (typeof deliveries.$inferInsert)["status"], removed: boolean) {
+    const { chId, id } = await seedDelivery(status, "stored reason");
+    if (removed) await db.update(channels).set({ deleted_at: new Date() }).where(eq(channels.id, chId));
+    const section = status === "held" || status === "failed" || status === "unknown" ? "attention"
+      : status === "sent" ? "published" : status === "canceled" ? "canceled" : "scheduled";
+    const list = [rowOf(await get(`/queue?status=${section}&channel=${chId}`), id)];
+    if (section !== "attention") list.push(rowOf(await get(`/queue?channel=${chId}`), id));
+    const opened = await get(`/queue?status=${section}&channel=${chId}&open=${id}`);
+    const panel = opened.slice(opened.indexOf("q-panel-status"), opened.indexOf("q-tech"));
+    return { list, panel, page: await get(`/queue/${id}`) };
+  }
+
+  for (const status of ["scheduled", "held"] as const) {
+    it(`says so on the list, the panel and the post page: ${status}`, async () => {
+      if (!TEST_DB) return;
+      const v = await views(status, true);
+      for (const out of [...v.list, v.panel, v.page]) expect(out).toContain(SENTENCE);
+    });
+  }
+
+  it("leaves a normal channel and every other status as they were", async () => {
+    if (!TEST_DB) return;
+    const cases = [
+      ["scheduled", false], ["held", false], ["sending", true], ["processing", true],
+      ["sent", true], ["canceled", true], ["failed", true], ["unknown", true],
+    ] as const;
+    for (const [status, removed] of cases) {
+      const v = await views(status, removed);
+      for (const out of [...v.list, v.panel, v.page]) expect(out, `${status} removed=${removed}`).not.toContain(SENTENCE);
+      expect(v.page).toContain("stored reason");
+    }
+  });
+
+  it("the remove dialog counts the channel's waiting posts of this workspace", async () => {
+    if (!TEST_DB) return;
+    const dialog = async (id: string) => /hx-confirm="(Remove this channel[^"]*)"/.exec(await get(`/channels/${id}`))?.[1];
+    const plain = "Remove this channel? It stops publishing and leaves the list.";
+    const { chId } = await seedDelivery("sent");
+    expect(await dialog(chId)).toBe(plain);
+
+    const add = (status: "scheduled" | "held" | "sending" | "canceled", workspace = workspaceId) =>
+      db.insert(deliveries).values({ workspace_id: workspace, channel_id: chId, format: "reel", status, payload: {}, scheduled_at: new Date(), run_at: new Date() });
+    const [other] = await db.insert(workspaces).values({ name: "Other", slug: `other-r-${Math.random().toString(36).slice(2)}` }).returning();
+    await add("sending");
+    await add("canceled");
+    await add("scheduled", other!.id);
+    await seedDelivery("scheduled"); // another channel
+    expect(await dialog(chId)).toBe(plain);
+
+    await add("scheduled");
+    expect(await dialog(chId)).toBe(`${plain} 1 scheduled post on it will not be published while it is removed.`);
+    await add("held");
+    expect(await dialog(chId)).toBe(`${plain} 2 scheduled posts on it will not be published while it is removed.`);
+    // The head re-rendered after an action carries the same dialog.
+    const res = await app.request(`/channels/${chId}/pause`, { method: "POST", headers: htmx() });
+    expect(await res.text()).toContain("2 scheduled posts on it");
+    await db.delete(workspaces).where(eq(workspaces.id, other!.id));
+  });
+});
+
 describe("TikTok Queue confirmation", () => {
   async function held() {
     const d = await seedDelivery("held", "Review current TikTok settings");

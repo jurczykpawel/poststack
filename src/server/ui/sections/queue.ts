@@ -17,7 +17,7 @@ import { urlLink, safeHttpUrl } from "../components/url";
 import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader } from "../components/toast";
 import { editDeliveryText } from "@/lib/content/service";
-import { getQueueItem, resolveZone, type QueueItem } from "./queue-data";
+import { getQueueItem, isPending, resolveZone, type QueueItem } from "./queue-data";
 import { currentListUrl, renderQueue } from "./queue-list";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -104,8 +104,6 @@ function attemptTimeline(post: DeliveryRow): Html {
 
 const HX_HEAD = `hx-target="#post-detail-head" hx-swap="outerHTML"`;
 
-const isPendingStatus = (s: string) => s === "scheduled" || s === "held";
-
 function detailActions(post: DeliveryRow, channelRemoved: boolean): Html {
   const back = `/queue/${post.id}`;
   const retry = post.status === "failed" && !channelRemoved
@@ -117,7 +115,7 @@ function detailActions(post: DeliveryRow, channelRemoved: boolean): Html {
     ? html`<form method="post" action="${back}/cancel" hx-post="${back}/cancel" ${raw(HX_HEAD)} hx-confirm="Cancel this post? It will not be published." data-confirm-label="Cancel post">${btn({ label: "Cancel", variant: "danger", icon: "close" })}</form>`
     : "";
   if (!retry && !cancel && !confirm) return html``;
-  return html`<div class="action-bar">${confirm}${retry}${cancel}${cancel && !confirm && !channelRemoved && isPendingStatus(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
+  return html`<div class="action-bar">${confirm}${retry}${cancel}${cancel && !confirm && !channelRemoved && isPending(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
 }
 
 function postDetailHead(item: QueueItem): Html {

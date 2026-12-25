@@ -1812,6 +1812,9 @@ form.htmx-request { opacity: 0.85; transition: opacity 0.1s; }
 .q-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); }
 .q-fmt { font: 400 12px var(--font-mono); color: var(--text-2); }
 .q-meta { display: none; }
+.q-gone { display: block; white-space: normal; }
+.q-row > .q-gone { grid-column: 3 / -1; margin-top: -8px; }
+.q-row:has(> .q-gone) { padding-block: 8px; }
 .q-end, .q-act { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .q-end, .dl-table .q-act { position: relative; z-index: 1; }
 /* An open row menu must sit above the next rows' actions, or a click on it lands on the neighbour's button. */
@@ -1845,6 +1848,7 @@ form.htmx-request { opacity: 0.85; transition: opacity 0.1s; }
   .q-text { grid-area: text; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .q-meta { display: block; grid-area: meta; font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .q-end { grid-area: end; }
+  .q-row > .q-gone { grid-column: 1 / -1; margin-top: 0; }
   .q-menu > summary { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .q-more .btn, .q-panel-acts .btn, .q-band .btn { min-height: 44px; }
   .q-daychip { min-height: 44px; }

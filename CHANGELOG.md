@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The bundled nginx now accepts media uploads up to 4 GiB; existing installations need the new `docker/nginx.conf`.
 - A media upload that takes longer than 5 minutes is no longer cut off; the app now allows one hour.
 - A reply that fails because its channel was removed or disabled between retries now gives that as the reason.
+- Queue says when a waiting post's channel was removed, and removing a channel tells how many scheduled posts will not be published.
 - A reply that cannot reach the platform now says "Could not connect to the platform." instead of a technical network error.
 - Deleting a contact now removes exactly that contact's queued jobs.
 - API: a request body that is not valid JSON is now reported as such.
