@@ -20,6 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A media upload that takes longer than 5 minutes is no longer cut off; the app now allows one hour.
 - A reply that fails because its channel was removed or disabled between retries now gives that as the reason.
 - Queue says when a waiting post's channel was removed, and removing a channel tells how many scheduled posts will not be published.
+- Compose: the carousel type label now follows the media limit of the selected channels.
 - A reply that cannot reach the platform now says "Could not connect to the platform." instead of a technical network error.
 - Deleting a contact now removes exactly that contact's queued jobs.
 - The Inbox reply box now shows that a send is in progress, keeps keyboard focus afterwards, and refreshed times no longer flash in UTC.

@@ -134,6 +134,11 @@
       else if (e.key === "Tab") { close(); }
     });
     select.addEventListener("change", syncLabel); // keep in sync if value is changed elsewhere
+    // Option text can change after build (e.g. x-text): refresh the copies.
+    new MutationObserver(function () {
+      optEls.forEach(function (el, j) { if (select.options[j]) el.lastChild.textContent = select.options[j].textContent; });
+      syncLabel();
+    }).observe(select, { childList: true, characterData: true, subtree: true });
 
     if (select.disabled) wrap.classList.add("is-disabled");
     select.classList.add("ps-native-hidden");
