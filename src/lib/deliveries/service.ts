@@ -131,6 +131,14 @@ export async function getDelivery(id: string, workspaceId: string): Promise<Deli
   });
 }
 
+/** Cancels a delivery that is not being sent or finished; false when its status does not allow it. */
+export async function cancelPendingDelivery(id: string, workspaceId: string, tx: DbTx): Promise<boolean> {
+  const rows = await tx.update(deliveries).set({ status: "canceled", updated_at: new Date() })
+    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", "unknown"])))
+    .returning({ id: deliveries.id });
+  return rows.length > 0;
+}
+
 export async function cancelDelivery(id: string, workspaceId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.select({ id: posts.id }).from(posts)
@@ -138,10 +146,7 @@ export async function cancelDelivery(id: string, workspaceId: string): Promise<v
     const [existing] = await tx.select({ id: deliveries.id }).from(deliveries)
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
     if (!existing) throw new ApiError("not_found", "Delivery not found", 404);
-    const [row] = await tx.update(deliveries).set({ status: "canceled", updated_at: new Date() })
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", "unknown"])))
-      .returning({ id: deliveries.id });
-    if (!row) throw new ApiError("conflict", "Post is not cancelable", 409);
+    if (!await cancelPendingDelivery(id, workspaceId, tx)) throw new ApiError("conflict", "Post is not cancelable", 409);
     await tx.update(posts).set({ status: "planned", delivery_id: null, updated_at: new Date() })
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id)));
   });
