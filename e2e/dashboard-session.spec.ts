@@ -425,6 +425,60 @@ test.describe("history entries after a different account signed in", () => {
     return fields.length;
   }, TYPED);
 
+  async function conversation() {
+    const key = `history-${crypto.randomUUID()}`;
+    const channelId = (await db.query("INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status) VALUES ($1, 'facebook', $2, $2, 'x', 's', 'active') RETURNING id", [wsIds[0], key])).rows[0].id;
+    const contactId = (await db.query("INSERT INTO contacts (workspace_id, display_name) VALUES ($1, $2) RETURNING id", [wsIds[0], key])).rows[0].id;
+    await db.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [contactId, channelId, key]);
+    const cv = (await db.query("INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, last_message_at, last_inbound_at) VALUES ($1, $2, $3, 'facebook', now(), now()) RETURNING id", [wsIds[0], channelId, contactId])).rows[0].id;
+    await db.query("INSERT INTO messages (conversation_id, direction, platform_message_id, text) VALUES ($1, 'inbound', $2, 'Hello')", [cv, key]);
+    return cv;
+  }
+
+  test("pagehide forgets a cleared inbox reply", async ({ page }) => {
+    const cv = await conversation();
+    await page.goto(`/inbox?open=${cv}`);
+    const reply = page.locator(`#reply-text-${cv}`);
+    await reply.fill(TYPED);
+    const hide = () => page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      return history.state;
+    });
+    expect((await hide()).psReply.text).toBe(TYPED);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await reply.clear();
+    expect(await hide()).not.toHaveProperty("psReply");
+  });
+
+  for (const width of [1440, 390]) {
+    test(`Back restores an unsent inbox reply (${width}px)`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 844 });
+      const cv = await conversation();
+      const other = await conversation();
+      const reply = page.locator(`#reply-text-${cv}`);
+      await page.goto(`/inbox?open=${cv}`);
+      await reply.fill(TYPED);
+      await page.goto(`/inbox?open=${other}`);
+      await expect(page.locator(`#reply-text-${other}`)).toHaveValue("");
+      await page.goto("/content");
+      await back(page, /inbox/);
+      await back(page, /inbox/);
+      await expect(reply).toHaveValue(TYPED);
+      await page.screenshot({ path: info.outputPath(`reply-${width}.png`) });
+      await page.locator("#thread .reply-bar button[type=submit]").click();
+      await expect(reply).toHaveValue("");
+      await page.goto("/content");
+      await back(page, /inbox/);
+      await expect(reply).toHaveValue("");
+      await reply.fill(TYPED);
+      await page.goto("/content");
+      await switchAccount(page);
+      await back(page, /inbox/);
+      expect(await leftovers(page)).toEqual([]);
+      expect(JSON.stringify(await page.evaluate(() => history.state))).not.toContain(TYPED);
+    });
+  }
+
   for (const width of [1440, 390]) {
     test(`Back shows an empty rule form (${width}px)`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 844 });

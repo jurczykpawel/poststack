@@ -36,6 +36,26 @@
       window.addEventListener("hashchange", mark);
       window.addEventListener("popstate", mark);
       mark();
+
+      // The reply field arrives after native form restoration, in the thread fragment.
+      if (window.location.pathname === "/inbox") {
+        var field = function () { return document.querySelector('#thread textarea[id^="reply-text-"]'); };
+        window.addEventListener("pagehide", function () {
+          var reply = field();
+          if (!reply) return;
+          var state = { ...history.state };
+          if (reply.value) state.psReply = { id: reply.id, text: reply.value };
+          else delete state.psReply;
+          history.replaceState(state, "");
+        });
+        window.addEventListener("htmx:afterSwap", function (event) {
+          if (event.target.id !== "thread" || !history.state?.psReply) return;
+          var { psReply, ...state } = history.state;
+          history.replaceState(state, "");
+          var reply = field();
+          if (reply?.id === psReply.id && !reply.value) reply.value = psReply.text;
+        });
+      }
     }
   }
   var notices = {
