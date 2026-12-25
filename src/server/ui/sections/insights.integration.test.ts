@@ -278,9 +278,18 @@ describe("insights states", () => {
     expect(text).toContain("does not provide account statistics");
   });
 
-  it("explains a paused channel", async () => {
+  it("offers supported channels for a Facebook link", async () => {
+    const id = randomUUID();
+    await db.insert(s.channels).values({ id, workspace_id: WS, platform: "facebook", platform_id: id, display_name: "Page", token_encrypted: (await import("@/lib/crypto")).encryptTokens({ access_token: "test-page" }), webhook_secret: "unused" });
+    const { text } = await page(`/insights?channel=${id}`);
+    expect(text).toContain("Insights are unavailable for Facebook");
+    expect(text).toContain(`value="${IG}"`);
+    expect(text).not.toContain(`value="${id}"`);
+  });
+
+  it.each(["paused", "disabled"] as const)("explains a %s channel", async (status) => {
     await connect(IG, "facebook", revision);
-    await db.update(s.channels).set({ status: "paused" }).where(eq(s.channels.id, IG));
+    await db.update(s.channels).set({ status }).where(and(eq(s.channels.workspace_id, WS), eq(s.channels.id, IG)));
     const { text } = await page(`/insights?channel=${IG}`);
     expect(text).toContain("Channel is paused");
     expect(text).toContain(`href="/channels/${IG}"`);
@@ -404,6 +413,14 @@ describe("insights posts tab", () => {
   const tab = (query = "", headers: Record<string, string> = {}) => page(`/insights?channel=${IG}&view=posts${query}`, headers);
   const captions = (text: string) => [...text.matchAll(/caption (\d+)\./g)].map((m) => Number(m[1]));
   const cell = (label: string, value: string) => new RegExp(`data-label="${label}">${value}</td>`);
+
+  it("keeps Instagram post views during channel sign-in", async () => {
+    await seedPosts([{ id: 1, views: "31" }]);
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(and(eq(s.channels.workspace_id, WS), eq(s.channels.id, IG)));
+    const { text } = await tab();
+    expect(text).toContain("Sign in again");
+    expect(text).toMatch(cell("Views", "31"));
+  });
 
   it("offers the tab next to the account screen, which stays the default", async () => {
     await seedPosts([{ id: 1, views: "3" }]);
@@ -600,6 +617,19 @@ describe("insights screen for a YouTube channel", () => {
   const screen = (query = "") => page(`/insights?channel=${CHANNEL}${query}`);
   const main = async (query = "") => (await screen(query)).text;
   const instagramCopy = /dashed line|48 hours|Pacific|30 days<\/button>|recent history|recent days|data you already collected stays/;
+
+  it.each(["empty", "account", "posts"])("requests channel sign-in and preserves readings: %s", async (view) => {
+    if (view === "empty") await connect(CHANNEL, "youtube", ytRevision);
+    else await seed();
+    await connection(CHANNEL, { last_attempt_at: new Date(Date.now() - 5 * DAY) });
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(and(eq(s.channels.workspace_id, WS), eq(s.channels.id, CHANNEL)));
+    const text = await main(view === "posts" ? "&view=posts" : "");
+    expect(text).toContain('href="/api/oauth/youtube">Sign in again');
+    expect(text).not.toMatch(/Channel is paused|Collection looks delayed|action="\/insights\/refresh"/);
+    if (view === "account") expect(text).toContain(">45,000<");
+    if (view === "posts") expect(text).toContain('data-label="Views">77</td>');
+    expect((await service.getInsightStatus(ref)).reason).toBe("token_required");
+  });
 
   it("shows the latest channel totals as cards, without a range, chart or comparison", async () => {
     await seed();

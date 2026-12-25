@@ -53,7 +53,7 @@ export function insightPlatforms(): string[] {
 async function insightChannels(workspaceId: string): Promise<InsightChannelOption[]> {
   const rows = await db.select({ id: channels.id, platform: channels.platform, display_name: channels.display_name, username: channels.username, platform_id: channels.platform_id, brand_key: channels.brand_key, connection_mode: channels.connection_mode })
     .from(channels).where(and(eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at))).orderBy(asc(channels.created_at), asc(channels.id));
-  return rows.filter((r) => getInsightsConnector(r.platform)).map((r) => ({
+  return rows.map((r) => ({
     id: r.id, platform: r.platform, brandKey: r.brand_key, connection_mode: r.connection_mode,
     label: `${PLATFORM_LABELS[r.platform] ?? r.platform} · ${r.display_name ?? r.username ?? r.platform_id}`,
   }));
@@ -76,16 +76,17 @@ async function loadPosts(ref: ChannelRef, { sort, cursor }: InsightsQuery): Prom
  */
 export async function loadInsightsPage(workspaceId: string, params: URLSearchParams): Promise<{
   channels: InsightChannelOption[]; selected: ChannelRef | null; report: AccountReport | null; query: InsightsQuery;
-  hasPosts: boolean; posts: PostReport | null;
+  unsupported?: Platform; hasPosts: boolean; posts: PostReport | null;
   /** Same-length period ending one day earlier; read only when a unique total is still missing. */
   earlier: AccountReport | null;
 }> {
   const query = readInsightsQuery(params);
   const all = await insightChannels(workspaceId);
-  const options = query.brand ? all.filter((c) => c.brandKey === query.brand) : all;
+  const scoped = query.brand ? all.filter((c) => c.brandKey === query.brand) : all;
+  const options = scoped.filter((c) => getInsightsConnector(c.platform));
   const chosen = query.channel ? options.find((c) => c.id === query.channel) : options[0];
   const selected = chosen ? { workspaceId, channelId: chosen.id } : null;
-  if (!chosen || !selected || !(await hasFeature("insights"))) return { channels: options, selected, report: null, query, hasPosts: false, posts: null, earlier: null };
+  if (!chosen || !selected || !(await hasFeature("insights"))) return { unsupported: !chosen ? scoped.find((c) => c.id === query.channel)?.platform : undefined, channels: options, selected, report: null, query, hasPosts: false, posts: null, earlier: null };
   const connector = getInsightsConnector(chosen.platform);
   const hasPosts = !!connector?.posts;
   const view = hasPosts ? query.view : "";

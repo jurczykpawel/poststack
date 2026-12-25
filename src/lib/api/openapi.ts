@@ -276,7 +276,7 @@ export const openApiSpec = {
           lastAttemptAt: { type: ["string", "null"], format: "date-time" },
           lastSuccessfulSyncAt: { type: ["string", "null"], format: "date-time" },
           nextRetryAt: { type: ["string", "null"], format: "date-time" },
-          reason: { type: "string", enum: ["none", "first_sync", "provider_unavailable", "rate_limited", "token_required", "permission_required", "channel_paused", "collection_off", "worker_delayed"] },
+          reason: { type: "string", description: "With collection on, channels needing sign-in report token_required. Paused and disabled channels report channel_paused.", enum: ["none", "first_sync", "provider_unavailable", "rate_limited", "token_required", "permission_required", "channel_paused", "collection_off", "worker_delayed"] },
           stale: { type: "boolean", description: "No successful collection in the last 48 hours." },
         },
       },
