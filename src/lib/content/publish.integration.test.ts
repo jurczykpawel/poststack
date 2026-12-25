@@ -607,3 +607,101 @@ it.skipIf(!TEST_DB)("schedules TikTok photo posts only from the verified URL pre
   expect((await publishPost({ postId, channelId, when: "2030-01-01T08:00:00Z" }, WS, registerImage)).delivery.format).toBe("image");
   vi.unstubAllEnvs();
 });
+
+describe("publishPost: content type against the single file", () => {
+  const library = (kind: string, status: "ready" | "ingesting" = "ready", mime: string | null = null): PublishPostDeps => ({
+    registerMedia: async (url, workspaceId) => {
+      const [m] = await db.insert(schema.media)
+        .values({ workspace_id: workspaceId, checksum: `c${Math.random()}`, storage_key: "k", url, kind, status, mime })
+        .returning();
+      return { id: m!.id };
+    },
+  });
+  async function typed(contentType: string | null, url: string, platform: "instagram" | "facebook" | "youtube" = "instagram") {
+    const ids = await fixtures({ platform, video_url: null, media_url: url, cover_url: null, title: "T" });
+    await db.update(schema.channels).set({ platform }).where(eq(schema.channels.id, ids.channelId));
+    await db.update(schema.content).set({ content_type: contentType }).where(eq(schema.content.workspace_id, WS));
+    return ids;
+  }
+  const refused = async (ids: { postId: string; channelId: string }, deps: PublishPostDeps, message: string, when = "now") => {
+    if (!TEST_DB) return;
+    await expect(publishPost({ ...ids, when }, WS, deps)).rejects.toMatchObject({ status: 422, message });
+    expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
+  };
+  const VIDEO = 'This is a video. Set contentType to "video" or "reel".';
+  const IMAGE = 'This is an image. Set contentType to "image".';
+
+  it.each(["instagram", "facebook"] as const)("%s: a video sent as post is refused", async (platform) => {
+    if (!TEST_DB) return;
+    await refused(await typed("post", "https://cdn/x.mp4?v=1", platform), library("video"), VIDEO);
+  });
+
+  it.each(["image", "photo", "Feed_Post "])("a scheduled video typed %j is refused", async (type) => {
+    if (!TEST_DB) return;
+    await refused(await typed(type, "https://cdn/x.mp4"), library("video"), VIDEO, "2030-01-01T08:00:00Z");
+  });
+
+  it("uses the kind stored in the library when the address has no extension", async () => {
+    if (!TEST_DB) return;
+    await refused(await typed("post", "https://cdn/asset"), library("video"), VIDEO);
+  });
+
+  it("uses the extension while the file is not in the library yet", async () => {
+    if (!TEST_DB) return;
+    await refused(await typed("post", "https://cdn/x.mov"), library("", "ingesting"), VIDEO);
+  });
+
+  it.each(["video", "reel", "short"])("an image typed %s is refused", async (type) => {
+    if (!TEST_DB) return;
+    await refused(await typed(type, "https://cdn/x.jpg"), library("image"), IMAGE);
+  });
+
+  it.each([
+    ["reel", "https://cdn/x.mp4", "video", "ready"],
+    ["post", "https://cdn/x.jpg", "image", "ready"],
+    [null, "https://cdn/x.mp4", "video", "ready"],
+    [null, "https://cdn/x.jpg", "image", "ready"],
+    ["post", "https://cdn/asset", "", "ingesting"],
+    ["story", "https://cdn/x.mp4", "video", "ready"],
+  ] as const)("accepts type %s with %s as before", async (type, url, kind, status) => {
+    if (!TEST_DB) return;
+    const { delivery } = await publishPost({ ...(await typed(type, url)), when: "now" }, WS, library(kind, status));
+    expect(delivery.status).toBe("scheduled");
+  });
+
+  it.each(["image", "photo", "post", "feed_post"])("YouTube still takes a video typed %s", async (type) => {
+    if (!TEST_DB) return;
+    const { delivery } = await publishPost({ ...(await typed(type, "https://cdn/x.mp4", "youtube")), when: "now" }, WS, library("video"));
+    expect(["short", "video"]).toContain(delivery.format);
+  });
+
+  it("YouTube refuses an image typed video", async () => {
+    if (!TEST_DB) return;
+    await refused(await typed("video", "https://cdn/x.jpg", "youtube"), library("image"), IMAGE);
+  });
+
+  it.each([
+    ["https://cdn/asset", "image", "image/gif", "ready"],
+    ["https://cdn/x.gif?v=1", "", null, "ingesting"],
+  ] as const)("leaves a GIF (%s) typed video as before", async (url, kind, mime, status) => {
+    if (!TEST_DB) return;
+    const { delivery } = await publishPost({ ...(await typed("video", url)), when: "now" }, WS, library(kind, status, mime));
+    expect(delivery.status).toBe("scheduled");
+  });
+
+  it("an explicit format still decides over the content type", async () => {
+    if (!TEST_DB) return;
+    const { delivery } = await publishPost({ ...(await typed("post", "https://cdn/x.mp4")), when: "now", format: "reel" }, WS, library("video"));
+    expect(delivery.format).toBe("reel");
+  });
+});
+
+describe("publishPost: carousel limit", () => {
+  it("says the same sentence as the provider check for 11 media on Instagram", async () => {
+    if (!TEST_DB) return;
+    const media_urls = Array.from({ length: 11 }, (_, i) => `https://cdn/${i}.jpg`);
+    const { channelId, postId } = await fixtures({ video_url: null, media_urls });
+    await expect(publishPost({ postId, channelId, when: "now" }, WS, fakeRegister))
+      .rejects.toMatchObject({ status: 422, message: "A carousel can have up to 10 photos or videos." });
+  });
+});

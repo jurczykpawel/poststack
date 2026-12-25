@@ -10,6 +10,7 @@ import { enqueueIngest } from "@/lib/media/async-ingest";
 import { getMedia } from "@/lib/media/service";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
+import { carouselMaxMessage } from "@/lib/providers/validate";
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
 import { resolveDisclosure, type ResolvedDisclosure } from "@/lib/ai-disclosure/resolve";
@@ -42,6 +43,20 @@ export function prependDisclosureNote(caption: string | undefined, note: string 
 }
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
+const IMAGE_RE = /\.(png|jpe?g|webp|avif)(\?|$)/i;
+const GIF_RE = /\.gif(\?|$)/i;
+
+/**
+ * Refuses a content type that contradicts the single file (its library kind, else its extension), only
+ * where the platform would fail on it: YouTube picks the format of a video itself, and a GIF is left alone.
+ */
+function assertTypeFitsFile(platform: string, contentType: string | null | undefined, file: { kind: string; mime: string | null } | undefined, url: string): void {
+  if (file?.mime === "image/gif" || GIF_RE.test(url)) return;
+  const type = (contentType ?? "").trim().toLowerCase();
+  const kind = file?.kind || (VIDEO_RE.test(url) ? "video" : IMAGE_RE.test(url) ? "image" : undefined);
+  if (kind === "video" && platform !== "youtube" && type !== "carousel" && IMAGE_TYPES.has(type)) throw new ApiError("invalid_request", 'This is a video. Set contentType to "video" or "reel".', 422);
+  if (kind === "image" && VIDEO_TYPES.has(type)) throw new ApiError("invalid_request", 'This is an image. Set contentType to "image".', 422);
+}
 
 /** Delivery format: explicit override > content_type > inferred from the media URL. */
 export function deriveFormat(opts: { contentType?: string | null; override?: string; mediaUrl: string }): string {
@@ -291,7 +306,7 @@ export async function preparePublishRequest(
     if (!url) throw new ApiError("invalid_request", "Carousel media URLs must not be blank", 422);
     return url;
   }) : mediaUrl ? [mediaUrl] : [];
-  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", `Carousel allows at most ${carouselCap.media.max} media items`, 422);
+  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", carouselMaxMessage(carouselCap.media), 422);
 
   const content = post.content_id
     ? await db.query.content.findFirst({ where: and(eq(contentTable.id, post.content_id), eq(contentTable.workspace_id, workspaceId)) })
@@ -332,6 +347,8 @@ export async function preparePublishRequest(
     // Register media BEFORE the tx — createDelivery validates media on a separate connection.
     const media = [];
     for (const url of publishUrls) media.push(await deps.registerMedia(url, workspaceId));
+    // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
+    if (!format && media.length === 1) assertTypeFitsFile(post.platform, content?.content_type, await getMedia(media[0]!.id, workspaceId), publishUrls[0]!);
     const resolved = resolveFormat(post.platform, content?.content_type, publishUrls[0]);
     request = {
       format: format ?? (carousel ? "carousel" : resolved.format),

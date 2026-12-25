@@ -3,6 +3,11 @@ import type { Provider, PublishRequest } from "./types";
 
 export type ValidateResult = { ok: true } | { ok: false; errors: string[] };
 
+type CarouselMedia = { min: number; max: number; kinds: readonly ("image" | "video")[] };
+const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos" })[kind]).join(" or ");
+export const carouselMinMessage = ({ min, kinds }: Omit<CarouselMedia, "max">) => `Add at least ${min} ${carouselItems(kinds)} for a carousel.`;
+export const carouselMaxMessage = ({ max, kinds }: Omit<CarouselMedia, "min">) => `A carousel can have up to ${max} ${carouselItems(kinds)}.`;
+
 export function validate(provider: Provider, request: PublishRequest, context?: { platform?: string; channel?: VideoCarouselChannel; mediaKinds?: string[] }): ValidateResult {
   const cap = provider.capabilities(context?.platform, context?.channel).find((c) => c.format === request.format);
   if (!cap) {
@@ -15,9 +20,8 @@ export function validate(provider: Provider, request: PublishRequest, context?: 
     else errors.push(`${context.platform ?? provider.id} format '${request.format}' supports ${cap.media.kinds.join(" and ")} media only`);
   }
   const carousel = request.format === "carousel";
-  const items = cap.media.kinds.map((kind) => ({ image: "photos", video: "videos" })[kind]).join(" or ");
-  if (n < cap.media.min) errors.push(carousel ? `Add at least ${cap.media.min} ${items} for a carousel.` : `format '${request.format}' needs >= ${cap.media.min} media`);
-  if (n > cap.media.max) errors.push(carousel ? `A carousel can have up to ${cap.media.max} ${items}.` : `format '${request.format}' allows <= ${cap.media.max} media`);
+  if (n < cap.media.min) errors.push(carousel ? carouselMinMessage(cap.media) : `format '${request.format}' needs >= ${cap.media.min} media`);
+  if (n > cap.media.max) errors.push(carousel ? carouselMaxMessage(cap.media) : `format '${request.format}' allows <= ${cap.media.max} media`);
   if (cap.caption?.required && !request.caption) errors.push("caption is required");
   if (cap.caption && request.caption && request.caption.length > cap.caption.maxLength) {
     errors.push(`caption exceeds ${cap.caption.maxLength} chars`);

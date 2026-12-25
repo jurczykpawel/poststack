@@ -145,7 +145,7 @@ test("Compose schedules twenty mixed Threads items and explains smaller destinat
     await expect(page.getByRole("button", { name: "Add media", exact: true })).toBeDisabled();
     await expect(page.getByText("Carousel (2–20 media)", { exact: true }).filter({ visible: true })).toBeVisible();
     await page.locator(".target").filter({ hasText: "Instagram" }).click();
-    await expect(page.locator(".target").filter({ hasText: "Instagram" })).toContainText("Carousel allows at most 10 media items");
+    await expect(page.locator(".target").filter({ hasText: "Instagram" })).toContainText("A carousel can have up to 10 photos or videos.");
     await expect(page.locator(".compose-pubbar button[type=submit]")).toBeDisabled();
     await page.locator(".target").filter({ hasText: "Instagram" }).click();
     for (const width of [390, 1440]) {
@@ -215,3 +215,41 @@ test("Compose type list follows the carousel limit of the selected channels", as
   await page.screenshot({ path: info.outputPath("compose-type-list.png"), animations: "disabled" });
   expect(errors).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+  test(`Compose keeps a chosen Carousel through the first upload at ${width}`, async ({ page }, info) => {
+    await setPro(page.request);
+    const { errors } = watchConsole(page);
+    await page.route("**/media/sha256/*.png", route => route.fulfill({ contentType: "image/png", body: uploadPng }));
+    await page.route("https://cdn.example/**", route => route.fulfill({ contentType: "image/png", body: uploadPng }));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    for (const platform of ["Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: platform }).click();
+    await page.getByRole("button", { name: "Content type", exact: true }).click();
+    await page.getByRole("option", { name: "Carousel (2–10 media)", exact: true }).click();
+    const hint = "Add at least 2 photos or videos for a carousel.";
+    const type = page.locator('select[aria-label="Content type"]');
+    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByLabel("Upload media").setInputFiles({ name: "slide.png", mimeType: "image/png", buffer: uploadPng });
+    await expect(page.locator("[data-compose-slide]")).toHaveCount(1);
+    await expect(type).toHaveValue("carousel");
+    await expect(page.getByText(hint, { exact: true })).toBeVisible();
+    await expect(page.locator("#compose-blockers")).toContainText(hint);
+    await page.screenshot({ path: info.outputPath(`carousel-one-${width}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByLabel("Additional media URL").fill("https://cdn.example/second.png");
+    await page.getByRole("button", { name: "Add URL", exact: true }).click();
+    await expect(page.locator("[data-compose-slide]")).toHaveCount(2);
+    await expect(page.getByText(hint, { exact: true })).toBeHidden();
+    await expect(page.locator("#compose-blockers")).not.toContainText(hint);
+    await page.screenshot({ path: info.outputPath(`carousel-two-${width}.png`), fullPage: true });
+    // Removing down to one file leaves the carousel, as before.
+    const more = page.locator("[data-compose-slide]").last().getByRole("button", { name: "Media actions" });
+    if (await more.isVisible()) await more.click();
+    await page.getByRole("button", { name: "Remove media 2", exact: true }).click();
+    await expect(type).toHaveValue("image");
+    expect(errors).toEqual([]);
+  });
+}
