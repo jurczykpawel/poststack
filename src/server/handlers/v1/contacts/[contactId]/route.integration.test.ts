@@ -138,6 +138,42 @@ describe.skipIf(!TEST_DB)("DELETE /api/v1/contacts/:id — queued jobs", () => {
     expect(await queued()).toEqual(["keep-new-owner"]);
   });
 
+  const onPage = (pageId: string) => ({ platform: "facebook", pageId });
+  const personFields = [["incoming-echo", "recipientId"], ["incoming-receipt", "userId"], ["incoming-post-reaction", "reactorId"]] as const;
+
+  it("removes the contact's queued echo, receipt and post-reaction jobs only for its channel and workspace", async () => {
+    await channel(WS, "facebook", "contdel-page-a", CT);
+    await channel(WS, "facebook", "contdel-page-b", CT3);
+    await channel(WS2, "facebook", "contdel-page-c", CT2);
+    for (const [task, field] of personFields) {
+      await job(`mine-${task}`, task, { ...onPage("contdel-page-a"), [field]: SENDER });
+      await job(`page-b-${task}`, task, { ...onPage("contdel-page-b"), [field]: SENDER });
+      await job(`ws2-${task}`, task, { ...onPage("contdel-page-c"), [field]: SENDER });
+    }
+    expect((await del(CT)).status).toBe(204);
+    expect(await queued()).toEqual(personFields.flatMap(([task]) => [`page-b-${task}`, `ws2-${task}`]).sort());
+  });
+
+  it("keeps a job where the same value is in a field that does not name the person", async () => {
+    await channel(WS, "facebook", "contdel-page-a", CT);
+    const page = onPage("contdel-page-a");
+    await job("keep-message-recipient", "incoming-message", { ...page, senderId: "someone", recipientId: SENDER });
+    await job("keep-echo-sender", "incoming-echo", { ...page, recipientId: "someone", senderId: SENDER });
+    await job("keep-receipt-recipient", "incoming-receipt", { ...page, userId: "someone", recipientId: SENDER });
+    await job("keep-reaction-user", "incoming-post-reaction", { ...page, reactorId: "someone", userId: SENDER });
+    await job("keep-other-task", "media-ingest", { ...page, senderId: SENDER, userId: SENDER });
+    expect((await del(CT)).status).toBe(204);
+    expect(await queued()).toEqual(["keep-echo-sender", "keep-message-recipient", "keep-other-task", "keep-reaction-user", "keep-receipt-recipient"]);
+  });
+
+  it("records the stored id in the audit entry and the event", async () => {
+    await db.delete(s.auditLogs).where(eq(s.auditLogs.workspace_id, WS));
+    expect((await del(CT.toUpperCase())).status).toBe(204);
+    const [audit] = await db.select().from(s.auditLogs).where(eq(s.auditLogs.workspace_id, WS));
+    const [event] = await db.select().from(s.events).where(and(eq(s.events.workspace_id, WS), eq(s.events.type, "contact.erased")));
+    expect([audit.target_id, event.subject_id]).toEqual([CT, CT]);
+  });
+
   it("removes a job a worker is currently running", async () => {
     await job("running", "outgoing-message", { contactId: CT });
     await db.execute(sql`update graphile_worker._private_jobs set locked_at = now(), locked_by = 'w' where payload->>'contdel' = 'running'`);

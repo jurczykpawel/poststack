@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,8 @@ import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { defaultProbe } from "./probe";
 import { sniffMime } from "./sniff";
+import { videoMetadata } from "./video-metadata";
+import { youtubeFormat } from "@/lib/providers/youtube-format";
 import { ApiError } from "@/lib/api/response";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
@@ -157,4 +160,39 @@ it.each(["bytes", "file"])("reads duration and portrait dimensions from a real M
   const path = new URL("../../../e2e/fixtures/tiktok-preview.mp4", import.meta.url);
   const bytes = await readFile(path);
   expect(await defaultProbe(bytes, "video/mp4", source === "file" ? fileURLToPath(path) : undefined)).toMatchObject({ durationSec: 1, width: 160, height: 284 });
+});
+
+describe("video dimensions as displayed", () => {
+  // A 320x180 recording, optionally re-wrapped with rotation metadata (the frames stay 320x180).
+  const probeRotated = async (input: string[], output: string[] = [], name = "out.mp4") => {
+    const directory = await mkdtemp(join(tmpdir(), "rotation-test-"));
+    try {
+      const source = join(directory, "source.mp4");
+      const file = join(directory, name);
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:d=1", "-pix_fmt", "yuv420p", source]);
+      execFileSync("ffmpeg", ["-v", "error", ...input, "-i", source, "-c", "copy", ...output, file]);
+      return await videoMetadata(file);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ["no rotation", [], 320, 180],
+    ["90", ["-display_rotation", "90"], 180, 320],
+    ["-90", ["-display_rotation", "-90"], 180, 320],
+    ["180", ["-display_rotation", "180"], 320, 180],
+  ])("display matrix: %s", async (_name, input, width, height) => {
+    expect(await probeRotated(input)).toEqual({ durationSec: 1, width, height });
+  });
+
+  it.each([["90", 180, 320], ["270", 180, 320], ["180", 320, 180]])("rotate tag %s", async (rotate, width, height) => {
+    expect(await probeRotated([], ["-metadata:s:v:0", `rotate=${rotate}`], "out.mkv")).toMatchObject({ width, height });
+  });
+
+  it("publishes a rotated portrait recording as a Short in automatic mode", async () => {
+    const { durationSec, width, height } = await probeRotated(["-display_rotation", "90"]);
+    const request = { format: "video", media: [{ mediaId: "m" }], options: { youtubeFormatMode: "auto" } };
+    expect(youtubeFormat(request, [{ durationSec: durationSec!, width: width!, height: height! }])).toBe("short");
+  });
 });

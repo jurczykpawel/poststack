@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cutStoryClips, probeDuration, publishClips, storyClipCuts, storySegmentCount } from "./segments";
+import { videoMetadata } from "@/lib/media/video-metadata";
 
 const lengths = (duration: number) => {
   const cuts = storyClipCuts(duration);
@@ -46,6 +47,16 @@ describe("cutting clips with ffmpeg", () => {
     expect(clips.every(clip => clip.includes(`/${path}-`))).toBe(true);
     durations.forEach((d, i) => expect(d).toBeCloseTo([60, 60, 5][i]!, 0));
     expect(Math.max(...durations)).toBeLessThanOrEqual(61);
+  }, 120_000);
+
+  it.each([["dense keyframes", 48, "copy"], ["one keyframe", 10_000, "encoded"]])("keeps the displayed orientation of a rotated recording — %s (%s → %s)", async (_name, gop, path) => {
+    const out = mkdtempSync(join(directory, "rotated-"));
+    const file = join(out, "rotated.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-display_rotation", "90", "-i", source(`r${gop}`, 65, gop), "-c", "copy", file]);
+    const clips = await cutStoryClips(file, storyClipCuts(65), out);
+    expect(clips.every(clip => clip.includes(`/${path}-`))).toBe(true);
+    // The source frames are 180x320, so a quarter turn is displayed as 320x180.
+    for (const clip of clips) expect(await videoMetadata(clip)).toMatchObject({ width: 320, height: 180 });
   }, 120_000);
 });
 
