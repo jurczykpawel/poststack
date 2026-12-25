@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.25] - 2026-12-25
+
 ### Fixed
 - The delivery alert for a temporary error now goes out only when the last try fails, not before an automatic retry that may still deliver the message.
 - A reply that cannot go out because its channel is gone now says "The channel was removed or disabled." instead of showing an internal id.
