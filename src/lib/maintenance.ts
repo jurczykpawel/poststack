@@ -71,6 +71,14 @@ export async function pruneExpired(now: Date = new Date()): Promise<void> {
   const replyWaits = sql`exists (select 1 from ${messages} where ${messages.id}::text = ${outboundDeliveries.payload}->>'heldMessageId' and ${messages.status} = 'pending')`;
   await db.update(outboundDeliveries).set({ status: "unknown", last_error: "interrupted after dispatch" })
     .where(and(eq(outboundDeliveries.status, "sending"), lt(outboundDeliveries.updated_at, new Date(now.getTime() - 4 * 3_600_000)), replyWaits));
+  // A reply still pending after a day with no job left to run it and no undecided send never went out.
+  const entryId = sql`${messages.id}::text`;
+  await db.update(messages).set({ status: "failed", failure_reason: "The reply was not sent because sending stopped unexpectedly. Send it again." })
+    .where(and(eq(messages.status, "pending"), lt(messages.created_at, utcCutoff(new Date(now.getTime() - 86_400_000))),
+      sql`not exists (select 1 from graphile_worker._private_jobs where payload->>'heldMessageId' = ${entryId}
+        and (attempts < max_attempts or locked_at > now() - interval '4 hours'))`,
+      sql`not exists (select 1 from ${outboundDeliveries} where ${outboundDeliveries.payload}->>'heldMessageId' = ${entryId}
+        and ${outboundDeliveries.status} in ('sending', 'unknown', 'held'))`));
   await db.delete(outboundDeliveries).where(
     and(
       inArray(outboundDeliveries.status, [...TERMINAL_DELIVERY_STATUSES]),

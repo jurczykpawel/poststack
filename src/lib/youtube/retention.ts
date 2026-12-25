@@ -6,7 +6,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { decryptTokens } from "@/lib/crypto";
 import { TERMINAL_DELIVERY_STATUSES } from "@/lib/maintenance";
 import { errorText } from "@/lib/redact";
-import { BATCH_SIZE, PRUNABLE_STATUSES, deleteEmptiedConversations, deleteInBatches, type Executor } from "@/lib/retention";
+import { BATCH_SIZE, deleteEmptiedConversations, deleteInBatches, prunableMessage, type Executor } from "@/lib/retention";
 import { getConfig } from "@/lib/settings/config";
 import { refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS } from "./client";
 
@@ -103,7 +103,7 @@ async function eraseChannelData(exec: Executor, channel: Channel, before: Date |
   // Queued jobs quote the comment too, and nothing else removes those that ran out of attempts.
   await exec.execute(sql`delete from graphile_worker._private_jobs where payload->>'channelId' = ${channel.id} and locked_at is null
     ${before ? sql`and attempts >= max_attempts and created_at < ${before.toISOString()}::timestamptz` : sql``}`);
-  await erase(messages, and(inArray(messages.conversation_id, threads), older(messages.created_at), before ? inArray(messages.status, [...PRUNABLE_STATUSES]) : undefined));
+  await erase(messages, and(inArray(messages.conversation_id, threads), older(messages.created_at), before ? prunableMessage : undefined));
   await erase(outboundDeliveries, and(oldSends, before ? inArray(outboundDeliveries.status, [...TERMINAL_DELIVERY_STATUSES]) : undefined));
   await erase(pendingApprovals, and(eq(pendingApprovals.channel_id, channel.id), older(pendingApprovals.created_at), before ? ne(pendingApprovals.status, "pending") : undefined));
   await erase(aiGenerationLogs, and(inArray(aiGenerationLogs.conversation_id, threads), older(aiGenerationLogs.created_at)));

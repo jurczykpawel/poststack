@@ -2609,6 +2609,95 @@ describe("incoming-echo worker (THREADSYNC1)", () => {
   });
 });
 
+describe("a queued reply and the platform's own copy of it", () => {
+  const delivered_at = new Date("2026-06-05T12:00:00.000Z");
+  const read_at = new Date("2026-06-05T12:01:00.000Z");
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
+  const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), orderBy: s.messages.created_at });
+  const copy = (mid: string) => ({ conversation_id: CONV, direction: "outbound" as const, text: "hi", platform_message_id: mid, delivered_at, read_at });
+  const echo = (mid: string) => w.processIncomingEcho({ platform: "facebook", pageId: PAGE, recipientId: PSID, mid, text: "hi", timestamp: ts() } as never, helpers);
+  const ledger = async () => (await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "d-copy") }))?.status;
+  async function queued(created_at = minutesAgo(5)) {
+    const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending", created_at }).returning();
+    const common = { channelId: CH, contactId: CONTACT, conversationId: CONV, heldMessageId: entry!.id, idempotencyKey: "d-copy", manualReplyAt: new Date().toISOString() };
+    return {
+      id: entry!.id,
+      dm: () => w.processOutgoingMessage({ ...common, recipientPlatformId: PSID, content: { text: "hi" }, isManual: true } as never, helpers),
+      comment: () => w.processOutgoingComment({ ...common, workspaceId: WS, commentId: "cmt-copy", text: "hi" } as never, helpers),
+    };
+  }
+
+  it("keeps one sent entry when the echo is stored first, and when it comes again", async () => {
+    if (!TEST_DB) return;
+    const reply = await queued();
+    provider.sendMessage.mockImplementationOnce(async () => { await echo("PMID-1"); return { platformMessageId: "PMID-1" }; });
+    await reply.dm();
+    await echo("PMID-1");
+    const rows = await thread();
+    expect(rows.map((m) => [m.id, m.status, m.platform_message_id])).toEqual([[reply.id, "sent", "PMID-1"]]);
+    expect(rows[0]!.delivered_at).not.toBeNull();
+    expect(await ledger()).toBe("sent");
+  });
+
+  it.each([["dm", "PMID-1"], ["comment", "CMT-PMID"]] as const)("takes over the receipts of a stored copy (%s) and leaves other conversations alone", async (kind, mid) => {
+    if (!TEST_DB) return;
+    const [other] = await db.insert(s.conversations).values({ workspace_id: WS, channel_id: CH, contact_id: CONTACT, platform: "facebook", thread_type: "comment", thread_ref: "other" }).returning();
+    await db.insert(s.messages).values([copy(mid), { ...copy(mid), conversation_id: other!.id }]);
+    const reply = await queued();
+    await reply[kind]();
+    expect((await thread()).map((m) => [m.id, m.status, m.platform_message_id, m.delivered_at, m.read_at])).toEqual([[reply.id, "sent", mid, delivered_at, read_at]]);
+    expect(await db.$count(s.messages, eq(s.messages.conversation_id, other!.id))).toBe(1);
+  });
+
+  it("keeps one sent entry when the copy is being stored at the same moment", async () => {
+    if (!TEST_DB) return;
+    const reply = await queued();
+    let storing: Promise<void> | undefined;
+    provider.sendMessage.mockImplementationOnce(async () => {
+      await new Promise<void>((inserted) => {
+        storing = db.transaction(async (tx) => {
+          await tx.insert(s.messages).values(copy("PMID-1"));
+          inserted();
+          await new Promise((r) => setTimeout(r, 300));
+        });
+      });
+      return { platformMessageId: "PMID-1" };
+    });
+    await reply.dm();
+    await storing;
+    expect((await thread()).map((m) => [m.id, m.status, m.delivered_at])).toEqual([[reply.id, "sent", delivered_at]]);
+  });
+
+  it.each(["dm", "comment"] as const)("dates the entry when it goes out (%s), so an earlier read receipt does not cover it", async (kind) => {
+    if (!TEST_DB) return;
+    const reply = await queued();
+    const [earlier] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "earlier", created_at: minutesAgo(3) }).returning();
+    await reply[kind]();
+    await w.processIncomingReceipt({ platform: "facebook", pageId: PAGE, userId: PSID, kind: "read", watermark: minutesAgo(1).getTime() } as never, helpers);
+    const rows = await thread();
+    expect(rows.map((m) => [m.id, m.read_at !== null])).toEqual([[earlier!.id, true], [reply.id, false]]);
+    expect(Date.now() - rows[1]!.created_at.getTime()).toBeLessThan(60_000);
+  });
+
+  it("keeps the date of a held reply that goes out later", async () => {
+    if (!TEST_DB) return;
+    const created = minutesAgo(5);
+    const reply = await queued(created);
+    await db.update(s.messages).set({ status: "held" }).where(eq(s.messages.id, reply.id));
+    await reply.dm();
+    expect((await thread()).map((m) => [m.status, m.created_at])).toEqual([["sent", created]]);
+  });
+
+  it("finishes the delivery when the entry was removed meanwhile", async () => {
+    if (!TEST_DB) return;
+    const reply = await queued();
+    await db.delete(s.messages).where(eq(s.messages.id, reply.id));
+    await reply.dm();
+    expect(await thread()).toEqual([]);
+    expect(await ledger()).toBe("sent");
+  });
+});
+
 describe("incoming-receipt worker (THREADSYNC1)", () => {
   it("stamps delivered_at, then read_at (read implies delivered), on outbound messages", async () => {
     if (!TEST_DB) return;

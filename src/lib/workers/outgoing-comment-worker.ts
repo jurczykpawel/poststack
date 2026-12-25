@@ -5,7 +5,7 @@ import { commentLogs, conversations, messages } from "@/db/schema";
 import { truncateCodePoints } from "@/lib/text";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
-import { runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
+import { markEntrySent, runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Post a public reply to a comment via the platform API, through the durable delivery
@@ -66,8 +66,7 @@ export async function processOutgoingComment(
       const repliedAt = payload.manualReplyAt ?? (logged.length ? undefined : payload.threadReplyAt);
       const thread = and(eq(conversations.id, payload.conversationId!), eq(conversations.channel_id, channelId), eq(conversations.workspace_id, payload.workspaceId!));
       if (payload.heldMessageId && payload.conversationId) {
-        await tx.update(messages).set({ status: "sent", platform_message_id: platformMessageId, failure_reason: null })
-          .where(and(eq(messages.id, payload.heldMessageId), eq(messages.conversation_id, payload.conversationId)));
+        await markEntrySent(tx, payload.heldMessageId, payload.conversationId, platformMessageId);
       } else if (manual || (repliedAt && (await tx.select({ id: conversations.id }).from(conversations).where(thread).for("update")).length)) {
         await tx.insert(messages).values({ conversation_id: payload.conversationId!, direction: "outbound", text, status: "sent", platform_message_id: platformMessageId });
       }

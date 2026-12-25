@@ -144,6 +144,26 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
 }
 
 /**
+ * Turn the entry that waited for this send into the sent message, dated when it went out. The platform's
+ * copy of it may be in the thread already (see incoming-echo-worker): it hands over its receipts and goes.
+ */
+export async function markEntrySent(tx: Executor, entryId: string, conversationId: string, platformMessageId: string | null): Promise<void> {
+  const entry = and(eq(messages.id, entryId), eq(messages.conversation_id, conversationId));
+  const [found] = await tx.update(messages).set({
+    status: "sent", failure_reason: null,
+    created_at: sql`case when ${messages.status} = 'pending' then current_timestamp else ${messages.created_at} end`,
+  }).where(entry).returning({ id: messages.id });
+  if (!found || !platformMessageId) return;
+  // Taking the id with an upsert also waits for a copy that is being stored right now.
+  const [copy] = await tx.insert(messages).values({ conversation_id: conversationId, direction: "outbound", platform_message_id: platformMessageId })
+    .onConflictDoUpdate({ target: [messages.conversation_id, messages.platform_message_id], set: { platform_message_id: platformMessageId } })
+    .returning();
+  if (copy.id === entryId) return;
+  await tx.delete(messages).where(eq(messages.id, copy.id));
+  await tx.update(messages).set({ platform_message_id: platformMessageId, delivered_at: copy.delivered_at, read_at: copy.read_at }).where(entry);
+}
+
+/**
  * Drive one outbound send through a durable, crash-safe state machine.
  *
  * `pending → sending → sent` is the happy path; the provider call is committed-between a

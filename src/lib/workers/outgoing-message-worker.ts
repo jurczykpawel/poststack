@@ -9,7 +9,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
+import { markEntrySent, runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -155,10 +155,7 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
     },
     onSent: async (tx, platformMessageId) => {
       if (heldMessageId) {
-        await tx
-          .update(messages)
-          .set({ status: "sent", platform_message_id: platformMessageId, failure_reason: null })
-          .where(eq(messages.id, heldMessageId));
+        await markEntrySent(tx, heldMessageId, conversationId, platformMessageId);
       } else {
         await tx.insert(messages).values({
           conversation_id: conversationId,

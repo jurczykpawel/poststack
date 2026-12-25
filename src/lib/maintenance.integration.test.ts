@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
+import { eq, inArray, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -134,6 +134,44 @@ describe("pruneExpired (real Postgres)", () => {
     await pruneExpired(NOW);
     const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-interrupted", "dk-unknown-old"]));
     expect(rows.map((r) => r.status)).toEqual(["unknown", "unknown"]);
+  });
+
+  describe("a reply still pending a day after it was queued", () => {
+    const pending = async (created_at = new Date(NOW.getTime() - 25 * 3_600_000)) => {
+      const [m] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "pending", created_at }).returning({ id: s.messages.id });
+      return m!.id;
+    };
+    const job = async (id: string, attempts: number, locked: string | null = null, runAt = "0") => {
+      const { rows } = await db.execute<{ id: string }>(sql`select id from graphile_worker.add_job('outgoing-message', ${JSON.stringify({ heldMessageId: id })}::json, max_attempts => 3, run_at => now() + ${runAt}::interval)`);
+      await db.execute(sql`update graphile_worker._private_jobs set attempts = ${attempts}, locked_at = now() - ${locked}::interval, locked_by = ${locked && "w"} where id = ${rows[0]!.id}`);
+    };
+    const delivery = (id: string, status: "failed" | "sending" | "unknown" | "held") => db.insert(s.outboundDeliveries)
+      .values({ delivery_key: `dk-${id}`, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status, payload: { heldMessageId: id }, updated_at: NOW });
+    const entry = async (id: string) => (await db.query.messages.findFirst({ where: eq(s.messages.id, id), columns: { status: true, failure_reason: true } }))!;
+    afterEach(async () => { if (TEST_DB) await db.execute(sql`truncate table graphile_worker._private_jobs cascade`); });
+
+    it("fails with a reason when nothing is left to send it", async () => {
+      if (!TEST_DB) return;
+      const [bare, dead, deadLocked] = [await pending(), await pending(), await pending()];
+      await job(dead, 3);
+      await delivery(dead, "failed");
+      await job(deadLocked, 3, "5 hours");
+      await pruneExpired(NOW);
+      for (const id of [bare, dead, deadLocked]) expect(await entry(id)).toEqual({ status: "failed", failure_reason: expect.stringMatching(/not sent/) });
+    });
+
+    it("stays while its job can still run or its delivery is undecided", async () => {
+      if (!TEST_DB) return;
+      const waiting = [await pending(), await pending(), await pending(), await pending(), await pending(), await pending(NOW)];
+      await job(waiting[0]!, 1, null, "20 hours"); // a long platform limit
+      await delivery(waiting[0]!, "failed");
+      await job(waiting[1]!, 3, "1 minute"); // the last try is running
+      await delivery(waiting[2]!, "sending");
+      await delivery(waiting[3]!, "unknown");
+      await delivery(waiting[4]!, "held");
+      await pruneExpired(NOW);
+      for (const id of waiting) expect(await entry(id)).toEqual({ status: "pending", failure_reason: null });
+    });
   });
 
   it("prunes a delivery stuck 'sending' past the window, keeps a fresh one", async () => {

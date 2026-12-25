@@ -1,6 +1,6 @@
-import { and, eq, lt, inArray, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
+import { and, eq, lt, inArray, isNotNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents } from "@/db/schema";
+import { messages, commentLogs, conversations, workspaces, pendingApprovals, flowSessions, sequenceEnrollments, channels, webhookEvents, outboundDeliveries } from "@/db/schema";
 import { loggable } from "@/lib/redact";
 
 export const BATCH_SIZE = 1000;
@@ -13,9 +13,13 @@ export type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[
  *  Single source of truth — the dashboard and the v1 settings/prune handlers all enforce it. */
 export const MAX_RETENTION_DAYS = 3650;
 
-/** Terminal message states that are safe to prune. Never held (waiting on the
- * breaker) or pending (in flight). */
-export const PRUNABLE_STATUSES = ["sent", "delivered", "failed", "expired"] as const;
+/** Messages that are safe to prune: a terminal state, or a pending reply whose send ended `unknown` (nothing
+ * will settle it any more). Never held (waiting on the breaker) or any other pending one (in flight). */
+export const prunableMessage = or(
+  inArray(messages.status, ["sent", "delivered", "failed", "expired"]),
+  and(eq(messages.status, "pending"), sql`exists (select 1 from ${outboundDeliveries}
+    where ${outboundDeliveries.status} = 'unknown' and ${outboundDeliveries.payload}->>'heldMessageId' = ${messages.id}::text)`),
+);
 
 export interface RetentionResult {
   workspaces: number;
@@ -61,7 +65,7 @@ export async function pruneWorkspaceMessages(
         .where(
           and(
             lt(messages.created_at, cutoffUtc),
-            inArray(messages.status, [...PRUNABLE_STATUSES]),
+            prunableMessage,
             eq(conversations.workspace_id, workspaceId),
           ),
         )
