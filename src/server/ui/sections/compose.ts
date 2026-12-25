@@ -1,5 +1,5 @@
 import { validateComposeCarousel } from "./compose-media";
-import { carouselMinMessage } from "@/lib/providers/validate";
+import { carouselMaxMessage, carouselMinMessage } from "@/lib/providers/validate";
 import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
@@ -113,7 +113,7 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
@@ -125,6 +125,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
     const slots = await resolveBrandSlots(workspaceId, b.key);
     // A Telegram bot without a "publish to" target is an inbox-only channel: offer a hint, not a target.
     const noTarget = (s: (typeof slots)[number]) => s.platform === "telegram" && !channelRows.find(c => c.id === s.channel?.id)?.publish_target;
+    const carouselMedia = (platform: string) => getProviderForPlatform(platform).capabilities().find(c => c.format === "carousel")?.media;
     out[b.key] = {
       name: b.name,
       hints: slots.filter((s) => s.channel && noTarget(s)).map((s) => ({ text: `Telegram “${s.channel!.label}” can't publish yet — set “Publish to” in its channel settings.`, href: `/channels/${s.channel!.id}` })),
@@ -135,8 +136,9 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           autoStoryMode: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story_mode,
           channelId: s.channel!.id,
           text: supportsTextOnly(s.platform),
-          carousel: getProviderForPlatform(s.platform).capabilities().some(c => c.format === "carousel"),
-          carouselMax: getProviderForPlatform(s.platform).capabilities().find(c => c.format === "carousel")?.media.max ?? 0,
+          carousel: !!carouselMedia(s.platform),
+          carouselMax: carouselMedia(s.platform)?.max ?? 0,
+          carouselMaxHint: carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
           providerId: getProviderForPlatform(s.platform).id,
           videoCarousel: channelRows.find(c => c.id === s.channel!.id)?.video_carousel === "available",
           platform: s.platform,
@@ -224,7 +226,7 @@ function composeScript(): Html {
         fbVideoBlocked() { return this.allMedia().length > 0 && this.isOn("facebook") && !this.availPlatforms.find(p => p.platform === "facebook")?.videoCarousel; },
         carouselNotice(p) {
           if (this.allMedia().length < 2 && this.type !== "carousel") return "";
-          if (p.carousel && this.allMedia().length > p.carouselMax) return "Carousel allows at most " + p.carouselMax + " media items";
+          if (p.carousel && this.allMedia().length > p.carouselMax) return p.carouselMaxHint;
           if (!p.carousel) return "unsupported format 'carousel' for " + p.providerId;
           if (p.platform === "facebook" && !p.videoCarousel && this.allMedia().some(u => this.mediaVideo(u))) return seqCfg.videoCarouselHint;
           return "";
