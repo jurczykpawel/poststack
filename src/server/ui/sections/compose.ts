@@ -1,4 +1,5 @@
 import { validateComposeCarousel } from "./compose-media";
+import { carouselMinMessage } from "@/lib/providers/validate";
 import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
@@ -199,10 +200,10 @@ function composeScript(): Html {
         licAutoStory: seqCfg.canAutoStory,
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
         LIMITS: { instagram: 2200, facebook: 5000, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000 },
-        videoCarouselHint: seqCfg.videoCarouselHint,
+        videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },
-        setMedia(urls) { this.mediaUrl = urls[0] || ""; this.extraMedia = urls.slice(1); this.slideMenu = -1; if (urls.length > 1) this.type = "carousel"; else if (urls.length === 1) this.type = this.mediaVideo(urls[0]) ? "video" : "image"; },
+        setMedia(urls) { var chosen = this.type === "carousel" && !this.allMedia().length; this.mediaUrl = urls[0] || ""; this.extraMedia = urls.slice(1); this.slideMenu = -1; if (urls.length > 1) this.type = "carousel"; else if (urls.length === 1 && !chosen) this.type = this.mediaVideo(urls[0]) ? "video" : "image"; },
         mediaLimit() { var targets = this.selectedPlatforms().filter(p => p.carousel); return targets.length ? Math.min(...targets.map(p => p.carouselMax)) : 20; },
         addMedia(url, kind) {
           if (!url || this.allMedia().length >= this.mediaLimit()) return;
@@ -340,7 +341,7 @@ function composeScript(): Html {
           if (!draft && !sp.length) b.push("Choose at least one channel");
           if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
           if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
-          if (this.type === "carousel" && media.length && media.length < 2) b.push("Add at least two media items for a carousel");
+          if (this.type === "carousel" && media.length && media.length < 2) b.push(seqCfg.carouselMinHint);
           if (this.type !== "text" && this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
           if (this.type !== "text" && this.isOn("tiktok")) {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
@@ -419,6 +420,7 @@ async function composePage(
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const seqJson = JSON.stringify({
     videoCarouselHint: FACEBOOK_VIDEO_CAROUSEL_HINT,
+    carouselMinHint: carouselMinMessage({ min: 2, kinds: ["image", "video"] }),
     tiktokConfirmAtSend: (await getConfig("TIKTOK_CONFIRM_AT_SEND")) === "true",
     canSequence: features.has("sequences"),
     sequences,
@@ -532,7 +534,7 @@ async function composePage(
               <p class="notice notice-info" role="status" x-show="mediaBusy" x-cloak>Preparing media…</p>
               <template x-if="mediaVideo(mediaUrl.trim())"><video hidden preload="metadata" :src="mediaUrl.trim()" @loadedmetadata="videoSec = $el.duration" @emptied="videoSec = 0"></video></template>
               <p class="notice notice-info" role="status" data-story-split x-show="storySplitNotice()" x-text="storySplitNotice()" x-cloak></p>
-              <p class="notice notice-warn" role="status" x-show="mediaNotice || (type==='carousel' &amp;&amp; allMedia().length&lt;2)" x-text="mediaNotice || &quot;Add at least 2 photos or videos for a carousel.&quot;" x-cloak></p>
+              <p class="notice notice-warn" role="status" x-show="mediaNotice || (type==='carousel' &amp;&amp; allMedia().length&lt;2)" x-text="mediaNotice || carouselMinHint" x-cloak></p>
             </div>
           </section>
 

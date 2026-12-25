@@ -10,6 +10,7 @@ import { enqueueIngest } from "@/lib/media/async-ingest";
 import { getMedia } from "@/lib/media/service";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
+import { carouselMaxMessage } from "@/lib/providers/validate";
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
 import { resolveDisclosure, type ResolvedDisclosure } from "@/lib/ai-disclosure/resolve";
@@ -300,7 +301,7 @@ export async function preparePublishRequest(
     if (!url) throw new ApiError("invalid_request", "Carousel media URLs must not be blank", 422);
     return url;
   }) : mediaUrl ? [mediaUrl] : [];
-  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", `Carousel allows at most ${carouselCap.media.max} media items`, 422);
+  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", carouselMaxMessage(carouselCap.media), 422);
 
   const content = post.content_id
     ? await db.query.content.findFirst({ where: and(eq(contentTable.id, post.content_id), eq(contentTable.workspace_id, workspaceId)) })

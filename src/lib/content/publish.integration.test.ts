@@ -675,3 +675,13 @@ describe("publishPost: content type against the single file", () => {
     expect(delivery.format).toBe("reel");
   });
 });
+
+describe("publishPost: carousel limit", () => {
+  it("says the same sentence as the provider check for 11 media on Instagram", async () => {
+    if (!TEST_DB) return;
+    const media_urls = Array.from({ length: 11 }, (_, i) => `https://cdn/${i}.jpg`);
+    const { channelId, postId } = await fixtures({ video_url: null, media_urls });
+    await expect(publishPost({ postId, channelId, when: "now" }, WS, fakeRegister))
+      .rejects.toMatchObject({ status: 422, message: "A carousel can have up to 10 photos or videos." });
+  });
+});

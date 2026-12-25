@@ -15,6 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Insights: while the first collection waits after a request limit or an unanswered request, the page now says why and when the next attempt will be, instead of promising a few minutes.
 - Inbox: if your PRO license or the reply window runs out while you are typing, clicking "Send" now keeps your text on screen so you can copy it.
 - A video sent as an image post (or an image sent as a video) is now refused right away with a message that says which content type to use, instead of failing on the platform.
+- Carousel limits are now explained with the same words everywhere, and a Carousel you choose in Compose stays selected after you add the first file.
 
 ## [0.28.0] - 2026-12-25
 
