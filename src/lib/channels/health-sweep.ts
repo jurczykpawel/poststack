@@ -15,13 +15,13 @@ import { errorText } from "@/lib/redact";
 const META_PLATFORMS = ["facebook", "instagram"] as const;
 
 /** True only when the provider confirms the stored token is dead; transient/other errors are inconclusive. */
-export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean> {
+export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean | null> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
     await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
     return false;
   } catch (err) {
-    return err instanceof TokenInvalidError;
+    return err instanceof TokenInvalidError ? true : null;
   }
 }
 
@@ -72,13 +72,13 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
     }
   }
   const activeChannels = await db.query.channels.findMany({
-    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin"])),
+    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord"])),
     columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true },
   });
   for (const channel of activeChannels) {
     checked++;
     if (await providerTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, `${getProviderForPlatform(channel.platform).label} access token expired — reconnect required`).catch(() => {});
+      await markChannelNeedsReauth(channel.id, channel.platform === "discord" ? "Reconnect Discord with a valid webhook" : `${getProviderForPlatform(channel.platform).label} access token expired — reconnect required`).catch(() => {});
       flagged++;
     }
   }

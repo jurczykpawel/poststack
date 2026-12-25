@@ -1,3 +1,4 @@
+import { connectDiscord, discordUrl } from "@/lib/providers/discord";
 import { authenticateWithScope } from "@/lib/auth";
 import { getProvider } from "@/lib/platforms/registry";
 import { MetaTokenError } from "@/lib/platforms/meta-token";
@@ -14,6 +15,8 @@ export const runtime = "nodejs";
 const schema = z.discriminatedUnion("platform", [z.object({
   platform: z.enum(["facebook", "instagram"]),
   token: z.string().trim().min(20, "Token is too short — paste the full long-lived access token (usually over 100 characters)"),
+}), z.object({
+  platform: z.literal("discord"), token: z.string().trim().regex(discordUrl, "Paste a Discord channel webhook URL"),
 }), z.object({
   platform: z.literal("tiktok"),
   access_token: z.string().trim().min(1).max(4096),
@@ -43,6 +46,7 @@ export async function POST(request: Request) {
   let accounts;
   try {
     if (parsed.data.platform === "tiktok") accounts = await connectTikTokToken(parsed.data);
+    else if (parsed.data.platform === "discord") accounts = await connectDiscord(parsed.data.token);
     else {
       const provider = getProvider(parsed.data.platform);
       if (!provider.connectWithToken) return ApiErrors.badRequest("Platform does not support manual token connection");
@@ -65,7 +69,7 @@ export async function POST(request: Request) {
   // Auto-subscribe to inbound webhook events, same path as the OAuth callbacks + the managed-connection
   // mint, so a pasted-token channel both publishes AND receives on one row (best-effort; flags any
   // that fail rather than failing the connect).
-  if (parsed.data.platform !== "tiktok") await subscribeChannelWebhooks(auth.workspaceId, parsed.data.platform, accounts);
+  if (parsed.data.platform !== "tiktok" && parsed.data.platform !== "discord") await subscribeChannelWebhooks(auth.workspaceId, parsed.data.platform, accounts);
 
   await recordAudit({
     workspaceId: auth.workspaceId,

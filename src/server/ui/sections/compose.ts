@@ -214,7 +214,7 @@ function composeScript(): Html {
         licFirstComment: seqCfg.canFirstComment,
         licAutoStory: seqCfg.canAutoStory,
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
-        LIMITS: { instagram: 2200, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000 },
+        LIMITS: { instagram: 2200, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000, discord: 2000 },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },

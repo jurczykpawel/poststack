@@ -573,6 +573,14 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
  */
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
+  if (ch.platform === "discord") {
+    const dead = await providerTokenDead(ch);
+    if (dead === null) return ch.status;
+    if (dead) {
+      await markChannelNeedsReauth(id, "Reconnect Discord with a valid webhook");
+      return "needs_reauth";
+    }
+  }
   if (ch.platform === "threads" && await providerTokenDead(ch)) {
     await markChannelNeedsReauth(id, "Threads access token expired — reconnect required");
     return "needs_reauth";

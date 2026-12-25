@@ -51,6 +51,7 @@
 
 ### Platform
 - **Multi-platform** -- Facebook, Instagram, YouTube, Telegram, and Gmail (two-way reply/inbox channel) live today, extensible to WhatsApp, SMS, generic email and more by implementing one TypeScript provider class
+- **[Discord publishing (PRO)](docs/DISCORD_CONNECTIONS.md)** -- schedule text, photos and videos for a text channel using its webhook.
 - **One-command startup** -- `docker compose up`
 - **NocoDB integration** -- optional spreadsheet view of all your data (rules, contacts, messages)
 - **API-first operations** -- scoped Bearer-key access with interactive Scalar docs
@@ -960,7 +961,7 @@ npx playwright test --config=playwright.tiktok.config.ts --project=chromium # Of
 - [x] CI/CD (lint, typecheck, test, Docker build + push)
 - [x] Gmail support (Google OAuth2, Gmail API, cron polling, per-mailbox ingest filter)
 - [x] Telegram support
-- [ ] Discord support (Bot API, Gateway WebSocket)
+- [ ] Discord inbox (Bot API, Gateway WebSocket)
 - [ ] Visual flow builder (v2)
 - [ ] Broadcast campaigns
 - [ ] Webhook events (outbound notifications)
