@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- When access to a channel cannot be renewed, or a post's media cannot be read, on every attempt, the post is now shown as failed with the reason and you get the usual alert, instead of staying scheduled and never going out.
+
 ## [0.29.0] - 2026-12-25
 
 ### Added

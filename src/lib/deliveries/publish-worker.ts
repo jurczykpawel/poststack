@@ -108,10 +108,16 @@ async function buildAiDisclosureSent(
   }
 }
 
-/** Terminal failure: mark failed + reflect editorial + emit the event + alert the operator. */
-async function failDelivery(deliveryId: string, workspaceId: string, message: string): Promise<void> {
+/** Terminal failure: mark failed + reflect editorial + emit the event + alert the operator.
+ *  With `onlyIfDueAt`, only a post still scheduled for that time is failed. */
+async function failDelivery(deliveryId: string, workspaceId: string, message: string, onlyIfDueAt?: Date): Promise<void> {
   message = redactSecrets(message); // PSA13
-  await setStatus(deliveryId, workspaceId, "failed", { last_error: message });
+  const changed = await db.update(deliveries).set({ status: "failed", last_error: message, updated_at: new Date() })
+    .where(and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId), onlyIfDueAt && eq(deliveries.status, "scheduled"),
+      // A Date holds milliseconds, the column microseconds.
+      onlyIfDueAt && sql`date_trunc('milliseconds', ${deliveries.scheduled_at}) = ${onlyIfDueAt.toISOString()}::timestamptz`))
+    .returning({ id: deliveries.id });
+  if (!changed.length) return;
   await reflectEditorial(deliveryId, workspaceId, "failed");
   await emitPostEvent(workspaceId, "post.failed", deliveryId, { error: message }).catch(() => {});
   await alertFailed(deliveryId, workspaceId, message).catch(() => {});
@@ -253,6 +259,20 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     return;
   }
 
+  try {
+    await publishDue(post, dueAt, helpers);
+  } catch (err) {
+    // No attempt is left to send it, so it must not stay scheduled.
+    if (helpers.job?.attempts >= helpers.job?.max_attempts) {
+      await failDelivery(postId, ws, publicErrorText(err).replace(RETRY_PROMISE, ""), post.scheduled_at)
+        .catch((failure) => helpers.logger.error(redactSecrets(`could not fail post ${postId}: ${errorText(failure)}`)));
+    }
+    throw err;
+  }
+}
+
+async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): Promise<void> {
+  const { id: postId, workspace_id: ws } = post;
   const channel = await db.query.channels.findFirst({
     where: and(eq(channels.id, post.channel_id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
   });
