@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Auto-Story in media mode now checks a rotated recording by its displayed size, so a portrait phone recording can be published as video.
 - Compose and the API now say in plain words how many photos or videos a carousel needs.
 - Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
+- Deleting a contact now also removes that person's name and id from post reactions, while the reaction totals stay the same.
 
 ## [0.27.26] - 2026-12-25
 

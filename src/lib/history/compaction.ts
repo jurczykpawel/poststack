@@ -81,6 +81,30 @@ export async function compactWebhookEvents(opts: CompactOpts): Promise<CompactRe
   return { compacted, orphansDeleted };
 }
 
+type ReactionRow = Pick<typeof postReactions.$inferSelect, "id" | "workspace_id" | "channel_id" | "post_id" | "reaction_type" | "created_at">;
+
+/** Add the rows to the post_reaction_stats totals and delete them, inside the caller's transaction. */
+export async function foldPostReactions(tx: Parameters<Parameters<Executor["transaction"]>[0]>[0], rows: ReactionRow[]): Promise<void> {
+  if (rows.length === 0) return;
+
+  const agg = new Map<string, { workspace_id: string; channel_id: string; post_id: string; reaction_type: string; count: number; last_reacted_at: Date }>();
+  for (const r of rows) {
+    const key = `${r.channel_id}|${r.post_id}|${r.reaction_type}`;
+    const cur = agg.get(key);
+    if (cur) { cur.count++; if (r.created_at > cur.last_reacted_at) cur.last_reacted_at = r.created_at; }
+    else agg.set(key, { workspace_id: r.workspace_id, channel_id: r.channel_id, post_id: r.post_id, reaction_type: r.reaction_type, count: 1, last_reacted_at: r.created_at });
+  }
+  await tx.insert(postReactionStats).values([...agg.values()])
+    .onConflictDoUpdate({
+      target: [postReactionStats.channel_id, postReactionStats.post_id, postReactionStats.reaction_type],
+      set: {
+        count: sql`${postReactionStats.count} + excluded.count`,
+        last_reacted_at: sql`GREATEST(${postReactionStats.last_reacted_at}, excluded.last_reacted_at)`,
+      },
+    });
+  await tx.delete(postReactions).where(inArray(postReactions.id, rows.map((r) => r.id)));
+}
+
 /** Fold post_reactions older than the window into post_reaction_stats per (channel, post, type),
  *  summing counts and keeping the latest reaction timestamp. Same atomic batch contract. */
 export async function compactPostReactions(opts: CompactOpts): Promise<CompactResult> {
@@ -103,23 +127,7 @@ export async function compactPostReactions(opts: CompactOpts): Promise<CompactRe
         .limit(batchSize)
         .for("update", { skipLocked: true });
       if (rows.length === 0) return 0;
-
-      const agg = new Map<string, { workspace_id: string; channel_id: string; post_id: string; reaction_type: string; count: number; last_reacted_at: Date }>();
-      for (const r of rows) {
-        const key = `${r.channel_id}|${r.post_id}|${r.reaction_type}`;
-        const cur = agg.get(key);
-        if (cur) { cur.count++; if (r.created_at > cur.last_reacted_at) cur.last_reacted_at = r.created_at; }
-        else agg.set(key, { workspace_id: r.workspace_id, channel_id: r.channel_id, post_id: r.post_id, reaction_type: r.reaction_type, count: 1, last_reacted_at: r.created_at });
-      }
-      await tx.insert(postReactionStats).values([...agg.values()])
-        .onConflictDoUpdate({
-          target: [postReactionStats.channel_id, postReactionStats.post_id, postReactionStats.reaction_type],
-          set: {
-            count: sql`${postReactionStats.count} + excluded.count`,
-            last_reacted_at: sql`GREATEST(${postReactionStats.last_reacted_at}, excluded.last_reacted_at)`,
-          },
-        });
-      await tx.delete(postReactions).where(inArray(postReactions.id, rows.map((r) => r.id)));
+      await foldPostReactions(tx, rows);
       return rows.length;
     });
     compacted += n;
