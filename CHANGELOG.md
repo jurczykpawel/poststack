@@ -14,6 +14,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - MCP sign-in: an app that sends an optional setting such as `scope` with no value can now connect.
 - Content: when there is nothing to publish, the message now also covers posts that are already scheduled.
 - Content: a post whose channel was removed no longer offers "Reschedule", and the page says why.
+- Queue: a post whose channel was removed no longer offers editing its text, and the API answers that the channel was removed.
+- Content: rescheduling a whole content item at the same moment as one of its posts now answers both requests.
 
 ## [0.27.23] - 2026-12-25
 

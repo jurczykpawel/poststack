@@ -4,11 +4,14 @@ import { runOnce, run, type JobHelpers } from "graphile-worker";
 import { settledJobs } from "../../../tests/helpers/drain-queue";
 
 const publish = vi.fn(async () => ({ providerHandle: "published" }));
-vi.mock("@/lib/providers", async (original) => ({
-  ...await original<typeof import("@/lib/providers")>(),
-  getProviderForPlatform: () => ({ requiresTokenRefresh: () => false, publish }),
-  subKindForPlatform: () => "facebook_page",
-}));
+vi.mock("@/lib/providers", async (original) => {
+  const actual = await original<typeof import("@/lib/providers")>();
+  return {
+    ...actual,
+    getProviderForPlatform: (platform: string) => platform === "linkedin" ? actual.getProviderForPlatform(platform) : { requiresTokenRefresh: () => false, publish },
+    subKindForPlatform: () => "facebook_page",
+  };
+});
 let db: typeof import("@/lib/db").db;
 let s: typeof import("@/db/schema");
 let svc: typeof import("./service");
@@ -57,10 +60,10 @@ afterAll(async () => {
   await db.$client.end();
 });
 
-async function seed(status: typeof s.deliveries.$inferSelect.status = "scheduled", when = new Date(), channelId = channel) {
+async function seed(status: typeof s.deliveries.$inferSelect.status = "scheduled", when = new Date(), channelId = channel, content = contentId, platform: "facebook" | "linkedin" = "facebook") {
   const payload = { format: "text", media: [], caption: "Keep these options", options: { privacyLevel: "SELF_ONLY", disableComment: true, consent: true } };
   const [d] = await db.insert(s.deliveries).values({ workspace_id: ws, channel_id: channelId, format: "text", status, payload, scheduled_at: when, run_at: when }).returning();
-  const post = await contentSvc.createPost({ platform: "facebook", contentId, scheduledDate: when.toISOString() }, ws);
+  const post = await contentSvc.createPost({ platform, contentId: content, scheduledDate: when.toISOString() }, ws);
   await db.update(s.posts).set({ delivery_id: d!.id }).where(eq(s.posts.id, post.id));
   await addJobTx(db, "publish", { postId: d!.id }, { runAt: when, jobKey: `publish:${d!.id}` });
   return { d: d!, p: post };
@@ -93,7 +96,7 @@ describe("reschedule", () => {
     const { d } = await seed();
     await expect(svc.rescheduleDelivery(d.id, other, future())).rejects.toMatchObject({ status: 404 });
   });
-  it.each(["scheduled", "held"] as const)("refuses a new time for a %s delivery of a removed channel and leaves everything as it was", async (status) => {
+  it.each(["scheduled", "held"] as const)("refuses a new time or text for a %s delivery of a removed channel and leaves everything as it was", async (status) => {
     const { d, p } = await seed(status, new Date(), secondChannel);
     await db.update(s.deliveries).set({ last_error: "The channel is disabled. Enable it to publish this post." }).where(eq(s.deliveries.id, d.id));
     const state = async () => ({ delivery: await svc.getDelivery(d.id, ws), post: await contentSvc.getPost(p.id, ws), job: await job(d.id) });
@@ -104,9 +107,12 @@ describe("reschedule", () => {
       await expect(svc.rescheduleDelivery(d.id, ws, future())).rejects.toMatchObject(removed);
       await expect(contentSvc.patchPost(p.id, ws, { scheduledDate: future(), notes: "moved" })).rejects.toMatchObject(removed);
       await expect(contentSvc.rescheduleContent(contentId, ws, future())).rejects.toMatchObject(removed);
+      await expect(contentSvc.patchPost(p.id, ws, { description: "New text", notes: "moved" })).rejects.toMatchObject(removed);
+      await expect(contentSvc.editDeliveryText(d.id, ws, "New text")).rejects.toMatchObject(removed);
       await expect(svc.rescheduleDelivery(d.id, other, future())).rejects.toMatchObject({ status: 404 });
       expect(await state()).toEqual(before);
       await expect(contentSvc.patchPost(p.id, ws, { notes: "kept" })).resolves.toMatchObject({ notes: "kept" });
+      await expect(svc.cancelDelivery(d.id, ws)).resolves.toBeUndefined();
     } finally {
       await db.update(s.channels).set({ deleted_at: null, status: "active" }).where(eq(s.channels.id, secondChannel));
     }
@@ -145,6 +151,32 @@ describe("reschedule", () => {
     expect((await svc.getDelivery(a.d.id, ws))!.scheduled_at.toISOString()).toBe(at);
     expect(new Date((await job(a.d.id))[0].run_at as string).toISOString()).toBe(at);
   });
+  it.each(["patch", "reschedule", "publish-now", "edit-text", "delete-channel"] as const)("answers both when the whole content is rescheduled while %s runs on one of its posts", async (other_) => {
+    const { encryptTokens } = await import("@/lib/crypto");
+    const { deleteChannel } = await import("@/lib/channels/service");
+    for (let round = 0; round < 20; round++) {
+      const [ch] = await db.insert(s.channels).values({
+        workspace_id: ws, platform: "linkedin", platform_id: `race-${other_}-${round}-${Date.now()}`, status: "active",
+        token_encrypted: encryptTokens({ access_token: "fake" }), webhook_secret: "fake",
+      }).returning();
+      const content = (await contentSvc.createContent({ title: "Race" }, ws)).id;
+      const seeded = [];
+      for (let i = 0; i < 3; i++) seeded.push(await seed("scheduled", new Date(Date.now() + 3600_000), ch!.id, content, "linkedin"));
+      const { d, p } = seeded[1]!;
+      const competing = {
+        "patch": () => contentSvc.patchPost(p.id, ws, { scheduledDate: new Date(Date.now() + 7200_000).toISOString() }),
+        "reschedule": () => svc.rescheduleDelivery(d.id, ws, new Date(Date.now() + 7200_000).toISOString()),
+        "publish-now": () => svc.publishDeliveryNow(d.id, ws),
+        "edit-text": () => contentSvc.editDeliveryText(d.id, ws, "New text"),
+        "delete-channel": () => deleteChannel(ws, ch!.id),
+      }[other_];
+      const results = await Promise.allSettled([contentSvc.rescheduleContent(content, ws, new Date(Date.now() + 10_800_000).toISOString()), competing()]);
+      for (const r of results) if (r.status === "rejected") expect(r.reason, `round ${round}`).toMatchObject({ status: 409 });
+      for (const row of seeded) {
+        expect((await contentSvc.getPost(row.p.id, ws))!.scheduled_date, `round ${round}`).toEqual((await svc.getDelivery(row.d.id, ws))!.scheduled_at);
+      }
+    }
+  }, 120_000);
   it("rejects invalid dates without changing either ledger", async () => {
     const { d, p } = await seed();
     for (const value of ["bad", new Date(Date.now() - 3600_000).toISOString()]) {

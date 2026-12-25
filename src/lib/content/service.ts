@@ -2,7 +2,7 @@ import { and, asc, desc, eq, ilike, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
-import { rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
+import { assertDeliveryChannel, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
 import { lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
 import { validate } from "@/lib/providers/validate";
@@ -248,6 +248,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       eq(deliveries.id, existing.delivery_id), eq(deliveries.workspace_id, workspaceId),
     )).for("update");
     if (!delivery || !PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    await assertDeliveryChannel(delivery.id, workspaceId, tx);
     const updated = { ...existing, ...values } as PostRow;
     const mediaChanged = ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     const previous = delivery.payload as PublishRequest;
@@ -290,6 +291,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
     if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
     if (delivery.tiktok_confirmation === "required") throw new ApiError("conflict", "Review the TikTok settings to change this post", 409);
     if (!PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    await assertDeliveryChannel(id, workspaceId, tx);
     if (linked.length) {
       for (const post of linked) await patchPostTx(post.id, workspaceId, { description: value }, tx);
       return;
@@ -309,7 +311,8 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
   parseScheduledAt(scheduledAt);
   await db.transaction(async (tx) => {
     const [parent] = await tx.select({ id: contentTable.id }).from(contentTable)
-      .where(and(eq(contentTable.id, contentId), eq(contentTable.workspace_id, workspaceId))).for("update");
+      // Posts updated elsewhere take a key-share lock on their content, so this one must allow it.
+      .where(and(eq(contentTable.id, contentId), eq(contentTable.workspace_id, workspaceId))).for("no key update");
     if (!parent) throw new ApiError("not_found", "Content not found", 404);
     const rows = await tx.select().from(posts)
       .where(and(eq(posts.content_id, contentId), eq(posts.workspace_id, workspaceId))).orderBy(posts.id).for("update");

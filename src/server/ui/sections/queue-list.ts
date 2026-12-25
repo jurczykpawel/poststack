@@ -76,7 +76,7 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
     <details class="q-menu" x-data @click.outside="$el.open = false" @keydown.escape="$el.open = false">
       <summary class="btn-ic" aria-label="More actions" title="More actions">${icon("dots", "ico", 16)}</summary>
       <div class="q-menu-pop">
-        ${review ? "" : html`<a href="${open}">Edit text</a>${r.channelRemoved ? "" : html`<a href="${open}">Reschedule</a>`}`}
+        ${review || r.channelRemoved ? "" : html`<a href="${open}">Edit text</a><a href="${open}">Reschedule</a>`}
         ${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "q-danger" })}
       </div>
     </details>
@@ -160,7 +160,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
   const [linked, card] = await Promise.all([linkedPostText(workspaceId, post.id), post.status === "sent" ? deliveryPostCard(workspaceId, post.id) : undefined]);
   const mediaCount = Array.isArray(payload?.media) ? payload.media.length : 0;
   const review = post.tiktok_confirmation === "required";
-  const editable = isPending(post.status) && !review;
+  const editable = isPending(post.status) && !review && !channel.deleted_at;
   const act = `/queue/${post.id}`;
   const text = linked ? linked.description ?? "" : payload?.caption ?? "";
   const shown = redactSecrets(JSON.stringify(post.payload, null, 2));
@@ -184,10 +184,10 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
           <dt>Attempts</dt><dd>${post.attempts}/${ATTEMPT_BUDGET}</dd>
           ${post.provider_handle ? html`<dt>On platform</dt><dd>${urlLink(post.provider_handle)}</dd>` : ""}
         </dl>
-        ${editable && !channel.deleted_at ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
+        ${editable ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
-          ${editable && !channel.deleted_at ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
+          ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
           ${post.status === "failed" && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
           ${isPending(post.status) || post.status === "failed" || post.status === "unknown" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>

@@ -172,7 +172,7 @@ export async function rescheduleDelivery(id: string, workspaceId: string, schedu
 export const CHANNEL_REMOVED = "The channel for this post was removed, so it cannot be published.";
 
 /** Refuses a delivery whose channel was removed. The shared lock keeps the channel until the commit. */
-async function assertDeliveryChannel(id: string, workspaceId: string, tx: DbTx): Promise<void> {
+export async function assertDeliveryChannel(id: string, workspaceId: string, tx: DbTx): Promise<void> {
   const [delivery] = await tx.select({ channelId: deliveries.channel_id }).from(deliveries)
     .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
   if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
