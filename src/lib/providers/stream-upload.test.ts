@@ -90,6 +90,7 @@ describe("documented media transfer contracts", () => {
         finalized = true; return new Response(null);
       }
       expect(finalized).toBe(true);
+      if (url.includes("/rest/videos/")) return Response.json(docs.linkedin.video.body);
       expect(url).toBe("https://api.linkedin.com/rest/posts");
       expect(JSON.parse(String(init?.body)).content.media.id).toBe(video);
       return new Response(null, { status: docs.linkedin.restPostVideo.status, headers: docs.linkedin.restPostVideo.headers });
