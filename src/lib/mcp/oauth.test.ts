@@ -163,8 +163,19 @@ it("uses default scopes only when the parameter is absent", async () => {
   fetchMock.mockReset().mockResolvedValue(Response.json({ client_id: id, redirect_uris: ["https://client.example/cb"] }));
   const base = { client_id: id, redirect_uri: "https://client.example/cb", response_type: "code", code_challenge_method: "S256", code_challenge: challengeOf("v".repeat(43)) };
   expect(await m.parseAuthorizeRequest(base)).toHaveProperty("ok");
-  for (const scope of ["", " ", "channels:reed", "offline_access"]) {
+  for (const scope of [" ", "channels:reed", "offline_access"]) {
     const result = await m.parseAuthorizeRequest({ ...base, scope });
     expect("redirect" in result && new URL(result.redirect).searchParams.get("error")).toBe("invalid_scope");
   }
+});
+
+it("treats empty optional parameters as absent", async () => {
+  const id = "https://client.example/empty.json";
+  fetchMock.mockReset().mockResolvedValue(Response.json({ client_id: id, redirect_uris: ["https://client.example/cb"] }));
+  const base = { client_id: id, redirect_uri: "https://client.example/cb", response_type: "code", code_challenge_method: "S256", code_challenge: challengeOf("v".repeat(43)) };
+  const parsed = await m.parseAuthorizeRequest({ ...base, scope: "", state: "", resource: "" });
+  expect(parsed).toMatchObject({ ok: { requestedScopes: [], state: undefined, params: base } });
+  expect("ok" in parsed && parsed.ok.params).toEqual(base);
+  const failed = await m.parseAuthorizeRequest({ ...base, state: "", scope: "nope" });
+  expect("redirect" in failed && new URL(failed.redirect).searchParams.has("state")).toBe(false);
 });

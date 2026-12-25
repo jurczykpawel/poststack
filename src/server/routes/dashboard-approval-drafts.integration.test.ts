@@ -337,7 +337,7 @@ it("shows an uncertain result on the existing Inbox message when Retry times out
   await processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(1));
   const thread = await (await get(`/inbox/${CONV_DM}`)).text();
   expect(thread).toContain("Delivery unknown");
-  expect(thread).not.toContain("Queued");
+  expect(thread).not.toContain("Sending…");
 });
 
 it.each([null, new Date("2000-01-01")])("explains why a closed DM window blocks Retry (%s)", async (lastInbound) => {
@@ -402,7 +402,7 @@ it("shows a final approval failure and retries the same reply once", async () =>
     .toMatchObject({ status: "pending", failure_reason: null });
   const thread = await (await get(`/inbox/${CONV_DM}`)).text();
   expect(thread).not.toContain("Not delivered");
-  expect(thread).toContain("Queued");
+  expect(thread).toContain("Sending…");
   send.mockResolvedValue({ platformMessageId: "retried-approval" });
   await runOutgoing();
   const outbound = await db.query.messages.findMany({ where: and(eq(s.messages.conversation_id, CONV_DM), eq(s.messages.direction, "outbound")) });
@@ -485,6 +485,23 @@ it("records a final failure when the channel is disabled before the first claim"
   expect(send).not.toHaveBeenCalled();
   expect(await (await get(`/inbox/${CONV_DM}`)).text()).toContain("Not delivered");
   expect(await loadOverview(WS)).toMatchObject({ failed: 1, sent: 0 });
+});
+
+it("follows the newest Inbox entry when the first failed one was removed", async () => {
+  const { processOutgoingMessage } = await import("@/lib/workers/outgoing-message-worker");
+  const id = await seedApproval();
+  const outbound = and(eq(s.messages.conversation_id, CONV_DM), eq(s.messages.direction, "outbound"));
+  await post(`/approvals/${id}/approve`);
+  send.mockRejectedValue(new Error("Provider unavailable"));
+  await expect(processOutgoingMessage(await approvalJob(`approval-${id}`), attempt(3))).rejects.toThrow();
+  await db.delete(s.messages).where(outbound);
+  await post(`/approvals/${id}/retry`);
+  await expect(processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(3))).rejects.toThrow();
+  await post(`/approvals/${id}/retry`);
+  send.mockReset().mockResolvedValue({ platformMessageId: "sent-at-last" });
+  await processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(1));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect((await db.query.messages.findMany({ where: outbound })).map((m) => m.status)).toEqual(["sent"]);
 });
 
 it("sends a failed public reply on retry and updates its Inbox message", async () => {

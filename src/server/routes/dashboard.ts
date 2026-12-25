@@ -359,7 +359,7 @@ function readableFailure(reason: string): string {
 /** The mono meta line under a DM bubble: the message's own clock time, plus the outbound delivery
  *  receipt inline ("· ✓✓ Seen 14:06" / "· ✓✓ Delivered" / "· ✓ Sent"). Read beats delivered. */
 function messageMeta(it: Extract<ThreadItem, { kind: "message" }>): Html {
-  const queuedLabel = it.status === "unknown" ? "Delivery unknown" : it.status === "held" ? "Held" : it.status === "pending" ? "Queued" : null;
+  const queuedLabel = it.status === "unknown" ? "Delivery unknown" : it.status === "held" ? "Held" : it.status === "pending" ? "Sending…" : null;
   if (it.direction === "outbound" && queuedLabel) return html`<span class="msg-meta">${clockTime(it.createdAt)} · ${queuedLabel}</span>`;
   const receipt =
     it.direction === "outbound" && (it.status === "failed" || it.status === "expired")
@@ -453,6 +453,7 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
           <span class="email-date">${emailWhen(it.createdAt)}</span>
         </header>
         <div class="email-body">${it.text ?? "(no content)"}</div>
+        ${outbound && it.status !== "sent" ? messageMeta(it) : html``}
       </article>`;
     })}`;
   }

@@ -56,7 +56,7 @@ afterAll(async () => {
   await db.delete(workspaces).where(eq(workspaces.id, WS));
 });
 
-async function seedMessage(conversationId: string, status: "sent" | "held", createdAt: Date) {
+async function seedMessage(conversationId: string, status: "sent" | "held" | "pending", createdAt: Date) {
   const [m] = await db.insert(messages)
     .values({ conversation_id: conversationId, direction: "outbound", text: "x", status, created_at: createdAt })
     .returning({ id: messages.id });
@@ -87,6 +87,19 @@ describe("pruneWorkspaceMessages (real Postgres)", () => {
 
   // message retention must not destroy live workflow state. A conversation whose
   // only message is prunable but which still has a PENDING approval is not a husk.
+  it("removes an old pending reply whose send ended unknown, keeps one that still waits", async () => {
+    if (!TEST_DB) return;
+    const [interrupted, waiting] = [await seedMessage(CONV_EMPTY, "pending", old), await seedMessage(CONV_KEEP, "pending", old)];
+    await db.insert(outboundDeliveries).values([[interrupted, "unknown"], [waiting, "failed"]].map(([heldMessageId, status]) => ({
+      delivery_key: heldMessageId!, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: status as "unknown" | "failed", payload: { heldMessageId },
+    })));
+
+    await pruneWorkspaceMessages(WS, 30, now);
+
+    expect((await db.select({ id: messages.id }).from(messages).where(inArray(messages.id, [interrupted, waiting]))).map((m) => m.id)).toEqual([waiting]);
+    expect(await db.$count(conversations, inArray(conversations.id, [CONV_EMPTY, CONV_KEEP]))).toBe(1);
+  });
+
   it("does not prune a conversation with a still-pending approval", async () => {
     if (!TEST_DB) return;
     const CONTACT3 = "cccccccc-0000-0000-0000-000000000007";
@@ -272,10 +285,10 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
   }
   type Commenter = Awaited<ReturnType<typeof commenter>>;
 
-  const reply = (c: Commenter, status: "sent" | "held") => db.insert(messages)
+  const reply = (c: Commenter, status: "sent" | "held" | "pending") => db.insert(messages)
     .values({ conversation_id: c.conversation, direction: "outbound", text: "our reply", status, created_at: c.created_at });
-  const delivery = (c: Commenter, status: "sent" | "held") => db.insert(outboundDeliveries)
-    .values({ delivery_key: randomUUID(), workspace_id: c.workspace_id, channel_id: c.channel_id, contact_id: c.contact, task_name: "outgoing-comment", status, payload: { commentId: c.author }, created_at: c.created_at });
+  const delivery = (c: Commenter, status: "sent" | "held" | "unknown", payload: object = {}) => db.insert(outboundDeliveries)
+    .values({ delivery_key: randomUUID(), workspace_id: c.workspace_id, channel_id: c.channel_id, contact_id: c.contact, task_name: "outgoing-comment", status, payload: { commentId: c.author, ...payload }, created_at: c.created_at });
   const approval = (c: Commenter, status: "pending" | "approved") => db.insert(pendingApprovals).values({
     workspace_id: c.workspace_id, source: "ai_auto", conversation_id: c.conversation, contact_id: c.contact, channel_id: c.channel_id,
     recipient_platform_id: c.author, proposed_content: { comment: { text: "draft" } }, status, created_at: c.created_at,
@@ -331,6 +344,23 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     expect(await left(waiting)).toEqual({ ...nothing, msgs: 1, sends: 1, approvals: 1, identities: 1 });
     expect((await conversationRow(waiting))?.last_message_preview).toBeNull();
     expect((await contactRow(waiting))?.display_name).toBe("Viewer Name");
+  });
+
+  it("removes a 31-day-old reply whose send ended unknown with its thread and contact, keeps one still waiting to be sent", async () => {
+    if (!TEST_DB) return;
+    const [interrupted, waiting] = [await commenter(31), await commenter(31)];
+    for (const [c, status] of [[interrupted, "unknown"], [waiting, "held"]] as const) {
+      const [entry] = await reply(c, "pending").returning({ id: messages.id });
+      await delivery(c, status, { heldMessageId: entry!.id, conversationId: c.conversation });
+    }
+
+    await sweep();
+
+    expect(await left(interrupted)).toEqual(nothing);
+    expect(await conversationRow(interrupted)).toBeUndefined();
+    expect(await contactRow(interrupted)).toBeUndefined();
+    expect(await left(waiting)).toEqual({ ...nothing, msgs: 1, sends: 1 });
+    expect(await conversationRow(waiting)).toBeDefined();
   });
 
   it("keeps a contact with other data but drops the YouTube identity and the YouTube name only", async () => {

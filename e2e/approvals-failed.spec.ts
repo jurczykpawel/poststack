@@ -69,7 +69,7 @@ test("failed approval is visible across Inbox and Overview and can be retried fr
 
     await gotoOk(page, `/inbox?open=${conversation.id}`);
     await expect(page.locator(".msg-failed")).toHaveCount(0);
-    await expect(page.locator(".msg-meta", { hasText: "Queued" })).toBeVisible();
+    await expect(page.locator(".msg-meta", { hasText: "Sending…" })).toBeVisible();
   } finally {
     if (approvalId) {
       for (const key of [`approval-${approvalId}`, `retry:approval:${approvalId}`]) {

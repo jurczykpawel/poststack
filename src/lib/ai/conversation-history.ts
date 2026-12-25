@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, commentLogs } from "@/db/schema";
 
@@ -17,7 +17,8 @@ function clip(text: string): string {
  */
 async function resolveDmHistory(conversationId: string, turns: number): Promise<string[]> {
   const rows = await db.query.messages.findMany({
-    where: eq(messages.conversation_id, conversationId),
+    // A reply the customer has not received (queued, held, failed) is not part of the conversation.
+    where: and(eq(messages.conversation_id, conversationId), inArray(messages.status, ["sent", "delivered"])),
     orderBy: [desc(messages.created_at)],
     limit: turns + 1,
     columns: { direction: true, text: true },

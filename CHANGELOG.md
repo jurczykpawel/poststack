@@ -9,6 +9,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Inbox: a reply you send now appears in the conversation right away as "Sending…" and turns into the sent, held or not delivered message, instead of showing up only after the platform answers.
+- MCP sign-in: an app that sends an optional setting such as `scope` with no value can now connect.
+- Content: when there is nothing to publish, the message now also covers posts that are already scheduled.
+- Content: a post whose channel was removed no longer offers "Reschedule", and the page says why.
+
 ## [0.27.23] - 2026-12-25
 
 ### Fixed

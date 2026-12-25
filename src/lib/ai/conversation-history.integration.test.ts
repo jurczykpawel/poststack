@@ -68,6 +68,13 @@ describe.skipIf(!TEST_DB)("resolveConversationHistory — DM", () => {
     expect(await resolveConversationHistory(CONV_DM, false)).toBeUndefined();
   });
 
+  it.each(["pending", "held", "failed", "expired"] as const)("leaves out a %s reply the customer has not received", async (status) => {
+    await seedMessages([{ direction: "inbound", text: "Price?", offsetMs: 0 }]);
+    await db.insert(s.messages).values({ conversation_id: CONV_DM, direction: "outbound", text: "not out yet", status, created_at: new Date(Date.now() + 1000) });
+    await seedMessages([{ direction: "inbound", text: "Hello?", offsetMs: 2000 }]);
+    expect(await resolveConversationHistory(CONV_DM, false)).toBe("Recent conversation:\nCustomer: Price?");
+  });
+
   it("formats prior turns oldest-first, excluding the newest (triggering) message", async () => {
     await seedMessages([
       { direction: "inbound", text: "Do you ship to Poland?", offsetMs: 0 },

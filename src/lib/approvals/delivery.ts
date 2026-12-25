@@ -58,7 +58,7 @@ export async function recordApprovalFailure(tx: Tx, args: {
     ...failure, conversation_id: conversationId, direction: "outbound", text: content.text ?? null,
     attachments: normalizeOutgoingAttachments(content), sent_by_rule_id: approval.rule_id,
   }).returning({ id: messages.id });
-  return { ...args.payload, failedMessageId: message.id };
+  return { ...args.payload, heldMessageId: message.id, failedMessageId: message.id };
 }
 
 export async function recordPendingApprovalFailure(approvalId: string, deliveryKey: string, channelId: string, error: unknown) {

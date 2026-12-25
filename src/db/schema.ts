@@ -34,9 +34,8 @@ export const conversationStatus = pgEnum("conversation_status", ['open', 'closed
 export const flowSessionStatus = pgEnum("flow_session_status", ['active', 'completed', 'expired', 'cancelled'])
 export const flowStatus = pgEnum("flow_status", ['draft', 'published', 'archived'])
 export const messageDirection = pgEnum("message_direction", ['inbound', 'outbound'])
-// `pending` + `delivered` are reserved/forward-looking: inbound rows default `sent` and there is no
-// delivery-receipt path that would write `delivered`, so neither is reachable today (only referenced
-// defensively in retention PRUNABLE_STATUSES). Kept for a future send-state / read-receipt path.
+// `pending` is a reply that is queued or being sent. `delivered` is reserved: receipts stamp `delivered_at`
+// instead, so nothing writes it today (only referenced defensively, e.g. in retention prunableMessage).
 export const messageStatus = pgEnum("message_status", ['pending', 'sent', 'delivered', 'failed', 'held', 'expired'])
 export const outboundDeliveryStatus = pgEnum("outbound_delivery_status", ['pending', 'sending', 'sent', 'failed', 'held', 'expired', 'unknown'])
 // `tiktok`/`twitter`/`gmail`/`discord` are reserved enum values with NO provider in the registry —

@@ -5,9 +5,10 @@ import { postPatch } from "@/lib/content/schemas";
 import { LIMITS } from "@/lib/api/limits";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
-import { inArray, and, eq, asc } from "drizzle-orm";
+import { inArray, and, eq, asc, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { posts as postsTbl, content as contentTbl, deliveries } from "@/db/schema";
+import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
+import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { listContent, getContent, getPost, patchPost, type PostRow } from "@/lib/content/service";
@@ -191,19 +192,23 @@ const cardId = (id: string) => `post-card-${id}`;
 const hxCard = (postId: string) => raw(`hx-target="#${cardId(postId)}" hx-swap="outerHTML"`);
 
 interface PostView {
-  post: PostRow;
+  post: PostRow & { channelRemoved?: boolean };
   channelLabel?: string;
   reason?: string;
   card?: PostCardData;
 }
 
-async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<T[]> {
+async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & { channelRemoved?: boolean })[]> {
   const ids = posts.flatMap((p) => p.delivery_id ? [p.delivery_id] : []);
   if (!ids.length) return posts;
-  const rows = await db.select({ id: deliveries.id, status: deliveries.status }).from(deliveries)
+  const rows = await db.select({ id: deliveries.id, status: deliveries.status, channelRemoved: isNotNull(channels.deleted_at) }).from(deliveries)
+    .innerJoin(channels, eq(deliveries.channel_id, channels.id))
     .where(and(eq(deliveries.workspace_id, ws), inArray(deliveries.id, ids)));
-  const statuses = new Map(rows.map((d) => [d.id, d.status]));
-  return posts.map((p) => ({ ...p, status: (p.delivery_id && statuses.get(p.delivery_id)) || p.status }));
+  const byId = new Map(rows.map((d) => [d.id, d]));
+  return posts.map((p) => {
+    const d = p.delivery_id ? byId.get(p.delivery_id) : undefined;
+    return { ...p, status: d?.status || p.status, channelRemoved: !!d?.channelRemoved };
+  });
 }
 
 async function resolvePosts(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
@@ -227,6 +232,8 @@ function copyRow(label: string, value: string | null, copyLabel: string): Html {
   </div>`;
 }
 
+const warning = (text: string) => html`<div class="card-warn">${icon("alert", "ico", 13)}<small>${text}</small></div>`;
+
 function publishControl(contentId: string, v: PostView): Html {
   const { post } = v;
   if (post.status !== "planned") {
@@ -235,7 +242,9 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.scheduled_date ? html`<small class="meta-mono">${localTime(post.scheduled_date)}</small>` : ""}
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
-      ${post.delivery_id && ["scheduled", "held"].includes(post.status) ? rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel") : ""}
+      ${post.delivery_id && ["scheduled", "held"].includes(post.status)
+        ? post.channelRemoved ? warning(CHANNEL_REMOVED) : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")
+        : ""}
     </div>`;
   }
   if (v.reason) {
@@ -316,6 +325,13 @@ function postCardEdit(contentId: string, post: PostRow, article: boolean, { arti
 }
 
 // ── publish panel ──────────────────────────────────────────────────────────────
+function rescheduleAll(contentId: string, views: PostView[]): Html | string {
+  if (!views.some((v) => v.post.delivery_id && ["scheduled", "held"].includes(v.post.status))) return "";
+  // One post of a removed channel makes the whole change be refused.
+  if (views.some((v) => v.post.channelRemoved)) return warning("The channel for one of these posts was removed, so they cannot all be rescheduled together.");
+  return html`<div class="reschedule-all"><p>Reschedule every channel of this Content:</p>${rescheduleForm(`/content/${contentId}/reschedule`, "#publish-panel")}</div>`;
+}
+
 function publishPanel(contentId: string, views: PostView[]): Html {
   const selectableIds = views.filter((v) => v.post.status === "planned" && v.channelLabel).map((v) => v.post.id);
   const idsLiteral = raw(`[${selectableIds.map((id) => `'${id}'`).join(",")}]`);
@@ -335,12 +351,12 @@ function publishPanel(contentId: string, views: PostView[]): Html {
             <button type="button" class="btn btn-primary btn-sm publish-bulk"
               hx-post="/content/${contentId}/publish-batch" hx-include="#publish-panel" hx-target="#publish-panel" hx-swap="outerHTML"
               :disabled="selected.length===0 || !validFuture" x-text="bulkLabel()">Publish now</button>`
-        : html`<span class="publish-none"><small>Nothing to publish — every platform is already sent or unmapped.</small></span>`}
+        : html`<span class="publish-none"><small>Nothing to publish — every platform is already scheduled, sent or unmapped.</small></span>`}
     </div>
     <p class="notice notice-warn" role="status" x-show="scheduleNotice" x-text="scheduleNotice" x-cloak></p>
     <input type="hidden" name="mode" :value="mode" />
     <input type="hidden" name="at" :value="atIso" />
-    ${views.some((v) => v.post.delivery_id && ["scheduled", "held"].includes(v.post.status)) ? html`<div class="reschedule-all"><p>Reschedule every channel of this Content:</p>${rescheduleForm(`/content/${contentId}/reschedule`, "#publish-panel")}</div>` : ""}
+    ${rescheduleAll(contentId, views)}
     <div class="card-grid">${cards}</div>
   </section>`;
 }

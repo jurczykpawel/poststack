@@ -160,7 +160,9 @@ export function redirectWith(redirectUri: string, params: Record<string, string 
  * Validates an authorization request. Until client and redirect_uri are trusted, errors are shown to
  * the user (`fatal`) and never redirected; after that they go back to the client (`redirect`).
  */
-export async function parseAuthorizeRequest(params: AuthorizeParams): Promise<{ ok: AuthorizeRequest } | { fatal: string } | { redirect: string }> {
+export async function parseAuthorizeRequest(input: AuthorizeParams): Promise<{ ok: AuthorizeRequest } | { fatal: string } | { redirect: string }> {
+  // RFC 6749 §3.1: a parameter sent without a value is treated as omitted.
+  const params: AuthorizeParams = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== ""));
   if (Object.values(params).some((v) => v !== undefined && v.length > 2000)) return { fatal: "An authorization parameter is too long." };
   const client = await findClient(params.client_id);
   if (!client) return { fatal: "This app is not registered with this server." };

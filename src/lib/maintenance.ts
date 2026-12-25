@@ -1,7 +1,7 @@
 import { pruneInsights } from "@/lib/insights/repository";
-import { and, eq, lt, ne, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, lt, ne, inArray, isNull, not, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { ruleCooldowns, revokedTokens, rateLimitCounters, outboundDeliveries, pendingApprovals, webhookEvents, workspaces } from "@/db/schema";
+import { ruleCooldowns, revokedTokens, rateLimitCounters, outboundDeliveries, pendingApprovals, webhookEvents, workspaces, messages } from "@/db/schema";
 
 /** A JS Date rendered as its UTC wall-clock, for comparing against a genuinely DB-clock
  *  `timestamp without time zone` column (CURRENT_TIMESTAMP / now()) independent of the process
@@ -66,10 +66,24 @@ export async function pruneExpired(now: Date = new Date()): Promise<void> {
   // $onUpdate(() => new Date()), and the one path that INSERTs a fresh terminal row (follow-gate)
   // writes updated_at explicitly too, so the DB-clock insert DEFAULT never reaches a terminal
   // row. Use the plain Date (— a UTC cutoff here over-retained off-pin).
+  // A send interrupted on its last try has no job left to notice it, so the reply still waiting on it is
+  // marked here (graphile gives a locked job up after 4 h). Its record stays while the reply waits on it.
+  const replyWaits = sql`exists (select 1 from ${messages} where ${messages.id}::text = ${outboundDeliveries.payload}->>'heldMessageId' and ${messages.status} = 'pending')`;
+  await db.update(outboundDeliveries).set({ status: "unknown", last_error: "interrupted after dispatch" })
+    .where(and(eq(outboundDeliveries.status, "sending"), lt(outboundDeliveries.updated_at, new Date(now.getTime() - 4 * 3_600_000)), replyWaits));
+  // A reply still pending after a day with no job left to run it and no undecided send never went out.
+  const entryId = sql`${messages.id}::text`;
+  await db.update(messages).set({ status: "failed", failure_reason: "The reply was not sent because sending stopped unexpectedly. Send it again." })
+    .where(and(eq(messages.status, "pending"), lt(messages.created_at, utcCutoff(new Date(now.getTime() - 86_400_000))),
+      sql`not exists (select 1 from graphile_worker._private_jobs where payload->>'heldMessageId' = ${entryId}
+        and (attempts < max_attempts or locked_at > now() - interval '4 hours'))`,
+      sql`not exists (select 1 from ${outboundDeliveries} where ${outboundDeliveries.payload}->>'heldMessageId' = ${entryId}
+        and ${outboundDeliveries.status} in ('sending', 'unknown', 'held'))`));
   await db.delete(outboundDeliveries).where(
     and(
       inArray(outboundDeliveries.status, [...TERMINAL_DELIVERY_STATUSES]),
       lt(outboundDeliveries.updated_at, ledgerCutoff),
+      not(replyWaits),
     ),
   );
   // Resolved approvals (approved/rejected) older than the window. A NULL resolved_at never matches
