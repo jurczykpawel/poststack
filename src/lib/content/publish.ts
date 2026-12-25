@@ -42,6 +42,15 @@ export function prependDisclosureNote(caption: string | undefined, note: string 
 }
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|avif)(\?|$)/i;
+
+/** Refuses a content type that contradicts the single file: its library kind, else its extension. */
+function assertTypeFitsFile(contentType: string | null | undefined, libraryKind: string | undefined, url: string): void {
+  const type = (contentType ?? "").trim().toLowerCase();
+  const kind = libraryKind || (VIDEO_RE.test(url) ? "video" : IMAGE_RE.test(url) ? "image" : undefined);
+  if (kind === "video" && type !== "carousel" && IMAGE_TYPES.has(type)) throw new ApiError("invalid_request", 'This is a video. Set contentType to "video" or "reel".', 422);
+  if (kind === "image" && VIDEO_TYPES.has(type)) throw new ApiError("invalid_request", 'This is an image. Set contentType to "image".', 422);
+}
 
 /** Delivery format: explicit override > content_type > inferred from the media URL. */
 export function deriveFormat(opts: { contentType?: string | null; override?: string; mediaUrl: string }): string {
@@ -332,6 +341,8 @@ export async function preparePublishRequest(
     // Register media BEFORE the tx — createDelivery validates media on a separate connection.
     const media = [];
     for (const url of publishUrls) media.push(await deps.registerMedia(url, workspaceId));
+    // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
+    if (!format && media.length === 1) assertTypeFitsFile(content?.content_type, (await getMedia(media[0]!.id, workspaceId))?.kind, publishUrls[0]!);
     const resolved = resolveFormat(post.platform, content?.content_type, publishUrls[0]);
     request = {
       format: format ?? (carousel ? "carousel" : resolved.format),
