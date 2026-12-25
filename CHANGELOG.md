@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-25
+
 ### Added
 - Facebook: you can now publish a Page post with text only, or text with a link. The first address in the text gets a link preview. A post you mark as a photo or video still asks for the file.
 
