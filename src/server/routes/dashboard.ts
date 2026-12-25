@@ -194,6 +194,15 @@ export function parseConvFilter(v: string | undefined): ConvFilter {
 
 const CONV_PAGE = 50;
 
+const needsReplyFlag = (conv: { needs_manual_reply: boolean }): Html =>
+  conv.needs_manual_reply ? html`<span class="conv-flag">${icon("alert", "ico", 11)} Needs reply</span>` : html``;
+const needsReplyBadge = (conv: { needs_manual_reply: boolean }): Html =>
+  conv.needs_manual_reply ? html`<span class="badge tone-bad" title="Automation didn't handle this — a human should reply.">${icon("alert", "ico", 11)} Needs reply</span>` : html``;
+/** Keeps both places current from the thread's poll. The row may be filtered out of the list, so the
+ *  thread head holds a hidden flag slot: htmx reports an error for a selector that matches nothing. */
+const needsReplyOob = (conv: { id: string; needs_manual_reply: boolean }): Html =>
+  html`<span hx-swap-oob="innerHTML:[data-reply-badge='${conv.id}']">${needsReplyBadge(conv)}</span><span hx-swap-oob="innerHTML:[data-reply-flag='${conv.id}']">${needsReplyFlag(conv)}</span>`;
+
 /** Just the conversation rows (htmx swaps this when a filter tab is clicked). */
 function renderConvItems(all: Array<Awaited<ReturnType<typeof loadConversations>>[number]>, isMore = false, pages = 1): Html {
   const size = isMore ? CONV_PAGE : pages * CONV_PAGE;
@@ -218,7 +227,7 @@ function renderConvItems(all: Array<Awaited<ReturnType<typeof loadConversations>
           ${conv.status !== "open"
             ? html`<span class="conv-kind">${dot(conv.status === "closed" ? "ok" : "neutral")} ${conv.status === "closed" ? "Done" : "Snoozed"}</span>`
             : html``}
-          ${conv.needs_manual_reply ? html`<span class="conv-flag">${icon("alert", "ico", 11)} Needs reply</span>` : html``}
+          <span data-reply-flag="${conv.id}" style="display:contents">${needsReplyFlag(conv)}</span>
         </span>
       </span>
     </button>`;
@@ -552,7 +561,7 @@ function renderConvControls(conv: ConvControls, lock: ThreadLock): Html {
   const paused = conv.is_automation_paused;
   return html`<div class="th-controls">
     <span class="badge tone-${statusTone}" title="${STATUS_TIP[conv.status] ?? ""}">${dot(statusTone)}${STATUS_LABEL[conv.status] ?? conv.status}</span>
-    ${conv.needs_manual_reply ? html`<span class="badge tone-bad" title="Automation didn't handle this — a human should reply.">${icon("alert", "ico", 11)} Needs reply</span>` : html``}
+    <span data-reply-badge="${conv.id}" style="display:contents">${needsReplyBadge(conv)}</span><span data-reply-flag="${conv.id}" hidden></span>
     ${conv.assigned_to ? html`<span class="muted" title="Assigned to a teammate.">assigned</span>` : html``}
     <span class="pause-ctl"><label class="pause-row ${paused ? "is-paused" : ""}" title="${lock ? "" : paused ? "Auto-replies are paused for this person — flip the switch on to let the bot reply again." : "The bot auto-replies to this person — flip the switch off to answer manually."}">
       <input type="checkbox" class="switch" ${paused ? "" : "checked"}
@@ -1334,7 +1343,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
     // sender identity on each card — the message rows themselves carry no per-row from-name/address.
     const conv = await loadConversation(id, a.workspaceId);
     if (!conv) return c.notFound();
-    return c.html(renderMessages(await loadMessages(id), conv.thread_type, threadContext(conv)));
+    return c.html(html`${renderMessages(await loadMessages(id), conv.thread_type, threadContext(conv))}${needsReplyOob(conv)}`);
   });
 
   // Self-terminating poll target for a just-requested AI draft (see renderDraftsRegion). Each hit

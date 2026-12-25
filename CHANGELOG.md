@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Overview: the Failed and Held tiles say "1 post" and "1 reply" instead of "1 posts" and "1 replies".
 - AI providers: when the model list, a connection test or saving a provider fails, the message now says why, for example that the API key is invalid.
 - MCP sign-in: on an instance without API access, the page now offers a way back to the app, which is told that access was denied.
+- Inbox: in an open conversation, "Needs reply" now disappears and comes back on its own, without reloading the page.
 
 ## [0.27.24] - 2026-12-25
 

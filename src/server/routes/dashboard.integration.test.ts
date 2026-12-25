@@ -1607,3 +1607,27 @@ describe("Overview Failed and Held tiles", () => {
     expect(body).toContain(">2 posts · 0 replies · 2 posts unknown<");
   });
 });
+
+describe("Needs reply follows the open conversation", () => {
+  const slot = (kind: "badge" | "flag") => `hx-swap-oob="innerHTML:[data-reply-${kind}='${CONV}']"`;
+  const text = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+
+  it("the thread refresh carries the current state of the header badge and the list flag", async () => {
+    if (!TEST_DB) return;
+    for (const needs of [true, false]) {
+      await db.update(s.conversations).set({ needs_manual_reply: needs }).where(eq(s.conversations.id, CONV));
+      const poll = await text(`/inbox/${CONV}/messages`);
+      expect(poll).toContain(slot("badge"));
+      expect(poll).toContain(slot("flag"));
+      expect(poll.match(/Needs reply/g)?.length ?? 0).toBe(needs ? 2 : 0);
+    }
+  });
+
+  it("the thread and the list row render the places it swaps into", async () => {
+    if (!TEST_DB) return;
+    const thread = await (await app.request(`/inbox/${CONV}`, { headers: { cookie, "hx-request": "true" } })).text();
+    expect(thread).toContain(`data-reply-badge="${CONV}"`);
+    expect(thread).toContain(`data-reply-flag="${CONV}"`);
+    expect(await text("/inbox/list")).toContain(`data-reply-flag="${CONV}"`);
+  });
+});
