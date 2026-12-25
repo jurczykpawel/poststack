@@ -5,6 +5,7 @@
 import { env } from "@/lib/env";
 import { verifyLicense, hostFromUrl, type JwksKey, type Claims } from "@/lib/license/format";
 import { getJwks } from "@/lib/license/jwks";
+import { LICENSE_WAIT, type FetchImpl } from "@/lib/license/remote";
 import { LICENSE_JWKS_URL, LICENSE_REVOCATION_URL } from "@/lib/license/seller";
 import { getRevocations, orderHash, REVOCATION_PREFIX_LENGTH } from "@/lib/license/revocation";
 import { tierFeatures, featureArea, proMessage, LIMITS, type Feature, type LimitKind } from "@/lib/license/features";
@@ -56,8 +57,9 @@ export function deriveProducts(claims: Claims): Set<Area> {
 }
 
 export interface RefreshOpts {
-  fetchImpl?: (url: string) => Promise<Response>;
+  fetchImpl?: FetchImpl;
   now?: number; // epoch seconds, for token exp comparison
+  recheck?: boolean; // ask the license server even if it failed a moment ago
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -108,15 +110,27 @@ export function licenseRejectionMessage(reason: string | undefined): string {
   }
 }
 
+/** The verification keys, plus how long the revocation check that follows may still wait. */
+async function loadKeys(opts: RefreshOpts) {
+  const saved = await store.readJwksSnapshot();
+  const started = Date.now();
+  const got = await getJwks({ url: LICENSE_JWKS_URL, fetchImpl: opts.fetchImpl, fallbackKeys: saved, recheck: opts.recheck });
+  if (got.fresh) await store.writeJwksSnapshot(got.keys);
+  const spent = saved.length ? Date.now() - started : 0;
+  return { keys: got.keys, crlWaitMs: Math.max(LICENSE_WAIT.totalMs - spent, LICENSE_WAIT.minMs) };
+}
+
 /** True when this token's order has been revoked by the seller (refund, abuse, …). Fails OPEN:
  *  an unreachable CRL never revokes a valid token. */
-async function isRevoked(order: string, opts: RefreshOpts): Promise<boolean> {
+async function isRevoked(order: string, opts: RefreshOpts, waitMs: number): Promise<boolean> {
   // k-anonymity: hash our own order, ask only for that hash's prefix bucket, match locally.
   const hash = orderHash(order);
   const { hashes } = await getRevocations({
     url: LICENSE_REVOCATION_URL,
     prefix: hash.slice(0, REVOCATION_PREFIX_LENGTH),
     fetchImpl: opts.fetchImpl,
+    recheck: opts.recheck,
+    waitMs,
   });
   return hashes.has(hash);
 }
@@ -131,24 +145,19 @@ export async function refreshLicense(opts: RefreshOpts = {}): Promise<LicenseSta
   }
 
   let keys: JwksKey[];
-  let fresh: boolean;
+  let crlWaitMs: number;
   try {
-    ({ keys, fresh } = await getJwks({
-      url: LICENSE_JWKS_URL,
-      fetchImpl: opts.fetchImpl,
-      fallbackKeys: await store.readJwksSnapshot(),
-    }));
+    ({ keys, crlWaitMs } = await loadKeys(opts));
   } catch {
     // No keys anywhere (cold boot during a full outage). Don't revoke loudly —
     // record the error and degrade to free until keys are reachable again.
     await store.persistLicenseState({ status: "invalid", tier: null, expiresAt: null, lastError: "jwks_error" });
     return cacheState(freeState(source, "invalid"));
   }
-  if (fresh) await store.writeJwksSnapshot(keys);
 
   const res = await verifyLicense(token, keys, { productSlug: env.LICENSE_PRODUCT_SLUG, now: opts.now, expectedHost: instanceHost() });
   if (res.valid) {
-    if (await isRevoked(res.claims.order, opts)) {
+    if (await isRevoked(res.claims.order, opts, crlWaitMs)) {
       await store.persistLicenseState({ status: "invalid", tier: null, expiresAt: null, lastError: "revoked" });
       return cacheState(freeState(source, "invalid"));
     }
@@ -250,11 +259,11 @@ export interface SetLicenseResult {
 
 /** Panel entry point: verify a pasted token, store it (encrypted) on success. */
 export async function setLicense(token: string, opts: RefreshOpts = {}): Promise<SetLicenseResult> {
+  const asked = { ...opts, recheck: true };
   let keys: JwksKey[];
+  let crlWaitMs: number;
   try {
-    const got = await getJwks({ url: LICENSE_JWKS_URL, fetchImpl: opts.fetchImpl, fallbackKeys: await store.readJwksSnapshot() });
-    keys = got.keys;
-    if (got.fresh) await store.writeJwksSnapshot(keys);
+    ({ keys, crlWaitMs } = await loadKeys(asked));
   } catch {
     invalidateLicenseCache();
     return { ok: false, reason: "jwks_error", state: freeState("none", "invalid") };
@@ -268,7 +277,7 @@ export async function setLicense(token: string, opts: RefreshOpts = {}): Promise
     return { ok: false, reason: res.reason, state: freeState("none", "invalid") };
   }
 
-  if (await isRevoked(res.claims.order, opts)) {
+  if (await isRevoked(res.claims.order, asked, crlWaitMs)) {
     await store.persistLicenseState({ status: "invalid", tier: null, expiresAt: null, lastError: "revoked" });
     invalidateLicenseCache();
     return { ok: false, reason: "revoked", state: freeState("none", "invalid") };
@@ -285,5 +294,5 @@ export async function setLicense(token: string, opts: RefreshOpts = {}): Promise
 export async function clearLicense(opts: RefreshOpts = {}): Promise<LicenseState> {
   await store.clearStoredToken();
   invalidateLicenseCache();
-  return refreshLicense(opts);
+  return refreshLicense({ ...opts, recheck: true });
 }

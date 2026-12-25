@@ -8,8 +8,7 @@
 //   last-known-good in-memory cache (up to 7 days) -> pinned fallback -> fail closed.
 
 import type { JwksKey } from "@/lib/license/format";
-
-type FetchImpl = (url: string) => Promise<Response>;
+import { LICENSE_WAIT, licenseEndpoint, type FetchImpl } from "@/lib/license/remote";
 
 interface CacheEntry {
   keys: JwksKey[];
@@ -20,10 +19,12 @@ interface CacheEntry {
 const jwksCache = new Map<string, CacheEntry>();
 const JWKS_FRESH_MS = 300_000; // 5 min
 const JWKS_STALE_MS = 7 * 24 * 60 * 60_000; // 7 days serve-stale-on-error
+const endpoint = licenseEndpoint<JwksKey[]>();
 
 /** Test seam: clears the in-memory JWKS cache. */
 export function __resetJwksCache(): void {
   jwksCache.clear();
+  endpoint.reset();
 }
 
 /**
@@ -54,30 +55,38 @@ export interface GetJwksOpts {
   now?: number;
   /** Invoked with newly-fetched keys so the caller can persist a DB snapshot. */
   onFreshKeys?: (keys: JwksKey[]) => void;
+  /** Ask the server even if it failed a moment ago (an administrator's own action). */
+  recheck?: boolean;
 }
 
 export async function getJwks(opts: GetJwksOpts): Promise<JwksResult> {
   const { url } = opts;
-  const fetchImpl = opts.fetchImpl ?? ((u: string) => fetch(u));
+  const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) => fetch(u, init));
   const fallbackKeys = opts.fallbackKeys ?? [];
   const nowMs = opts.now ?? Date.now();
 
   const hit = jwksCache.get(url);
   if (hit && hit.freshUntil > nowMs) return { keys: hit.keys, fresh: false };
 
+  const saved = hit && hit.staleUntil > nowMs ? hit.keys : fallbackKeys.length > 0 ? fallbackKeys : null;
+  if (saved && !opts.recheck && endpoint.failedRecently(url, nowMs)) return { keys: saved, fresh: false };
+
   try {
-    const res = await fetchImpl(url);
-    if (!res.ok) throw new Error(`jwks ${res.status}`);
-    const body = (await res.json()) as { keys?: JwksKey[] };
-    const keys = body.keys ?? [];
-    // Treat an empty key set as a soft failure so it can't overwrite good keys.
-    if (keys.length === 0) throw new Error("jwks empty");
-    jwksCache.set(url, { keys, freshUntil: nowMs + JWKS_FRESH_MS, staleUntil: nowMs + JWKS_STALE_MS });
+    // With nothing saved, a slow server must still be able to activate the license.
+    const keys = await endpoint.ask(url, nowMs, saved ? LICENSE_WAIT.totalMs : LICENSE_WAIT.requestMs, opts.recheck, async (signal) => {
+      const res = await fetchImpl(url, { signal });
+      if (!res.ok) throw new Error(`jwks ${res.status}`);
+      const body = (await res.json()) as { keys?: JwksKey[] };
+      const keys = body.keys ?? [];
+      // Treat an empty key set as a soft failure so it can't overwrite good keys.
+      if (keys.length === 0) throw new Error("jwks empty");
+      jwksCache.set(url, { keys, freshUntil: nowMs + JWKS_FRESH_MS, staleUntil: nowMs + JWKS_STALE_MS });
+      return keys;
+    });
     opts.onFreshKeys?.(keys);
     return { keys, fresh: true };
   } catch (err) {
-    if (hit && hit.staleUntil > nowMs) return { keys: hit.keys, fresh: false };
-    if (fallbackKeys.length > 0) return { keys: fallbackKeys, fresh: false };
+    if (saved) return { keys: saved, fresh: false };
     throw err;
   }
 }

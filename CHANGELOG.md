@@ -10,6 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- Settings → License and PRO features no longer hang when the license server does not answer.
 - A reply that fails because its channel was removed or disabled between retries now gives that as the reason.
 - A reply that cannot reach the platform now says "Could not connect to the platform." instead of a technical network error.
 

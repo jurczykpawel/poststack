@@ -14,8 +14,7 @@
 // An empty bucket from a healthy endpoint is the normal "nothing revoked" case, not an error.
 
 import { createHash } from "crypto";
-
-type FetchImpl = (url: string) => Promise<Response>;
+import { LICENSE_WAIT, licenseEndpoint, type FetchImpl } from "@/lib/license/remote";
 
 interface CacheEntry {
   hashes: Set<string>;
@@ -26,6 +25,7 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 const FRESH_MS = 300_000; // 5 min
 const STALE_MS = 7 * 24 * 60 * 60_000; // 7 days serve-stale-on-error
+const endpoint = licenseEndpoint<Set<string>>();
 
 /** Number of leading hex chars of SHA-256(order) sent as the bucket prefix (16 bits / 65536
  *  buckets). Must satisfy the server's `^[a-f0-9]{2,16}$` contract. */
@@ -39,6 +39,7 @@ export function orderHash(order: string): string {
 /** Test seam: clears the in-memory revocation cache. */
 export function __resetRevocationCache(): void {
   cache.clear();
+  endpoint.reset();
 }
 
 export interface RevocationResult {
@@ -55,10 +56,14 @@ export interface GetRevocationsOpts {
   prefix: string;
   fetchImpl?: FetchImpl;
   now?: number;
+  /** How long this call waits for the answer. */
+  waitMs?: number;
+  /** Ask the server even if it failed a moment ago (an administrator's own action). */
+  recheck?: boolean;
 }
 
 export async function getRevocations(opts: GetRevocationsOpts): Promise<RevocationResult> {
-  const fetchImpl = opts.fetchImpl ?? ((u: string) => fetch(u));
+  const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) => fetch(u, init));
   const nowMs = opts.now ?? Date.now();
 
   const sep = opts.url.includes("?") ? "&" : "?";
@@ -67,18 +72,23 @@ export async function getRevocations(opts: GetRevocationsOpts): Promise<Revocati
   const hit = cache.get(finalUrl);
   if (hit && hit.freshUntil > nowMs) return { hashes: hit.hashes, fresh: false };
 
+  // Keep honoring known revocations during an outage; otherwise fail OPEN (empty set).
+  const known = (): RevocationResult => ({ hashes: hit && hit.staleUntil > nowMs ? hit.hashes : new Set(), fresh: false });
+  if (!opts.recheck && endpoint.failedRecently(finalUrl, nowMs)) return known();
+
   try {
-    const res = await fetchImpl(finalUrl);
-    if (!res.ok) throw new Error(`revocation ${res.status}`);
-    const body = (await res.json()) as { order_hashes?: unknown };
-    const hashes = new Set(
-      Array.isArray(body.order_hashes) ? body.order_hashes.filter((o): o is string => typeof o === "string") : [],
-    );
-    cache.set(finalUrl, { hashes, freshUntil: nowMs + FRESH_MS, staleUntil: nowMs + STALE_MS });
+    const hashes = await endpoint.ask(finalUrl, nowMs, opts.waitMs ?? LICENSE_WAIT.totalMs, opts.recheck, async (signal) => {
+      const res = await fetchImpl(finalUrl, { signal });
+      if (!res.ok) throw new Error(`revocation ${res.status}`);
+      const body = (await res.json()) as { order_hashes?: unknown };
+      const hashes = new Set(
+        Array.isArray(body.order_hashes) ? body.order_hashes.filter((o): o is string => typeof o === "string") : [],
+      );
+      cache.set(finalUrl, { hashes, freshUntil: nowMs + FRESH_MS, staleUntil: nowMs + STALE_MS });
+      return hashes;
+    });
     return { hashes, fresh: true };
   } catch {
-    // Keep honoring known revocations during an outage; otherwise fail OPEN (empty set).
-    if (hit && hit.staleUntil > nowMs) return { hashes: hit.hashes, fresh: false };
-    return { hashes: new Set(), fresh: false };
+    return known();
   }
 }
