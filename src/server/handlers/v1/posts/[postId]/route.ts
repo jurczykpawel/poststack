@@ -4,6 +4,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { getPost, patchPost, deletePost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { postPatchBody } from "@/lib/content/schemas";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const auth = await authenticateWithScope(request, "posts:write");
   if (!auth) return ApiErrors.unauthorized();
   const { postId } = await ctx.params;
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = postPatchBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   const row = await patchPost(postId, auth.workspaceId, parsed.data);

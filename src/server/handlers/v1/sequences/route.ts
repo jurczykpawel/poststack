@@ -5,6 +5,7 @@ import { sequences, sequenceEnrollments } from "@/db/schema";
 import { ok, created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { sequenceCreateBody, sequenceFieldHints } from "@/lib/sequences/schema";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
   const auth = await authenticateWithScope(request, "sequences:write");
   if (!auth) return ApiErrors.unauthorized();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = sequenceCreateBody.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(strictBodyDetails(parsed.error, sequenceFieldHints));

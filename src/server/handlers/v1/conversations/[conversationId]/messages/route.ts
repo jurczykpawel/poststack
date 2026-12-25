@@ -12,6 +12,7 @@ import { can } from "@/lib/channels/capabilities";
 import { z } from "zod";
 import { emailMeta } from "@/lib/conversations/email-meta";
 import { replyText } from "@/lib/messages/reply-text";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -107,7 +108,7 @@ export async function POST(
   });
   if (!win.canSend) return err("messaging_window_closed", win.label ?? "Messaging window closed", 422);
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = sendSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

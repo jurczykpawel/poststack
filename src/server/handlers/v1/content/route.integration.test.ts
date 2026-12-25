@@ -296,3 +296,56 @@ it.skipIf(!TEST_DB)("returns linked posts without their request fingerprint", as
   expect(JSON.parse(text).data.posts).toHaveLength(1);
   expect(text).not.toMatch(/idempotency_?hash/i);
 });
+
+describe.skipIf(!TEST_DB)("request bodies across /api/v1", () => {
+  const ID = "c0ffee07-0000-4000-8000-000000000c99";
+  const BROKEN = '{"title": "cut';
+  const MESSAGE = "Request body is not valid JSON.";
+  const send = (method: string, path: string, body: string, key: string | null = KEY) =>
+    app.request(`/api/v1${path}`, {
+      method,
+      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body,
+    });
+
+  it.each([
+    ["POST", "/content"], ["POST", "/posts"], ["POST", `/posts/${ID}/publish`], ["POST", "/brands"], ["POST", "/tags"],
+    ["POST", "/rules"], ["POST", "/contacts"], ["POST", "/webhooks"], ["POST", `/deliveries/${ID}/reschedule`],
+  ])("%s %s says that the body is not valid JSON", async (method, path) => {
+    const res = await send(method, path, BROKEN);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toEqual({ code: "validation_error", message: MESSAGE, details: [{ path: "", message: MESSAGE }] });
+  });
+
+  it("keeps the answers for an empty body", async () => {
+    const publish = await send("POST", `/posts/${ID}/publish`, "");
+    expect(publish.status).toBe(422);
+    expect((await publish.json()).error.details.map((d: { path: string }) => d.path)).toEqual(["channelId"]);
+    for (const path of ["/contacts", `/deliveries/${ID}/reschedule`]) {
+      const res = await send("POST", path, "");
+      expect(res.status).toBe(422);
+      expect((await res.json()).error.message).toBe("Invalid request data");
+    }
+  });
+
+  it("tells a signed-in user the same on a size-limited route, and still refuses an empty body", async () => {
+    const USER = "c0ffee07-0000-4000-8000-000000000c98";
+    await db.insert(s.users).values({ id: USER, email: "body-session@example.test" }).onConflictDoNothing();
+    await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: USER });
+    const cookie = `session=${await (await import("@/lib/auth")).signSession(USER, WS)}`;
+    const create = (body: string) =>
+      app.request("/api/v1/api-keys", { method: "POST", headers: { cookie, origin: process.env.APP_URL!, "content-type": "application/json" }, body });
+    const broken = await create(BROKEN);
+    expect(broken.status).toBe(422);
+    expect((await broken.json()).error.message).toBe(MESSAGE);
+    expect((await create("")).status).toBe(400);
+    await db.delete(s.users).where(eq(s.users.id, USER));
+  });
+
+  it("checks the key and the plan before reading the body", async () => {
+    for (const path of ["/content", "/contacts", "/api-keys"]) expect((await send("POST", path, BROKEN, null)).status).toBe(401);
+    await db.delete(s.instanceLicense);
+    (await import("@/lib/license/gate")).invalidateLicenseCache();
+    expect((await send("POST", "/contacts", BROKEN)).status).toBe(402);
+  });
+});

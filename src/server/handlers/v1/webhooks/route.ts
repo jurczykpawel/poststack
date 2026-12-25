@@ -4,6 +4,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { createEndpoint, listEndpoints } from "@/lib/webhooks/endpoints";
 import { serializeEndpoint, serializeEndpointWithSecret } from "./serialize";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
   const gate = await proGate("outbound_webhooks");
   if (gate) return gate;
 
-  const body = await request.json().catch(() => null);
+  const body = await readJsonBody(request, null);
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
 

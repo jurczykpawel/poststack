@@ -7,6 +7,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { emitEvent } from "@/lib/events";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -80,7 +81,7 @@ export async function PATCH(
   });
   if (!existing) return ApiErrors.notFound();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

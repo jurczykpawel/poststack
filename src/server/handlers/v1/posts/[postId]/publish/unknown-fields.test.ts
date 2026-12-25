@@ -38,6 +38,7 @@ describe("publish body", () => {
   });
 
   it("still answers 422 to a body that is not JSON", async () => {
-    await refused(await publishReq("not json"));
+    await expect(publishReq("not json")).rejects.toMatchObject({ status: 422, message: "Request body is not valid JSON." });
+    expect(publishPost).not.toHaveBeenCalled();
   });
 });

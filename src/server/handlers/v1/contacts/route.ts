@@ -3,10 +3,11 @@ import { and, or, eq, lt, isNull, ilike, like, desc, exists, sql, type SQL } fro
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { contacts, contactChannels, contactTags, tags } from "@/db/schema";
-import { ok, created, ApiErrors, zodDetails } from "@/lib/api/response";
+import { ok, created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { upsertImportedContacts } from "@/lib/contacts/import";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -140,7 +141,7 @@ export async function GET(request: Request) {
 // A single import row, or a batch of them. Identity on the channel is either the native sender id or
 // (for tools that export only a handle, e.g. ManyChat) the username, keyed as a placeholder sender id.
 const importRow = z
-  .object({
+  .strictObject({
     channel_id: z.string().uuid(),
     platform_sender_id: z.string().min(1).max(255).optional(),
     platform_username: z.string().min(1).max(255).optional(),
@@ -166,10 +167,12 @@ export async function POST(request: Request) {
   const gate = await proGate("contacts_crm");
   if (gate) return gate;
 
-  const body = await request.json().catch(() => null);
+  const body = await readJsonBody(request, null);
   const batch = Array.isArray(body);
   const parsed = batch ? importBatch.safeParse(body) : importRow.safeParse(body);
-  if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  if (!parsed.success) {
+    return ApiErrors.validationError(strictBodyDetails(parsed.error, { custom_fields: 'Send custom fields in "metadata".' }));
+  }
 
   const rows = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
   const summary = await upsertImportedContacts(rows, auth.workspaceId);

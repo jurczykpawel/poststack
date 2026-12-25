@@ -8,6 +8,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { connectAccountSource } from "@/lib/channels/account-source";
 import { MetaTokenError } from "@/lib/platforms/meta-token";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
   const gate = await proGate("managed_connection");
   if (gate) return gate;
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = connectSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 

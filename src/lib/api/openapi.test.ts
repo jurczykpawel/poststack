@@ -384,3 +384,8 @@ describe("strict request bodies", () => {
     expect(operation.description).toContain("unknown fields are refused with 422");
   });
 });
+
+it("documents that contact import refuses unknown fields", () => {
+  expect(openApiSpec.components.schemas.ContactImport).toMatchObject({ additionalProperties: false });
+  expect(openApiSpec.paths["/contacts"].post.description).toContain("unknown fields are refused with 422");
+});

@@ -4,6 +4,7 @@ import { isInstanceOperator } from "@/lib/auth/instance-operator";
 import { ok, err, ApiErrors } from "@/lib/api/response";
 import { getInstanceLicense, setLicense, clearLicense, licenseRejectionMessage, type LicenseState } from "@/lib/license/gate";
 import { isAiConfigured } from "@/lib/ai/client";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
 
   if (!await isInstanceOperator(auth)) return ApiErrors.forbidden("Managed by the instance operator");
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = postSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 

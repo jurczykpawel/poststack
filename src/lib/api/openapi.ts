@@ -336,6 +336,7 @@ export const openApiSpec = {
       },
       ContactImport: {
         type: "object",
+        additionalProperties: false,
         required: ["channel_id"],
         description:
           "One contact to import. Provide platform_sender_id, or platform_username when only a handle " +
@@ -926,7 +927,8 @@ export const openApiSpec = {
         description:
           "Create or update one contact, or a batch (send an array, up to 1000). Idempotent: dedup is by " +
           "channel + sender id, so re-running the same payload updates instead of duplicating. Intended for " +
-          "migrating a subscriber list (e.g. a ManyChat audience export). Requires the contacts CRM (Pro).",
+          "migrating a subscriber list (e.g. a ManyChat audience export). Requires the contacts CRM (Pro); " +
+          "unknown fields are refused with 422 naming each one.",
         requestBody: {
           required: true,
           content: {

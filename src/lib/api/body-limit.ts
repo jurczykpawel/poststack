@@ -1,10 +1,31 @@
+import { ApiError } from "@/lib/api/response";
+
+const INVALID_JSON = "Request body is not valid JSON.";
+
+/** Refuse a body that is not JSON, in the shape of every other validation error. */
+export function invalidJson(): never {
+  throw new ApiError("validation_error", INVALID_JSON, 422, [{ path: "", message: INVALID_JSON }]);
+}
+
+/** The JSON request body, or `empty` when none was sent. */
+export async function readJsonBody(request: Request, empty: unknown): Promise<unknown> {
+  const text = await request.text().catch(() => "");
+  if (!text.trim()) return empty;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return invalidJson();
+  }
+}
+
 /**
  * Parse JSON request body with size limit.
  * Returns parsed object or null on failure (oversized, malformed, empty).
  */
 export async function parseJsonBody(
   request: Request,
-  maxBytes = 16_384
+  maxBytes = 16_384,
+  onInvalid: () => null = () => null
 ): Promise<unknown | null> {
   // Fast check via Content-Length header (can be spoofed but cheap)
   const contentLength = request.headers.get("content-length");
@@ -41,6 +62,6 @@ export async function parseJsonBody(
   try {
     return JSON.parse(text);
   } catch {
-    return null;
+    return onInvalid();
   }
 }

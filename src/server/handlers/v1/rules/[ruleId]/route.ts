@@ -10,6 +10,7 @@ import { env } from "@/lib/env";
 import { z } from "zod";
 import { ruleHasPendingApprovals, RULE_PENDING_APPROVALS_MESSAGE } from "@/lib/rules/pending-approvals";
 import { createRuleSchema, invalidSequenceResponse } from "../route";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -109,7 +110,7 @@ export async function PATCH(
   });
   if (!existing) return ApiErrors.notFound();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

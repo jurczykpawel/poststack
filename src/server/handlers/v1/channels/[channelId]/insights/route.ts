@@ -2,7 +2,7 @@ import { z } from "zod";
 import { authenticateWithScope } from "@/lib/auth";
 import type { ApiScope } from "@/lib/auth/scopes";
 import { ApiErrors, ok } from "@/lib/api/response";
-import { parseJsonBody } from "@/lib/api/body-limit";
+import { parseJsonBody, invalidJson } from "@/lib/api/body-limit";
 import { getInsightStatus, requireInsightChannel, setCollectionMode, type InsightStatus } from "@/lib/insights/service";
 import { enqueueInsights } from "@/lib/insights/schedule";
 import type { ChannelRef } from "@/lib/insights/types";
@@ -45,7 +45,7 @@ export async function GET(request: Request, params: InsightParams): Promise<Resp
 export async function PATCH(request: Request, params: InsightParams): Promise<Response> {
   const ref = await authorizeInsights(request, params, "channels:write");
   if (ref instanceof Response) return ref;
-  const parsed = patchSchema.safeParse(await parseJsonBody(request, 1_024));
+  const parsed = patchSchema.safeParse(await parseJsonBody(request, 1_024, invalidJson));
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
   const status = await setCollectionMode(ref, parsed.data.collectionMode);
   if (parsed.data.collectionMode === "off") return ok(status, statusMeta(status));

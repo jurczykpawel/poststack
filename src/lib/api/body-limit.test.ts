@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseJsonBody } from "./body-limit";
+import { invalidJson, parseJsonBody, readJsonBody } from "./body-limit";
 
 function jsonReq(body: string) {
   return new Request("http://x", { method: "POST", body });
@@ -31,5 +31,24 @@ describe("parseJsonBody", () => {
       body: JSON.stringify({ ok: true }),
     });
     expect(await parseJsonBody(req, 1024)).toBeNull();
+  });
+});
+
+describe("readJsonBody", () => {
+  const refusal = { status: 422, code: "validation_error", message: "Request body is not valid JSON." };
+
+  it("parses JSON and gives the fallback only for an empty body", async () => {
+    expect(await readJsonBody(jsonReq('{"a":1}'), {})).toEqual({ a: 1 });
+    expect(await readJsonBody(jsonReq(""), {})).toEqual({});
+    expect(await readJsonBody(new Request("http://x", { method: "POST" }), null)).toBeNull();
+  });
+
+  it("throws for a body that is not JSON", async () => {
+    await expect(readJsonBody(jsonReq('{"a":'), {})).rejects.toMatchObject(refusal);
+  });
+
+  it("lets a size-limited route refuse broken JSON the same way", async () => {
+    await expect(parseJsonBody(jsonReq("{"), 1024, invalidJson)).rejects.toMatchObject(refusal);
+    expect(await parseJsonBody(jsonReq(""), 1024, invalidJson)).toBeNull();
   });
 });

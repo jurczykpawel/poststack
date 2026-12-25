@@ -6,6 +6,7 @@ import { listPosts, createPost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { postCreateBody } from "@/lib/content/schemas";
 import { readIdempotencyKey, requestFingerprint } from "@/lib/api/idempotency-key";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -29,7 +30,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateWithScope(request, "posts:write");
   if (!auth) return ApiErrors.unauthorized();
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = postCreateBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   const row = await createPost(parsed.data, auth.workspaceId, readIdempotencyKey(request), undefined, requestFingerprint(body));

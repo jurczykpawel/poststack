@@ -8,6 +8,7 @@ import { z } from "zod";
 import { hasFeature } from "@/lib/license/gate";
 import { env } from "@/lib/env";
 import { deleteChannel, resolveChannelPublishTarget, updateChannel } from "@/lib/channels/service";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -67,7 +68,7 @@ export async function PATCH(
   if (!auth) return ApiErrors.unauthorized();
 
   const { channelId } = await params;
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

@@ -5,6 +5,7 @@ import { sequences, sequenceEnrollments, contacts, channels, contactChannels } f
 import { created, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { enrollContactInSequence } from "@/lib/sequences/enroll";
 import { sequenceEnrollBody } from "@/lib/sequences/schema";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -24,7 +25,7 @@ export async function POST(
   if (!sequence) return ApiErrors.notFound("Sequence");
   if (sequence.status !== "active") return ApiErrors.conflict("Sequence is not active — activate it before enrolling contacts");
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = sequenceEnrollBody.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));

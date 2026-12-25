@@ -11,6 +11,7 @@ import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
 import { openStoredText } from "@/lib/crypto";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   const auth = await authenticateWithScope(request, "channels:write");
   if (!auth) return ApiErrors.unauthorized();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = schema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 

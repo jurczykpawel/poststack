@@ -5,6 +5,7 @@ import { workspaces } from "@/db/schema";
 import { ok, ApiErrors } from "@/lib/api/response";
 import { MAX_RETENTION_DAYS } from "@/lib/retention";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -36,7 +37,7 @@ export async function PATCH(request: Request) {
   const auth = await authenticateWithScope(request, "settings:write");
   if (!auth) return ApiErrors.unauthorized();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);
