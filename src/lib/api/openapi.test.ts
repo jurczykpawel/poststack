@@ -329,6 +329,7 @@ describe("account insights contract", () => {
     ["get", "/channels/{channelId}/insights", "stats:read", ["200", "401", "402", "403", "404", "422"]],
     ["patch", "/channels/{channelId}/insights", "channels:write", ["200", "401", "402", "403", "404", "422"]],
     ["get", "/channels/{channelId}/insights/account", "stats:read", ["200", "400", "401", "402", "403", "404", "422"]],
+    ["get", "/channels/{channelId}/insights/posts", "stats:read", ["200", "400", "401", "402", "403", "404", "422"]],
     ["post", "/channels/{channelId}/insights/refresh", "channels:write", ["202", "401", "402", "403", "404", "422", "429"]],
   ] as const)("documents %s %s with its scope and responses", (method, path, scope, codes) => {
     const operation = op(path, method);
@@ -347,7 +348,7 @@ describe("account insights contract", () => {
     expect(op("/channels/{channelId}/insights/refresh", "post")!.responses["429"].headers).toHaveProperty("Retry-After");
     expect(op("/channels/{channelId}/insights", "patch")!.requestBody).toMatchObject({ content: { "application/json": { schema: { additionalProperties: false, required: ["collectionMode"] } } } });
     const paths = Object.keys(openApiSpec.paths).filter((path) => path.includes("/insights"));
-    expect(paths.sort()).toEqual(["/channels/{channelId}/insights", "/channels/{channelId}/insights/account", "/channels/{channelId}/insights/refresh"]);
+    expect(paths.sort()).toEqual(["/channels/{channelId}/insights", "/channels/{channelId}/insights/account", "/channels/{channelId}/insights/posts", "/channels/{channelId}/insights/refresh"]);
   });
 
   it("lists insights among channel capabilities", () => {

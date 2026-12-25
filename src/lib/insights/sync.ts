@@ -155,7 +155,7 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
         unsupported.push(query.metrics[0]);
         const checkpoint=syncCheckpoint(claimed[0].checkpoint,readSyncCursor(claimed[0].checkpoint).before,credential.revision,unsupported);
         const allUnsupported=metrics.every(m=>unsupported.includes(m));
-        await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint,next_due_at:dailyDue(now),...(allUnsupported?{access_state:"unsupported" as const,reason:"permission_required" as const}:{})});
+        await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint,next_due_at:dailyDue(now,connector.dayTimeZone),...(allUnsupported?{access_state:"unsupported" as const,reason:"permission_required" as const}:{})});
         claimed[0].checkpoint=checkpoint;
         if(allUnsupported) return;
         continue;
@@ -165,7 +165,7 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
       const checkedAt=new Date();
       // A successful Insights probe confirms access for this login and credential only.
       const grants={version:1 as const,names:[...(connector.requiredPermissions?.(credential.transport) ?? [])],checkedAt:checkedAt.toISOString(),revision:credential.revision};
-      await storeInsightBatch(ref,credential.revision,batch,claim,{checkpoint,access_state:"ready",access_checked_at:checkedAt,failure_count:0,reason:"none",next_due_at:i===queries.length-1?dailyDue(now):new Date(Date.now()+900000),
+      await storeInsightBatch(ref,credential.revision,batch,claim,{checkpoint,access_state:"ready",access_checked_at:checkedAt,failure_count:0,reason:"none",next_due_at:i===queries.length-1?dailyDue(now,connector.dayTimeZone):new Date(Date.now()+900000),
         ...(credential.transport==="instagram_business"?{ig_grants:grants}:{fb_grants:grants}),
       });
       claimed[0].checkpoint=checkpoint;
@@ -175,7 +175,7 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
     }
     if(!postsRead && !await collectPosts()) return;
     if(!await eligible(ref,credential)) return;
-    await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint:claimed[0].checkpoint,access_state:"ready",access_checked_at:new Date(),failure_count:0,reason:"none",next_due_at:dailyDue(now)});
+    await storeInsightBatch(ref,credential.revision,{observations:[],usage:{percent:null,regainAfterSeconds:null}},claim,{checkpoint:claimed[0].checkpoint,access_state:"ready",access_checked_at:new Date(),failure_count:0,reason:"none",next_due_at:dailyDue(now,connector.dayTimeZone)});
   } catch(error) {
     if(!await eligible(ref,credential).catch(()=>null)) return;
     const failure=error as InsightFailure;
