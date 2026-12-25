@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.24] - 2026-12-25
+
 ### Fixed
 - When the platform does not confirm a send in time or the connection drops, it is not repeated automatically: the delivery shows as unknown and you decide whether to send again. This also covers a send cut off by a restart: you get the delivery alert, and unclear replies count as failed on Overview.
 - A reply sent again after its conversation entry was removed now appears in the conversation.
