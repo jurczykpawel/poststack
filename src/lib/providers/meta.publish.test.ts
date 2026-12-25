@@ -367,6 +367,66 @@ describe("meta.publish", () => {
   });
 });
 
+// Response shape of POST /{page-id}/feed as documented in Meta's Page Feed reference: {"id": "<post-id>"}.
+describe("meta.publish — Facebook text post", () => {
+  const stubFeed = (body: unknown, status = 200) => {
+    const calls: { url: string; params: URLSearchParams }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), params: new URLSearchParams(String(init?.body ?? "")) });
+      return new Response(JSON.stringify(body), { status });
+    }));
+    return calls;
+  };
+  const publishText = (caption: string, options?: Record<string, unknown>) => metaProvider.publish({
+    tokens, accountId: "PAGE", channelMetadata: { subKind: "facebook_page" },
+    request: { format: "text", media: [], caption, options }, mediaUrls: [],
+  });
+
+  it("posts text only to /{page}/feed", async () => {
+    const calls = stubFeed({ id: "PAGE_1" });
+    await expect(publishText("Hello")).resolves.toEqual({ providerHandle: "PAGE_1" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`${GRAPH_API_BASE}/PAGE/feed`);
+    expect(Object.fromEntries(calls[0]!.params)).toEqual({ message: "Hello", published: "true", access_token: "T" });
+  });
+
+  it.each([
+    ["Read https://example.com/a?b=1.", "https://example.com/a?b=1"],
+    ["(more: http://example.com/x)!", "http://example.com/x"],
+    ["See https://en.wikipedia.org/wiki/Set_(maths), then https://example.com/2", "https://en.wikipedia.org/wiki/Set_(maths)"],
+    ["„https://example.com/cytat”…", "https://example.com/cytat"],
+  ])("sends the first address of %s as link and keeps the whole message", async (caption, link) => {
+    const calls = stubFeed({ id: "PAGE_2" });
+    await publishText(caption);
+    expect(calls[0]!.params.get("link")).toBe(link);
+    expect(calls[0]!.params.get("message")).toBe(caption);
+  });
+
+  it("sends no link when the text only starts an address", async () => {
+    const calls = stubFeed({ id: "PAGE_4" });
+    await publishText("Our pages start with https://...");
+    expect(calls[0]!.params.has("link")).toBe(false);
+  });
+
+  it("keeps an unpublished text post unpublished", async () => {
+    const calls = stubFeed({ id: "PAGE_3" });
+    await publishText("Hello", { published: false });
+    expect(calls[0]!.params.get("published")).toBe("false");
+  });
+
+  it("reports a refusal from Meta as permanent", async () => {
+    stubFeed({ error: { code: 100, message: "Invalid parameter" } }, 400);
+    await expect(publishText("Hello")).rejects.toBeInstanceOf(PermanentError);
+    await expect(publishText("Hello")).rejects.toThrow(/Invalid parameter/);
+  });
+
+  it("does not retry an answer without a post id, like a photo post", async () => {
+    const calls = stubFeed({});
+    await expect(publishText("Hello")).rejects.toBeInstanceOf(PermanentError);
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe("meta.publishStory (STORY1)", () => {
   it("IG: STORIES container -> status FINISHED -> media_publish", async () => {
     const calls: { url: string; body: string }[] = [];

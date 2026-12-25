@@ -25,6 +25,10 @@ describe("Compose text-only posts", () => {
     expect(issues(["instagram", "youtube"], "", "draft")).toEqual([message]);
   });
 
+  it("accepts a Facebook text post", () => {
+    expect(issues(["facebook"])).toEqual([]);
+  });
+
   it("requires a caption to publish, not to save a draft", () => {
     expect(issues(["telegram"], " ")).toEqual(["Add a caption"]);
     expect(issues(["telegram"], " ", "draft")).toEqual([]);

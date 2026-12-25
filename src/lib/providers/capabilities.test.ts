@@ -71,3 +71,9 @@ for (const [provider, platform] of [[linkedinProvider, "linkedin"], [metaProvide
     });
   }
 }
+
+it("gives Facebook a text format and the longer caption, and leaves Instagram and reels as they are", () => {
+  const limits = (platform: string) => Object.fromEntries(metaProvider.capabilities(platform).map(c => [c.format, c.caption?.maxLength]));
+  expect(limits("facebook")).toEqual({ reel: 2200, feed_post: 63206, story: undefined, carousel: 63206, text: 63206 });
+  expect(limits("instagram")).toEqual({ reel: 2200, feed_post: 2200, story: undefined, carousel: 2200 });
+});

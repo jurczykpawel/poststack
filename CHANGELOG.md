@@ -9,8 +9,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- Facebook: you can now publish a Page post with text only, or text with a link. The first address in the text gets a link preview. A post you mark as a photo or video still asks for the file.
+
 ### Changed
 - LinkedIn: text and photo posts are now published through LinkedIn's current posting interface.
+- Facebook: descriptions of photo, carousel and text posts can now be up to 20,000 characters (reels stay at 2,200), and the Compose counter shows these limits.
 
 ### Fixed
 - LinkedIn: brackets, asterisks, underscores, "@" and similar characters in a description now appear as you typed them, and #hashtags stay clickable.

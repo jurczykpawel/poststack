@@ -93,6 +93,22 @@ const CAPABILITIES: FormatCapability[] = [
   },
 ];
 
+/** A Page takes longer descriptions than Instagram, and posts of text alone. Reels keep the shared limit. */
+const FACEBOOK_CAPTION_MAX = 63_206;
+const FACEBOOK_CAPABILITIES: FormatCapability[] = [
+  ...CAPABILITIES.map(cap => cap.format === "feed_post" || cap.format === "carousel"
+    ? { ...cap, caption: { maxLength: FACEBOOK_CAPTION_MAX, required: false } } : cap),
+  { format: "text", media: { min: 0, max: 0, kinds: [] }, caption: { maxLength: FACEBOOK_CAPTION_MAX, required: true }, mediaIngestion: "pull_url" },
+];
+
+/** The first http(s) address of a message, without the punctuation that ends a sentence or bracket around it. */
+function firstLink(text: string): string | undefined {
+  let link = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0];
+  // A ")" that closes a "(" inside the address belongs to it.
+  while (link && /[.,;:!?'”“’»…)\]}]$/.test(link) && !(link.endsWith(")") && link.split("(").length >= link.split(")").length)) link = link.slice(0, -1);
+  return link && URL.canParse(link) ? link : undefined;
+}
+
 /** Set a custom FB video thumbnail (best-effort — video is already created). */
 async function setFacebookThumbnail(
   videoId: string,
@@ -237,7 +253,7 @@ export const metaProvider: Provider = {
   insights: (platform) => platform === "instagram" ? instagramInsightsConnector : undefined,
   id: "meta",
   label: "Meta (Facebook / Instagram)",
-  capabilities: (platform, channel) => CAPABILITIES.map(cap => platform === "facebook" && channel?.video_carousel !== "available" && cap.format === "carousel"
+  capabilities: (platform, channel) => (platform === "facebook" ? FACEBOOK_CAPABILITIES : CAPABILITIES).map(cap => platform === "facebook" && channel?.video_carousel !== "available" && cap.format === "carousel"
     ? { ...cap, media: { ...cap.media, kinds: ["image"] } } : cap),
   connectionModes: () => ["manual_token", "oauth"],
   // Meta long-lived / System User tokens are not refreshed via a grant; reconnect instead.
@@ -372,6 +388,17 @@ export const metaProvider: Provider = {
     if (isFacebook) {
       const published = request.options?.published !== false; // default true
       const coverUrl = typeof request.options?.coverUrl === "string" ? request.options.coverUrl : undefined;
+
+      if (request.format === "text") {
+        const message = request.caption ?? "";
+        const link = firstLink(message);
+        const body = new URLSearchParams({ message, ...(link ? { link } : {}), published: String(published), access_token: tokens.accessToken });
+        const res = await fetch(`${GRAPH}/${accountId}/feed`, { method: "POST", body });
+        const j = (await res.json().catch(() => ({}))) as { id?: unknown; error?: { code?: number; message?: string } };
+        const handle = asString(j.id);
+        if (!res.ok || !handle) throw classifyMetaError(res.status, j.error, "commit_uncertain", res);
+        return { providerHandle: handle };
+      }
 
       if (request.format === "reel") {
         // FB Reels: start -> upload (file_url) -> finish

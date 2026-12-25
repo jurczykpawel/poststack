@@ -113,8 +113,15 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { captionLimits?: { video: number; other: number }; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
+/** Facebook's counter follows its publishing formats, never past what the composer itself accepts. */
+function facebookCaptionLimits() {
+  const caps = getProviderForPlatform("facebook").capabilities("facebook");
+  const limit = (format: string) => Math.min(caps.find(c => c.format === format)!.caption!.maxLength, LIMITS.text);
+  return { video: limit("reel"), other: limit("text") };
+}
+
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
   const channelRows = await db.query.channels.findMany({ where: eq(channels.workspace_id, workspaceId), columns: { id: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
@@ -136,6 +143,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           autoStoryMode: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story_mode,
           channelId: s.channel!.id,
           text: supportsTextOnly(s.platform),
+          captionLimits: s.platform === "facebook" ? facebookCaptionLimits() : undefined,
           carousel: !!carouselMedia(s.platform),
           carouselMax: carouselMedia(s.platform)?.max ?? 0,
           carouselMaxHint: carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
@@ -201,7 +209,7 @@ function composeScript(): Html {
         licFirstComment: seqCfg.canFirstComment,
         licAutoStory: seqCfg.canAutoStory,
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
-        LIMITS: { instagram: 2200, facebook: 5000, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000 },
+        LIMITS: { instagram: 2200, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000 },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },
@@ -297,13 +305,18 @@ function composeScript(): Html {
         isOn(p) { return !!(this.sel[p] && this.sel[p].on); },
         baseFull() { return [this.baseDescription, this.baseHashtags].filter(Boolean).join("\\n\\n"); },
         captionFor(p) { var o = ((this.sel[p] && this.sel[p].override) || "").trim(); return [o || this.baseDescription.trim(), this.baseHashtags.trim()].filter(Boolean).join("\\n\\n"); },
-        limit(p) { return p === "tiktok" && (this.type === "image" || this.type === "carousel") ? 4000 : (this.LIMITS[p] || 2200); },
+        limit(p) {
+          var own = this.availPlatforms.find(x => x.platform === p)?.captionLimits;
+          if (own) return own[this.allMedia().length < 2 && ["video", "reel", "short"].includes(this.type) ? "video" : "other"];
+          return p === "tiktok" && (this.type === "image" || this.type === "carousel") ? 4000 : (this.LIMITS[p] || 2200);
+        },
         count(p) { return this.captionFor(p).length; },
         over(p) { return this.count(p) > this.limit(p); },
         capCount() {
           var isBase = this.capTab === "base";
           var t = isBase ? this.baseFull() : ((this.sel[this.capTab] && this.sel[this.capTab].override) || this.baseFull());
-          var lim = isBase ? 2200 : this.limit(this.capTab);
+          var sp = this.selectedPlatforms(), only = sp.length === 1 && sp[0].captionLimits;
+          var lim = !isBase ? this.limit(this.capTab) : only ? this.limit(sp[0].platform) : 2200;
           return { n: t.length, lim: lim, over: t.length > lim };
         },
         selectedPlatforms() { return this.availPlatforms.filter((p) => this.sel[p.platform] && this.sel[p.platform].on); },
@@ -660,7 +673,7 @@ async function composePage(
                   <span class="pv-id"><span class="pv-nm" x-text="brands[brand].name"></span><span class="pv-hd" x-text="pvPlatform().label"></span></span>
                   <span class="pv-plat" x-html="pvPlatform().glyph"></span>
                 </header>
-                <div class="pv-media">
+                <div class="pv-media" x-show="type !== 'text' || allMedia().length">
                   <template x-if="previewImg()"><img :src="previewImg()" alt="" onerror="this.style.display='none'" /></template>
                   <template x-if="allMedia().length>1 &amp;&amp; mediaVideo(allMedia()[0])"><video :src="allMedia()[0]" controls muted playsinline preload="metadata"></video></template>
                   <template x-if="!previewImg() &amp;&amp; mediaUrl &amp;&amp; !(allMedia().length>1 &amp;&amp; mediaVideo(allMedia()[0]))">${icon("video", "ico", 30)}</template>
