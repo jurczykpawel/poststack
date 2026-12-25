@@ -38,7 +38,7 @@ test("Overview counts failed/held Queue posts and links to Queue attention", asy
   await expect(failed).toContainText("2 posts");
   await expect(failed).toContainText("replies");
   await expect(failed).toHaveAttribute("href", "/queue?status=attention");
-  await expect(page.locator("a.kpi", { hasText: "Held" })).toContainText("1 posts unknown");
+  await expect(page.locator("a.kpi", { hasText: "Held" })).toContainText("1 post unknown");
   // Old (9 days) attention posts still appear; the panel is not "All healthy".
   await expect(page.getByText("All healthy")).toHaveCount(0);
   await expect(page.locator(".attn-row")).toHaveCount(4);

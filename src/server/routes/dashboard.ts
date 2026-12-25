@@ -1,4 +1,4 @@
-import { localTime } from "../ui/components/format";
+import { localTime, plural } from "../ui/components/format";
 import { getCookie } from "hono/cookie";
 import { resolveZone } from "../ui/sections/queue-data";
 import type { Hono, MiddlewareHandler, Context } from "hono";
@@ -2485,8 +2485,8 @@ function renderOverview(ov: Awaited<ReturnType<typeof loadOverview>>, features: 
     <div class="kpis" style="margin:14px 0">
       ${kpi({ label: "Sent today", value: ov.today, tone: "neutral", sub: "Queued today, now sent", href: "/activity?source=sent&range=today" })}
       ${kpi({ label: "Sent (all time)", value: ov.sent, tone: "ok", href: "/activity?source=sent" })}
-      ${kpi({ label: "Failed", value: ov.failed + ov.posts.failed, tone: ov.failed + ov.posts.failed > 0 ? "bad" : "neutral", sub: `${ov.posts.failed} posts · ${ov.failed} replies`, href: ov.posts.failed > 0 ? "/queue?status=attention" : undefined })}
-      ${kpi({ label: "Held", value: ov.held + ov.posts.held, tone: ov.held + ov.posts.held > 0 ? "warn" : "neutral", sub: `${ov.posts.held} posts · ${ov.held} replies${ov.posts.unknown ? ` · ${ov.posts.unknown} posts unknown` : ""}`, href: ov.posts.held + ov.posts.unknown > 0 ? "/queue?status=attention" : undefined })}
+      ${kpi({ label: "Failed", value: ov.failed + ov.posts.failed, tone: ov.failed + ov.posts.failed > 0 ? "bad" : "neutral", sub: `${plural(ov.posts.failed, "post")} · ${plural(ov.failed, "reply", "replies")}`, href: ov.posts.failed > 0 ? "/queue?status=attention" : undefined })}
+      ${kpi({ label: "Held", value: ov.held + ov.posts.held, tone: ov.held + ov.posts.held > 0 ? "warn" : "neutral", sub: `${plural(ov.posts.held, "post")} · ${plural(ov.held, "reply", "replies")}${ov.posts.unknown ? ` · ${plural(ov.posts.unknown, "post")} unknown` : ""}`, href: ov.posts.held + ov.posts.unknown > 0 ? "/queue?status=attention" : undefined })}
       ${kpi({ label: "Contacts", value: ov.contactCount, tone: "neutral" })}
       ${showRt
         ? html`${kpi({ label: `Avg first reply (${DEFAULT_WINDOW_DAYS}d)`, value: formatLatencyMs(rt!.avg_first_response_ms), tone: "info" })}

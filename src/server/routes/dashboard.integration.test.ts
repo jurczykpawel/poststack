@@ -1584,3 +1584,26 @@ describe("rule form submitted twice", () => {
   });
 });
 
+
+describe("Overview Failed and Held tiles", () => {
+  async function seed(posts: ("failed" | "held" | "unknown")[], replies: ("failed" | "held")[]) {
+    const at = new Date();
+    if (posts.length) await db.insert(s.deliveries).values(posts.map((status) => ({ workspace_id: WS, channel_id: CH, format: "text", status, payload: {}, scheduled_at: at, run_at: at })));
+    if (replies.length) await db.insert(s.outboundDeliveries).values(replies.map((status, i) => ({ delivery_key: `tile-${status}-${i}`, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status, payload: {} })));
+    return (await app.request("/overview", { headers: { cookie } })).text();
+  }
+
+  it("uses the singular for one post and one reply", async () => {
+    if (!TEST_DB) return;
+    const body = await seed(["failed", "held", "unknown"], ["failed", "held"]);
+    expect(body).toContain(">1 post · 1 reply<");
+    expect(body).toContain(">1 post · 1 reply · 1 post unknown<");
+  });
+
+  it("uses the plural for zero and for several", async () => {
+    if (!TEST_DB) return;
+    const body = await seed(["failed", "failed", "held", "held", "unknown", "unknown"], []);
+    expect(body).toContain(">2 posts · 0 replies<");
+    expect(body).toContain(">2 posts · 0 replies · 2 posts unknown<");
+  });
+});
