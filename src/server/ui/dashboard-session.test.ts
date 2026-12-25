@@ -41,3 +41,46 @@ it.each([false, true])("checks a plain form once while waiting for the answer (r
   click();
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+function loadPage(stored: unknown) {
+  const listeners: Record<string, () => void> = {};
+  const history = {
+    state: stored,
+    pushState: vi.fn((state: unknown) => { history.state = state; }),
+    replaceState: vi.fn((state: unknown) => { history.state = state; }),
+  };
+  const original = { ...history };
+  const window = {
+    addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; },
+    localStorage: { removeItem: vi.fn() }, location: { pathname: "/rules", search: "?page=2", replace: vi.fn() },
+    stop: vi.fn(), history,
+  };
+  const document = { querySelector: () => ({ content: "user.current" }) };
+  Object.assign(window, { document });
+  runInNewContext(readFileSync("src/server/ui/static/dashboard-session.js", "utf8"), { window, document });
+  return { listeners, history, original, window };
+}
+
+it("loads the page afresh for a history entry shown to another account", () => {
+  const { window, original } = loadPage({ psAccount: "user.other" });
+  expect(window.stop).toHaveBeenCalledTimes(1);
+  expect(original.replaceState).toHaveBeenCalledWith(null, "");
+  expect(window.location.replace).toHaveBeenCalledWith("/rules?page=2");
+});
+
+it.each([null, { htmx: true }, { psAccount: "user.current" }])("keeps the page and marks the entry (state=%j)", stored => {
+  const { window, history, listeners } = loadPage(stored);
+  const mark = { psAccount: "user.current" };
+  expect(window.stop).not.toHaveBeenCalled();
+  expect(window.location.replace).not.toHaveBeenCalled();
+  expect(history.state).toEqual({ ...stored, ...mark });
+  history.pushState({ htmx: true });
+  expect(history.state).toEqual({ htmx: true, ...mark });
+  history.replaceState(null);
+  expect(history.state).toEqual(mark);
+  for (const event of ["hashchange", "popstate"]) {
+    history.state = null;
+    listeners[event]();
+    expect(history.state).toEqual(mark);
+  }
+});
