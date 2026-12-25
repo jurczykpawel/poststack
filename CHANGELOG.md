@@ -10,7 +10,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
-
 - When the platform does not confirm a send in time or the connection drops, it is not repeated automatically: the delivery shows as unknown and you decide whether to send again.
 - A reply sent again after its conversation entry was removed now appears in the conversation.
 - A conversation leaves "Needs reply" when the platform's copy of your reply arrives first.
