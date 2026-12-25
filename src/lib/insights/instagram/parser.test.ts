@@ -3,6 +3,9 @@ import series from "../__fixtures__/instagram/account-series.json";
 import total from "../__fixtures__/instagram/account-total-example.json";
 import { parseInsightJson } from "./json";
 import { parseInstagramInsights } from "./parser";
+import { parseInstagramPosts } from "./posts";
+import mediaPage from "../__fixtures__/instagram/media-page.json";
+import mediaKinds from "../__fixtures__/instagram/media-reel-carousel.json";
 import { instagramCatalog } from "./catalog";
 import type { InsightObservation, InsightQuery } from "../types";
 
@@ -80,4 +83,56 @@ it("rejects invalid dates and oversized series shapes", () => {
   expect(() => parseInstagramInsights(copy, query, context)).toThrow();
   copy.data[0].values = Array(101).fill({ value: "12", end_time: "2018-01-11T08:00:00+0000" });
   expect(() => parseInstagramInsights(copy, query, context)).toThrow();
+});
+
+describe("Instagram post normalization", () => {
+  const read = { transport: "instagram_business", apiVersion: "v26.0", now: new Date("2026-12-25T15:30:00Z") };
+  const parse = (body: unknown) => parseInstagramPosts(parseInsightJson(JSON.stringify(body)), read);
+  const values = (page: ReturnType<typeof parse>) => Object.fromEntries(page.observations.map((o) => [o.metricKey, o.value]));
+  // Validation mutations of the recorded response.
+  const one = (change: Record<string, unknown>) => ({ data: [{ ...mediaPage.data[0], ...change }] });
+
+  it("reads the recorded post with lifetime values dated by the UTC day of the read", () => {
+    const page = parse(mediaPage);
+    expect(page.posts).toEqual([{ subjectKey: "17900000000000001", kind: "image", publishedAt: "2026-12-20T21:34:05+0000", caption: "redacted caption", permalink: "https://www.instagram.com/p/redacted/" }]);
+    expect(values(page)).toEqual({ views: "3", reach: "1", likes: "0", comments: "2", saved: "0", shares: "0", total_interactions: "2" });
+    expect(page.observations[0]).toMatchObject({ level: "post", subjectKey: "17900000000000001", grain: "snapshot", period: "lifetime", metricType: "media_lifetime",
+      windowStart: "2026-12-25T00:00:00.000Z", windowEnd: "2026-12-26T00:00:00.000Z", snapshotDay: "2026-12-25", state: "available" });
+    // A last page carries cursors but no next address.
+    expect(page.cursor).toBeNull();
+  });
+  it("names reels and carousels, and takes the cursor only while another page exists", () => {
+    const page = parse(mediaKinds);
+    expect(page.posts.map((p) => [p.kind, p.caption])).toEqual([["reel", "redacted reel"], ["carousel", null]]);
+    expect(page.observations).toHaveLength(14);
+    expect(page.cursor).toBe("a");
+    expect(parse(one({ media_type: "VIDEO", media_product_type: "FEED" })).posts[0].kind).toBe("video");
+    expect(parse(one({ media_type: "SOMETHING_NEW", media_product_type: undefined })).posts[0].kind).toBe("unknown");
+  });
+  it("reads an empty account", () => {
+    expect(parse({ data: [] })).toEqual({ posts: [], observations: [], cursor: null });
+  });
+  it("leaves a missing metric without a value and never turns it into zero", () => {
+    const metrics = mediaPage.data[0].insights.data.filter((m) => m.name !== "reach");
+    expect(Object.keys(values(parse(one({ insights: { data: metrics } }))))).not.toContain("reach");
+    expect(parse(one({ insights: { data: [] } })).observations).toEqual([]);
+  });
+  it("uses like and comment counts when the response carries no insights", () => {
+    expect(values(parse(one({ insights: undefined })))).toEqual({ likes: "0", comments: "2" });
+    expect(values(parse(one({ insights: undefined, like_count: undefined })))).toEqual({ comments: "2" });
+  });
+  it("keeps the start of a long caption and only https links", () => {
+    const post = parse(one({ caption: "\u{1F600}".repeat(400), permalink: "http://example.test/p/1" })).posts[0];
+    expect([...post.caption!]).toHaveLength(280);
+    expect(post.permalink).toBeNull();
+    expect(parse(one({ caption: "a\u0000b", permalink: undefined })).posts[0]).toMatchObject({ caption: "ab", permalink: null });
+  });
+  it("rejects a page with broken data as a whole", () => {
+    expect(() => parseInsightJson('{"data":[')).toThrow();
+    for (const body of [{ data: {} }, one({ id: undefined }), one({ id: "a/b" }), one({ timestamp: "yesterday" }),
+      one({ insights: { data: [{ name: "views", period: "lifetime", values: [{ value: -1 }] }] } }),
+      one({ insights: { data: [{ name: "views", period: "day", values: [{ value: 1 }] }] } })]) {
+      expect(() => parse(body)).toThrow();
+    }
+  });
 });

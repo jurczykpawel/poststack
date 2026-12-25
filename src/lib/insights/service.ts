@@ -133,11 +133,13 @@ function validTimestamp(value: string): boolean {
 export async function storeInsightBatch(ref: ChannelRef, revision: string, batch: InsightBatch, claimToken?: string, progress?: repository.InsightProgress): Promise<number> {
   await requireFeature("insights");
   const { channel } = await repository.loadInsightContext(ref);
-  const catalog = getInsightsConnector(channel.platform)?.catalog() ?? [];
-  if (!revision || revision.length > 128 || batch.observations.length > 1000 || (claimToken !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimToken))) throw new Error("Invalid insights batch");
+  const connector = getInsightsConnector(channel.platform);
+  const catalog = [...(connector?.catalog() ?? []), ...(connector?.posts?.catalog() ?? [])];
+  const posts = new Set((batch.posts ?? []).map(post => post.subjectKey));
+  if (!revision || revision.length > 128 || batch.observations.length > 1000 || posts.size > 100 || (claimToken !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimToken))) throw new Error("Invalid insights batch");
   for (const o of batch.observations) {
-    const metric = catalog.find(m => m.key === o.metricKey);
-    if (!metric || metric.definitionVersion !== o.definitionVersion || metric.level !== o.level || metric.period !== o.period || o.platform !== channel.platform || o.subjectKey !== channel.platform_id ||
+    const metric = catalog.find(m => m.key === o.metricKey && m.level === o.level);
+    if (!metric || metric.definitionVersion !== o.definitionVersion || metric.period !== o.period || o.platform !== channel.platform || !(o.level === "post" ? posts.has(o.subjectKey) : o.subjectKey === channel.platform_id) ||
       !["day","range","snapshot","audience_window"].includes(o.grain) || !["time_series","total_value","profile_field","media_lifetime"].includes(o.metricType) ||
       !["available","not_available","insufficient_audience","unsupported"].includes(o.state) ||
       ![o.fetchedAt,o.windowStart,o.windowEnd].every(validTimestamp) || Date.parse(o.windowEnd) <= Date.parse(o.windowStart) ||

@@ -1,0 +1,164 @@
+{
+ "data": [
+  {
+   "id": "17900000000000002",
+   "media_type": "VIDEO",
+   "media_product_type": "REELS",
+   "timestamp": "2026-12-19T10:00:00+0000",
+   "permalink": "https://www.instagram.com/reel/redacted/",
+   "caption": "redacted reel",
+   "like_count": 4,
+   "comments_count": 1,
+   "insights": {
+    "data": [
+     {
+      "name": "views",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 120
+       }
+      ]
+     },
+     {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 90
+       }
+      ]
+     },
+     {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 4
+       }
+      ]
+     },
+     {
+      "name": "comments",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 1
+       }
+      ]
+     },
+     {
+      "name": "saved",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 2
+       }
+      ]
+     },
+     {
+      "name": "shares",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 3
+       }
+      ]
+     },
+     {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 10
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "17900000000000003",
+   "media_type": "CAROUSEL_ALBUM",
+   "media_product_type": "FEED",
+   "timestamp": "2026-12-18T10:00:00+0000",
+   "permalink": "https://www.instagram.com/p/redacted-carousel/",
+   "like_count": 5,
+   "comments_count": 0,
+   "insights": {
+    "data": [
+     {
+      "name": "views",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 50
+       }
+      ]
+     },
+     {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 40
+       }
+      ]
+     },
+     {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 5
+       }
+      ]
+     },
+     {
+      "name": "comments",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 0
+       }
+      ]
+     },
+     {
+      "name": "saved",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 1
+       }
+      ]
+     },
+     {
+      "name": "shares",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 0
+       }
+      ]
+     },
+     {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 6
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "paging": {
+  "cursors": {
+   "before": "b",
+   "after": "a"
+  },
+  "next": "https://graph.instagram.com/next-page-address"
+ }
+}
