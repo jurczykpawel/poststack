@@ -1,4 +1,7 @@
 import { createHash } from "crypto";
+import { createServer, type Server } from "http";
+import type { AddressInfo } from "net";
+import { LICENSE_WAIT } from "@/lib/license/remote";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { makeTestKey, makeClaims, type TestKey } from "@/lib/license/__fixtures__/keys";
 import type { JwksKey } from "@/lib/license/format";
@@ -357,4 +360,147 @@ describe("keys come only from the official seller (real Postgres)", () => {
     expect(state.status).toBe("active");
     expect(state.features.has("personalization")).toBe(true);
   });
+});
+
+describe("license server that does not answer (real Postgres, real local HTTP server)", () => {
+  type Mode = "silent" | "headers" | "ok" | "slow";
+  let server: Server;
+  let mode: Mode;
+  let revoked: string[];
+  let requests: string[];
+  const nativeFetch = globalThis.fetch;
+  const realNow = Date.now.bind(Date);
+  const defaults = { ...LICENSE_WAIT };
+  const TOTAL = 300;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://local");
+      const path = url.pathname.endsWith("/revoked") ? "revoked" : "jwks";
+      requests.push(path);
+      if (mode === "silent") return;
+      res.writeHead(200, { "content-type": "application/json" });
+      if (mode === "headers") return void res.flushHeaders();
+      const prefix = url.searchParams.get("prefix") ?? "";
+      const body = path === "jwks" ? { keys: [key.jwk] } : { order_hashes: revoked.map(sha256Hex).filter((h) => h.startsWith(prefix)) };
+      setTimeout(() => res.end(JSON.stringify(body)), mode === "slow" ? TOTAL + 200 : 0);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  beforeEach(() => {
+    mode = "ok";
+    revoked = [];
+    requests = [];
+    Object.assign(LICENSE_WAIT, { totalMs: TOTAL, requestMs: 1500, minMs: 50 });
+    const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      const target = new URL(url);
+      return nativeFetch(local + target.pathname + target.search, init);
+    });
+  });
+  afterEach(() => {
+    server.closeAllConnections();
+    Object.assign(LICENSE_WAIT, defaults);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function store_(order = "ord-1"): Promise<void> {
+    const token = await key.sign(makeClaims({ kid: "kid-1", tier: "pro", order }));
+    await store.persistLicenseState({ token, status: "active", tier: "pro", expiresAt: null, lastError: null });
+  }
+  async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> {
+    const start = performance.now();
+    const value = await run();
+    return { value, ms: performance.now() - start };
+  }
+
+  for (const silence of ["silent", "headers"] as const) {
+    it(`keeps a valid license on the saved keys, then does not wait again (${silence})`, async () => {
+      if (!TEST_DB) return;
+      await store_();
+      await store.writeJwksSnapshot([key.jwk]);
+      mode = silence;
+      const first = await timed(() => gate.refreshLicense());
+      expect(first.value.status).toBe("active");
+      expect(first.ms).toBeLessThan(TOTAL + 400);
+      gate.invalidateLicenseCache();
+      const second = await timed(() => gate.refreshLicense());
+      expect(second.value.status).toBe("active");
+      expect(second.ms).toBeLessThan(TOTAL / 2);
+      expect(requests).toEqual(["jwks", "revoked"]);
+    }, 5000);
+
+    it(`reports jwks_error in bounded time without keys and activates once the server is back (${silence})`, async () => {
+      if (!TEST_DB) return;
+      await store_();
+      mode = silence;
+      const first = await timed(() => gate.refreshLicense());
+      expect(first.value.status).toBe("invalid");
+      expect(first.ms).toBeLessThan(LICENSE_WAIT.requestMs + 400);
+      expect((await store.readLicenseRow())?.lastError).toBe("jwks_error");
+      mode = "ok";
+      expect((await gate.refreshLicense()).status).toBe("active");
+    }, 5000);
+  }
+
+  it("keeps a known revoked license revoked while the server is silent", async () => {
+    if (!TEST_DB) return;
+    await store_("ord-refunded");
+    revoked = ["ord-refunded"];
+    expect((await gate.refreshLicense()).status).toBe("invalid");
+    mode = "silent";
+    gate.invalidateLicenseCache();
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + 6 * 60_000); // both memory caches are due
+    const state = await gate.refreshLicense();
+    expect(state.status).toBe("invalid");
+    expect((await store.readLicenseRow())?.lastError).toBe("revoked");
+  }, 5000);
+
+  it("applies a revocation list that arrives after the wait is over", async () => {
+    if (!TEST_DB) return;
+    await store_("ord-refunded");
+    await store.writeJwksSnapshot([key.jwk]);
+    revoked = ["ord-refunded"];
+    mode = "slow";
+    await gate.refreshLicense();
+    await new Promise((done) => setTimeout(done, TOTAL + 400));
+    gate.invalidateLicenseCache();
+    expect((await gate.refreshLicense()).status).toBe("invalid");
+  }, 5000);
+
+  it("shares one request per address between parallel feature checks", async () => {
+    if (!TEST_DB) return;
+    await store_();
+    await store.writeJwksSnapshot([key.jwk]);
+    mode = "silent";
+    const all = await Promise.all(Array.from({ length: 10 }, () => gate.hasFeature("personalization")));
+    expect(all).toEqual(Array(10).fill(true));
+    expect(requests).toEqual(["jwks", "revoked"]);
+  }, 5000);
+
+  it("activates on a slow server when no keys are saved yet", async () => {
+    if (!TEST_DB) return;
+    mode = "slow";
+    const res = await gate.setLicense(await key.sign(makeClaims({ kid: "kid-1", tier: "pro" })));
+    expect(res.ok).toBe(true);
+    expect(res.state.status).toBe("active");
+  }, 5000);
+
+  it("asks the server at once when the administrator pastes or removes a key", async () => {
+    if (!TEST_DB) return;
+    await store_();
+    await store.writeJwksSnapshot([key.jwk]);
+    mode = "silent";
+    await gate.refreshLicense();
+    mode = "ok";
+    requests = [];
+    const res = await gate.setLicense(await key.sign(makeClaims({ kid: "kid-1", tier: "pro" })));
+    expect(res.ok).toBe(true);
+    expect(requests).toEqual(["jwks", "revoked"]);
+  }, 5000);
 });
