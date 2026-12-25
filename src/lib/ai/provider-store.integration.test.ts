@@ -188,3 +188,13 @@ it("names the cause when testing a saved provider again, also for other causes",
   expect(blocked.body.error.code).toBe("blocked_target");
   expect(blocked.body.error.message).toContain("add it to AI_ALLOWED_PRIVATE_TARGETS");
 });
+it("says in words why saving a provider failed", async () => {
+  const wrong = { provider: "custom", base_url: base, model: "good", api_key: WRONG };
+  const created = await request("POST", "", wrong);
+  expect(created.status).toBe(422);
+  expect(created.body.error).toEqual({ code: "invalid_key", message: BAD_KEY });
+  expect(await form("save", wrong)).toContain(BAD_KEY);
+  const saved = (await add()).body.data;
+  expect((await request("PATCH", `/${saved.id}`, { model: "http-429" })).body.error.message).toContain("no credits left");
+  expect((await request("PUT", "", { providers: [{ id: saved.id, model: "http-401" }] })).body.error.message).toBe(BAD_KEY);
+});

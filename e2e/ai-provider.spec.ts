@@ -65,7 +65,7 @@ for (const width of [1440, 390]) test(`AI provider list: connect, order, edit, r
         await page.getByRole("button", { name: "Test connection", exact: true }).click();
         await expect(page.locator("#ai-result")).toContainText("Test failed: The API key is invalid or has no access.");
         await page.getByRole("button", { name: "Connect provider", exact: true }).click();
-        await expect(page.locator("#ai-result")).toContainText("Connection test failed");
+        await expect(page.locator("#ai-result")).toContainText("The API key is invalid or has no access.");
         await expect(page.locator(".ai-provider-row")).toHaveCount(0);
         await page.locator("#ai-key").fill(GOOD);
       }

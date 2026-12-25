@@ -71,10 +71,15 @@ export async function removeProvider(scope: ProviderScope, id: string) {
     await renumber(tx, scope, (await selection(tx, scope)).map(r => r.id));
   });
 }
-export async function probeProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
-  const access = await providerAccess(scope, input, id);
+/** A connection test whose failure says the cause in words. */
+async function checkConnection(access: ProviderCall) {
   const result = await testConnection(access);
   if (!result.ok) result.error.message = aiErrorMessage(result.error.code, hostOf(access.baseUrl), result.error.http_status);
+  return result;
+}
+export async function probeProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
+  const access = await providerAccess(scope, input, id);
+  const result = await checkConnection(access);
   if (id) await db.update(aiProviders).set({ last_test_status: result.ok ? "ok" : result.error.code === "no_models_endpoint" ? "bad_response" : result.error.code, last_test_at: new Date() }).where(and(where(scope), eq(aiProviders.id, id)));
   return result;
 }
@@ -87,8 +92,8 @@ export async function providerModels(scope: ProviderScope, input: ProviderInput,
 }
 async function prepareProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
   const access = await providerAccess(scope, input, id);
-  const result = await testConnection(access);
-  if (!result.ok) throw Object.assign(new ApiError(result.error.code, "Connection test failed. Check the provider, key and model.", 422), { httpStatus: result.error.http_status });
+  const result = await checkConnection(access);
+  if (!result.ok) throw Object.assign(new ApiError(result.error.code, result.error.message!, 422), { httpStatus: result.error.http_status });
   const rowId = id ?? randomUUID();
   const api_key_encrypted = encryptString(access.apiKey);
   return { id: rowId, provider: access.provider, base_url: access.baseUrl, model: access.model, api_key_encrypted, api_key_hint: access.apiKey.length > 4 ? access.apiKey.slice(-4) : "", last_test_status: "ok" as const, last_test_at: new Date(), last_success_at: null, updated_at: new Date() };
