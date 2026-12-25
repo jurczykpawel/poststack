@@ -15,6 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - Content now shows whether a draft's posts are scheduled, published or need attention, and its status filter matches.
 - Settings → License and PRO features no longer hang when the license server does not answer.
+- A dashboard tab opened before you switched accounts or workspaces now saves nothing and asks you to reload the page.
 - The bundled nginx now accepts media uploads up to 4 GiB; existing installations need the new `docker/nginx.conf`.
 - A media upload that takes longer than 5 minutes is no longer cut off; the app now allows one hour.
 - A reply that fails because its channel was removed or disabled between retries now gives that as the reason.

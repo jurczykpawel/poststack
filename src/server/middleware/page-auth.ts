@@ -1,5 +1,6 @@
 import { panelErrorPage } from "../ui/error-page";
 import type { MiddlewareHandler } from "hono";
+import { withPageAccount } from "./page-account";
 import { safeReturnPath } from "./return-path";
 import { authenticateDashboard, hasBearerCredential, sessionCookie } from "@/lib/auth";
 
@@ -13,7 +14,7 @@ export const requireSession: MiddlewareHandler = async (c, next) => {
     const back = c.req.method === "GET" ? safeReturnPath(pathname + search) : null;
     return c.redirect(back ? `/login?next=${encodeURIComponent(back)}` : "/login");
   }
-  await next();
+  await withPageAccount(auth, next);
   const status = c.res.status;
   if (c.req.method === "GET" && c.req.header("HX-Request") !== "true" &&
       (status === 403 || status === 404) && !c.res.headers.get("Content-Type")?.startsWith("text/html")) {

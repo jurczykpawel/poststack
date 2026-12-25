@@ -154,3 +154,70 @@ test("dashboard documents and fragments carry their response policy", async ({ p
   const asset = await page.request.get("/static/dashboard-session.js");
   expect(asset.headers()["cache-control"]).toContain("public");
 });
+
+test("a tab opened under another account saves nothing and offers a reload", async ({ page, context }) => {
+  const db = new Client({ connectionString: E2E_DATABASE_URL });
+  await db.connect();
+  const wsIds: string[] = [];
+  const userIds: string[] = [];
+  const emails: string[] = [];
+  const otherTab = await context.newPage();
+  async function signIn(email: string) {
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    expect((await otherTab.request.post("/api/auth/login", { data: { email, password: "e2e-password-123" } })).status()).toBe(200);
+  }
+  const count = async (table: "brands" | "content") =>
+    Number((await db.query(`SELECT count(*) FROM ${table} WHERE workspace_id = ANY($1::uuid[])`, [wsIds])).rows[0].count);
+  const notice = page.getByRole("alertdialog", { name: "Different account signed in" });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const email = `${crypto.randomUUID()}@example.test`;
+      const { rows: [ws] } = await db.query("INSERT INTO workspaces (name, slug) VALUES ($1, $1) RETURNING id", [crypto.randomUUID()]);
+      const { rows: [user] } = await db.query("INSERT INTO users (email, password_hash) SELECT $1, password_hash FROM users WHERE email = 'admin@e2e.test' RETURNING id", [email]);
+      await db.query("INSERT INTO workspace_members (user_id, workspace_id) VALUES ($1, $2)", [user.id, ws.id]);
+      await db.query("INSERT INTO brands (workspace_id, key, name) VALUES ($1, 'tabs', 'Tabs brand')", [ws.id]);
+      wsIds.push(ws.id); userIds.push(user.id); emails.push(email);
+    }
+    await context.clearCookies();
+
+    // htmx form
+    await signIn(emails[0]);
+    await page.goto("/brands");
+    await page.getByRole("button", { name: "Add brand" }).click();
+    await page.locator('.brand-new-form [name="key"]').fill("second-tab");
+    await page.locator('.brand-new-form [name="name"]').fill("Second tab brand");
+    await signIn(emails[1]);
+    await page.getByRole("button", { name: "Create brand" }).click();
+    await expect(notice).toContainText("A different account is now signed in in this browser. Nothing was saved.");
+    await expect(page.locator('.brand-new-form [name="name"]')).toHaveValue("Second tab brand");
+    expect(await count("brands")).toBe(2);
+    await notice.getByRole("button", { name: "Reload page" }).click();
+    await expect(notice).toHaveCount(0);
+
+    // plain form
+    await signIn(emails[0]);
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "Tabs brand", exact: true }).click();
+    await page.getByLabel("Title (internal)").fill("Typed in the first tab");
+    const caption = page.getByPlaceholder("Write the caption every channel shares…");
+    await caption.fill("Caption to keep");
+    await signIn(emails[1]);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect(notice).toBeVisible();
+    await expect(caption).toHaveValue("Caption to keep");
+    expect(await count("content")).toBe(0);
+
+    // the same account again: the open tab saves
+    await notice.getByRole("button", { name: "Close" }).click();
+    await signIn(emails[0]);
+    await page.locator("form.compose-form button[type='submit']").click();
+    await expect(page).toHaveURL(/\/content\/[0-9a-f-]{36}$/);
+    expect(await count("content")).toBe(1);
+  } finally {
+    await db.query("DELETE FROM workspaces WHERE id = ANY($1::uuid[])", [wsIds]);
+    await db.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [userIds]);
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    await db.end();
+  }
+});
