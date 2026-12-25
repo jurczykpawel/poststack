@@ -398,8 +398,10 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
   } catch (e) {
     if (isAmbiguousSendError(e)) {
       const detail = redactSecrets(publicErrorText(e));
-      await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
+      const marked = await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
         detail, payload.heldMessageId);
+      // The sweep gave this send up first and has reported it.
+      if (!marked) return "skipped_terminal";
       // An approved draft already shows this in its history.
       if (!approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail: `Delivery unknown: ${detail}` });
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);

@@ -2986,6 +2986,37 @@ describe("unclear send outcome", () => {
       expect([(await row("late"))?.status, await entries()]).toEqual(["sent", [{ status: "sent" }]]);
     });
 
+    it("raises no second alert when the given-up send then times out", async () => {
+      if (!TEST_DB) return;
+      const spy = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+      try {
+        await outlived("late-timeout", async () => { throw timeout(); });
+        expect([(await row("late-timeout"))?.status, spy.mock.calls.length]).toEqual(["unknown", 1]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("tells the integrator once when a given-up first comment then times out", async () => {
+      if (!TEST_DB) return;
+      const spy = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+      const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+      const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+      const key = `first-comment:${delivery!.id}`;
+      provider.commentOnPost.mockImplementationOnce(async () => {
+        await db.update(s.outboundDeliveries).set({ updated_at: min(16) }).where(eq(s.outboundDeliveries.delivery_key, key));
+        await cron("stuck-sending-sweep");
+        throw timeout();
+      });
+      try {
+        await w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: key }, helpers);
+        expect(await db.$count(s.events, and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")))).toBe(1);
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it.each([
       ["a transient error", 1, "late-error", () => new Error("boom")],
       ["a transient error on the last try", 3, "late-last", () => new Error("boom")],
