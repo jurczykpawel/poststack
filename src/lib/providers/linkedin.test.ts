@@ -183,7 +183,18 @@ describe("linkedin video processing", () => {
     expect(posts(calls)).toHaveLength(0);
   });
 
-  it.each([401, 403])("publishes right away when reading the status answers %i", async (code) => {
+  it.each([429, 503])("keeps checking after a %i on the status, without a second upload", async (code) => {
+    fast();
+    let checks = 0;
+    const calls = stubRest((u) => isStatus(u) && ++checks === 1 ? Response.json({ message: "later" }, { status: code }) : undefined);
+    await publish("video", { count: 1 });
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(2);
+    expect(calls.filter((c) => c.url.endsWith("/rest/videos?action=initializeUpload"))).toHaveLength(1);
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it.each([400, 401, 403, 404])("publishes right away when reading the status answers %i", async (code) => {
     fast();
     const calls = stubRest((u) => isStatus(u) ? Response.json({ message: "forbidden" }, { status: code }) : undefined);
     await publish("video", { count: 1 });

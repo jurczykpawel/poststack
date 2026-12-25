@@ -201,17 +201,16 @@ async function uploadVideo(accessToken: string, owner: string, url: string): Pro
   return value.video;
 }
 
-/** A post may only reference a processed video. A token that may not read the status posts right away. */
+/** A post may only reference a processed video. The check is extra: a refused read posts right away. */
 async function waitForVideo(accessToken: string, video: string): Promise<void> {
   const attempts = Number(process.env.LINKEDIN_PUBLISH_POLL_ATTEMPTS ?? 60);
   const delayMs = Number(process.env.LINKEDIN_PUBLISH_POLL_DELAY_MS ?? 3000);
   for (let i = 0; i < attempts; i++) {
-    // No answer counts as "not ready yet".
+    // No answer, a rate limit or a server error counts as "not ready yet".
     const res = await fetch(`${REST}/videos/${encodeURIComponent(video)}`, { headers: restHeaders(accessToken), redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
     if (res) {
-      if (res.status === 401 || res.status === 403) return void await res.body?.cancel();
-      const json = await res.json().catch(() => ({})) as { status?: string; message?: string };
-      if (!res.ok) throw classifyHttp(res.status, json.message, "pre_commit", { headers: res.headers, provider: "linkedin", body: json });
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) return void await res.body?.cancel();
+      const json = await res.json().catch(() => ({})) as { status?: string };
       if (json.status === "AVAILABLE") return;
       if (json.status === "PROCESSING_FAILED") throw new PermanentError("LinkedIn could not process this video. Check the file format and size, then upload it again.");
     }
