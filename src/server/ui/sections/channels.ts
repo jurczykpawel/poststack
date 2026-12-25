@@ -1,7 +1,7 @@
 import { BRAND } from "@/lib/brand";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
-import { desc, eq, and, count } from "drizzle-orm";
+import { desc, eq, and, count, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { events as eventsTbl, conversations as conversationsTbl, messages as messagesTbl, commentLogs as commentLogsTbl, deliveries as deliveriesTbl } from "@/db/schema";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
@@ -655,9 +655,10 @@ export function reconnectNote(ch: PublicChannel): Html {
   </div>`;
 }
 
-function actionBar(ch: PublicChannel): Html {
+function actionBar(ch: PublicChannel, waiting: number): Html {
   const back = `/channels/${ch.id}`;
-  const remove = actionForm(`${back}/remove`, "Remove", "danger", "Remove this channel? It stops publishing and leaves the list.");
+  const remove = actionForm(`${back}/remove`, "Remove", "danger", `Remove this channel? It stops publishing and leaves the list.${waiting
+    ? ` ${waiting} scheduled ${waiting === 1 ? "post" : "posts"} on it will not be published while it is removed.` : ""}`);
   const hideToggle = ch.hidden_at ? actionForm(`${back}/unhide`, "Unhide", "secondary") : actionForm(`${back}/hide`, "Hide", "secondary");
   if (ch.status === "disabled") {
     return html`<div class="action-bar">${actionForm(`${back}/enable`, "Enable", "secondary")}${hideToggle}${remove}</div>`;
@@ -934,7 +935,10 @@ function manualReconnectForm(ch: PublicChannel): Html {
   </section>`;
 }
 
-function detailHead(ch: PublicChannel): Html {
+async function detailHead(workspaceId: string, ch: PublicChannel): Promise<Html> {
+  const [{ n: waiting }] = await db.select({ n: count() }).from(deliveriesTbl).where(and(
+    eq(deliveriesTbl.workspace_id, workspaceId), eq(deliveriesTbl.channel_id, ch.id), inArray(deliveriesTbl.status, ["scheduled", "held"]),
+  ));
   const name = ch.display_name ?? ch.provider_account_id;
   const statusTone = STATUS_META[ch.status].tone;
   const av = channelAvatar(ch);
@@ -967,7 +971,7 @@ function detailHead(ch: PublicChannel): Html {
         </details>
       </div>
     </div>
-    ${actionBar(ch)}
+    ${actionBar(ch, waiting)}
   </section>`;
 }
 
@@ -1030,7 +1034,7 @@ async function channelDetailPage(c: Context): Promise<Response> {
       products: lic.products,
       breadcrumb: `Channels / ${name}`,
       primaryAction: btn({ label: "All channels", href: "/channels", variant: "ghost" }),
-      body: html`${detailHead(ch)}
+      body: html`${await detailHead(a.workspaceId, ch)}
         <div class="action-bar" style="margin:.5rem 0">
           ${btn({ label: "View inbox", href: `/inbox?channel=${ch.id}`, variant: "secondary" })}
           ${btn({ label: "Published posts", href: `/queue?channel=${ch.id}`, variant: "secondary" })}
@@ -1102,7 +1106,7 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
       if (!ch) return c.text("not found", 404);
       const tone: ToastTone = ch.status === "active" ? "ok" : ch.status === "needs_reauth" ? "warn" : "info";
       toastHeader(c, tone, toast(ch));
-      return c.html(html`${detailHead(ch)}${oob ? oob(ch) : ""}`);
+      return c.html(html`${await detailHead(a.workspaceId, ch)}${oob ? oob(ch) : ""}`);
     };
   }
 
@@ -1184,7 +1188,7 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
     if (!ch) return c.text("not found", 404);
     if (!isHtmx(c)) return c.redirect(`/channels/${id}`, 303);
     toastHeader(c, "ok", "AI-draft settings saved");
-    return c.html(html`${detailHead(ch)}${aiDraftPanel(ch, true, "", true, await isAiConfigured())}`);
+    return c.html(html`${await detailHead(a.workspaceId, ch)}${aiDraftPanel(ch, true, "", true, await isAiConfigured())}`);
   });
 
   r.post("/channels/:id/hide", guard, action((ws, id) => setChannelHidden(ws, id, true), () => "Channel hidden"));

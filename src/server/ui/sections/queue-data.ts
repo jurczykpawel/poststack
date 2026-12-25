@@ -56,9 +56,12 @@ const ROW_COLUMNS = {
   channelRemoved: sql<boolean>`${channels.deleted_at} is not null`,
 };
 
-/** A held post of a removed channel says so instead of the reason stored while the channel existed. */
+/** Still waiting to go out, so the post can still be changed. */
+export const isPending = (status: string) => status === "scheduled" || status === "held";
+
+/** A waiting post of a removed channel says so instead of the reason stored while the channel existed. */
 export const shownError = (status: Status, lastError: string | null, channelRemoved: boolean) =>
-  status === "held" && channelRemoved ? CHANNEL_REMOVED : lastError;
+  isPending(status) && channelRemoved ? CHANNEL_REMOVED : lastError;
 
 function toRow(r: Omit<QueueRow, "channelName"> & { name: string | null; account: string }): QueueRow {
   return { ...r, lastError: shownError(r.status, r.lastError, r.channelRemoved), channelName: r.name ?? r.account };
