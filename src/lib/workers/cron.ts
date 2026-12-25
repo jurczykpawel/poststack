@@ -73,8 +73,11 @@ export const cronTaskList = {
   // (with an event), so a worker crash between publish() and the `sent` commit is never a silent
   // black-hole. Runs every 5 minutes; the window is 15 min, also for cut-off replies and comments.
   "stuck-sending-sweep": async () => {
-    await stuckSendingSweep();
-    await sweepInterruptedSends();
+    try {
+      await stuckSendingSweep();
+    } finally {
+      await sweepInterruptedSends();
+    }
   },
   // Daily history compaction: roll up webhook_events + post_reactions + response_metrics older than
   // the retention window into per-day stat rows, then delete the raw rows. No-op when

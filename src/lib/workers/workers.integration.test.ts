@@ -2986,6 +2986,18 @@ describe("unclear send outcome", () => {
       expect([(await row("late"))?.status, await entries()]).toEqual(["sent", [{ status: "sent" }]]);
     });
 
+    it("still checks cut-off replies when the post sweep fails, and reports that failure", async () => {
+      if (!TEST_DB) return;
+      await killed("dead", "outgoing-message", 16);
+      const spy = vi.spyOn(await import("@/lib/deliveries/publish-worker"), "stuckSendingSweep").mockRejectedValueOnce(new Error("post sweep broke"));
+      try {
+        await expect(cron("stuck-sending-sweep")).rejects.toThrow("post sweep broke");
+        expect((await row("dead"))?.status).toBe("unknown");
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it("raises no second alert when the given-up send then times out", async () => {
       if (!TEST_DB) return;
       const spy = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
