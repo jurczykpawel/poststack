@@ -11,13 +11,15 @@ vi.mock("@/lib/queue/client", () => ({
 
 // Stub the provider so refreshToken is deterministic (no live Meta call) and always "succeeds".
 const refreshToken = vi.fn(async () => ({ access_token: "new", expires_at: Math.floor(Date.now() / 1000) + 5_000_000 }));
-vi.mock("@/lib/platforms/registry", () => ({
-  getProvider: () => ({
+vi.mock("@/lib/platforms/registry", async (original) => {
+  const real = await original<typeof import("@/lib/platforms/registry")>();
+  return { getProvider: (platform: "facebook" | "youtube" | "gmail") => platform !== "facebook" ? real.getProvider(platform) : ({
     requiresTokenRefresh: () => true,
     refreshToken,
     refreshBufferSeconds: () => 0,
   }),
-}));
+};
+});
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -113,5 +115,47 @@ describe("token refresh on an undecryptable token", () => {
     expect(refreshToken).not.toHaveBeenCalled(); // never reached the provider
     const c = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { status: true } });
     expect(c?.status).toBe("needs_reauth");
+  });
+});
+
+describe.each(["youtube", "gmail"] as const)("%s Google refresh", (platform) => {
+  it.each([
+    [400, "invalid_grant"], [400, "missing"], [400, "invalid_client"],
+    [401, "invalid_grant"], [403, "invalid_grant"], [429, "quota"], [503, "unavailable"], [0, "offline"],
+    [400, "paused"], [400, "deleted"],
+  ] as const)("handles %i %s", async (status, error) => {
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
+    const info = vi.fn();
+    const request = vi.fn(async () => {
+      if (!status) throw new Error("offline");
+      return Response.json({ error: ["paused", "deleted"].includes(error) ? "invalid_grant" : error, error_description: "private-body private-token" }, { status });
+    });
+    vi.stubGlobal("fetch", request);
+    try {
+      const initial = error === "paused" ? "paused" : "active";
+      await db.update(s.channels).set({
+        platform, status: initial, needs_reauth_at: null, deleted_at: error === "deleted" ? new Date() : null,
+        token_encrypted: crypto.encryptTokens({ access_token: "old", refresh_token: error === "missing" ? undefined : "private-token" }),
+      }).where(eq(s.channels.id, CH));
+      const run = () => processTokenRefresh({ channelId: CH }, { logger: { info, error: info } } as unknown as typeof helpers);
+      const dead = status === 400 && ["invalid_grant", "missing"].includes(error);
+      if (dead) {
+        await run();
+        await run();
+      } else if (error === "paused" || error === "deleted") {
+        await run();
+      } else {
+        await expect(run()).rejects.toThrow(/^(?!.*private-)/);
+        expect(request).toHaveBeenCalledOnce();
+      }
+      const row = await db.query.channels.findFirst({ where: eq(s.channels.id, CH) });
+      expect(row?.status).toBe(dead ? "needs_reauth" : initial);
+      expect(alerts).toHaveBeenCalledTimes(dead ? 1 : 0);
+      if (dead) expect(row?.last_error).toContain("reconnect required");
+      expect(JSON.stringify([row?.last_error, info.mock.calls, alerts.mock.calls])).not.toContain("private-");
+    } finally {
+      vi.unstubAllGlobals();
+      alerts.mockRestore();
+    }
   });
 });

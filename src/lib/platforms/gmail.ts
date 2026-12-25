@@ -1,3 +1,4 @@
+import { TokenInvalidError } from "./errors";
 import type { Platform } from "@/db/schema";
 import { decryptTokens } from "@/lib/crypto";
 import {
@@ -114,7 +115,7 @@ export class GmailProvider extends EmailProvider {
 
   async refreshToken(tokens: TokenData): Promise<TokenData> {
     if (!tokens.refresh_token) {
-      throw new Error("gmail: no refresh_token (reconnect with prompt=consent)");
+      throw new TokenInvalidError("Gmail reconnect required");
     }
     const app = await resolveGoogleApp("");
     const fresh = await refreshGoogleToken(tokens.refresh_token, app);

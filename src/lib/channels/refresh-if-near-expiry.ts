@@ -2,6 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { encryptTokens } from "@/lib/crypto";
+import { TokenInvalidError } from "@/lib/platforms/errors";
 import type { SocialProvider, TokenData } from "@/lib/platforms/base";
 
 /**
@@ -30,7 +31,8 @@ export async function refreshIfNearExpiry(
       })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
     return { tokens: fresh, refreshed: true };
-  } catch {
+  } catch (err) {
+    if (provider.platform === "gmail" && err instanceof TokenInvalidError) throw err;
     return { tokens, refreshed: false };
   }
 }

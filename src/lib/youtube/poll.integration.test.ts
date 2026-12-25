@@ -469,3 +469,15 @@ describe("old comments are not acted on", () => {
     expect(sends).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each(["invalid_grant", "invalid_client"])("checks the Google refresh error before reading comments: %s", async (error) => {
+  await db.update(s.channels).set({
+    token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }),
+  }).where(eq(s.channels.id, CH));
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ error }, { status: 400 }));
+  const result = poll.pollYouTubeChannel(CH);
+  if (error === "invalid_grant") await expect(result).resolves.toMatchObject({ ingested: 0 });
+  else await expect(result).rejects.toThrow();
+  expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status)
+    .toBe(error === "invalid_grant" ? "needs_reauth" : "active");
+});

@@ -193,3 +193,10 @@ describe("GmailProvider", () => {
     });
   });
 });
+
+it("reports a rejected Gmail refresh grant without Google details", async () => {
+  const { refreshGoogleToken } = await import("./google-oauth");
+  const fetchImpl = vi.fn(async () => Response.json({ error: "invalid_grant", error_description: "private-body" }, { status: 400 }));
+  await expect(refreshGoogleToken("rt", { clientId: "id", clientSecret: "secret" }, fetchImpl as typeof fetch))
+    .rejects.toMatchObject({ name: "TokenInvalidError", message: "Gmail reconnect required" });
+});

@@ -25,7 +25,7 @@ export async function markChannelNeedsReauth(
     where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
     columns: { status: true, needs_reauth_at: true, workspace_id: true, platform: true, display_name: true },
   });
-  if (!channel) return;
+  if (!channel || (channel.status === "paused" && (channel.platform === "gmail" || channel.platform === "youtube"))) return;
 
   // PSA13: strip any token/secret echoed back in the provider error BEFORE it is persisted to
   // last_error / needs_reauth_reason (both named redaction targets) or emitted in the alert detail.

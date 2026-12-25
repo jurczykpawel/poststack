@@ -176,3 +176,10 @@ describe("YouTube reply — token refresh before the send", () => {
     expect(isAmbiguousSendError(error)).toBe(false);
   });
 });
+
+it.each([400, 401, 503])("classifies Google refresh status %i without echoing details", async (status) => {
+  const fetchImpl = vi.fn(async () => Response.json({ error: "invalid_grant", error_description: "private-body" }, { status }));
+  await expect(refreshGoogleAccessToken({
+    refreshToken: "rt", clientId: "id", clientSecret: "secret", fetchImpl: fetchImpl as typeof fetch,
+  })).rejects.toMatchObject({ reconnectRequired: status === 400, message: expect.not.stringContaining("private-body") });
+});

@@ -71,7 +71,7 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
   if (tokens.access_token && expiresAt > now + 120) return tokens.access_token;
 
   const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
-  if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel");
+  if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel", true);
   const { accessToken, expiresAt: newExp } = await refreshGoogleAccessToken({
     refreshToken,
     clientId: await getConfig("GOOGLE_CLIENT_ID"),
@@ -196,8 +196,8 @@ export async function pollYouTubeChannel(
   try {
     accessToken = await freshYouTubeAccessToken(channel);
   } catch (err) {
-    if (err instanceof YouTubeApiError && (err.status === 401 || err.status === 400)) {
-      await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+    if (err instanceof YouTubeApiError && err.reconnectRequired) {
+      await markChannelNeedsReauth(channel.id, "YouTube reconnect required").catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
     throw err;

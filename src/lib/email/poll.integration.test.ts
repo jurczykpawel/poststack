@@ -467,3 +467,14 @@ describe("sweepEmailChannels", () => {
     expect(r.ingested).toBe(1);
   });
 });
+
+it("flags a revoked Gmail grant before reading mail", async () => {
+  await db.update(s.channels).set({
+    token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }),
+  }).where(eq(s.channels.id, CH));
+  const list = vi.spyOn(GmailProvider.prototype, "listNewMessages");
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ error: "invalid_grant" }, { status: 400 }));
+  await expect(poll.pollEmailChannel(CH)).rejects.toThrow("reconnect required");
+  expect(list).not.toHaveBeenCalled();
+  expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe("needs_reauth");
+});
