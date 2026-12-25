@@ -35,6 +35,11 @@ async function cleanup() {
 beforeAll(async () => {
   if (!TEST_DB) return;
   process.env.DATABASE_URL = TEST_DB;
+  // The cleanup raises delivery alerts, and that module checks the app's settings when it loads.
+  process.env.ENCRYPTION_KEY ??= "0".repeat(64);
+  process.env.JWT_SECRET ??= "test-secret-at-least-32-characters-long";
+  process.env.APP_URL ??= "http://localhost:3000";
+  process.env.CRON_SECRET ??= "test-cron-secret-at-least-32-characters-long";
   ({ db } = await import("@/lib/db"));
   s = await import("@/db/schema");
   ({ pruneExpired } = await import("./maintenance"));
@@ -120,9 +125,6 @@ describe("pruneExpired (real Postgres)", () => {
     expect(apvs.map((r) => r.id).sort()).toEqual([APV_PENDING, APV_RECENT].sort());
   });
 
-  // a delivery committed `sending` whose job then crashed AND exhausted its retries before
-  // the reconcile ran is stuck `sending` forever (terminal prune skips it). A stuck-sending sweep
-  // (well past the retry window) reaps it; a fresh `sending` row is left alone.
   it("marks an interrupted send unknown while its reply still waits, and keeps that record", async () => {
     if (!TEST_DB) return;
     const [reply] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "pending" }).returning({ id: s.messages.id });
@@ -134,6 +136,16 @@ describe("pruneExpired (real Postgres)", () => {
     await pruneExpired(NOW);
     const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-interrupted", "dk-unknown-old"]));
     expect(rows.map((r) => r.status)).toEqual(["unknown", "unknown"]);
+  });
+
+  it("shows an interrupted resumed reply as delivery unknown and keeps its record", async () => {
+    if (!TEST_DB) return;
+    const [reply] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "held" }).returning({ id: s.messages.id });
+    await db.insert(s.outboundDeliveries).values({ delivery_key: "dk-held-cut", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: { heldMessageId: reply!.id }, updated_at: new Date(NOW.getTime() - 5 * 3_600_000) });
+    await pruneExpired(NOW);
+    await pruneExpired(new Date(NOW.getTime() + 8 * DAY));
+    expect((await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "dk-held-cut") }))?.status).toBe("unknown");
+    expect((await db.query.messages.findFirst({ where: eq(s.messages.id, reply!.id) }))?.status).toBe("pending");
   });
 
   describe("a reply still pending a day after it was queued", () => {
@@ -174,15 +186,17 @@ describe("pruneExpired (real Postgres)", () => {
     });
   });
 
-  it("prunes a delivery stuck 'sending' past the window, keeps a fresh one", async () => {
+  // a delivery committed `sending` whose job then crashed AND exhausted its retries is reported by the
+  // sweep and ages out like any other unknown send; a fresh `sending` row is left alone.
+  it("keeps an old interrupted send as unknown, leaves a fresh one", async () => {
     if (!TEST_DB) return;
     await db.insert(s.outboundDeliveries).values([
       { delivery_key: "dk-sending-stuck", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {}, updated_at: new Date(NOW.getTime() - 8 * DAY) },
       { delivery_key: "dk-sending-fresh", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {}, updated_at: new Date(NOW.getTime() - 3_600_000) },
     ]);
     await pruneExpired(NOW);
-    const remaining = await db.select().from(s.outboundDeliveries).where(eq(s.outboundDeliveries.status, "sending"));
-    expect(remaining.map((r) => r.delivery_key)).toEqual(["dk-sending-fresh"]);
+    const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-sending-stuck", "dk-sending-fresh"]));
+    expect(rows.map((r) => `${r.delivery_key} ${r.status}`).sort()).toEqual(["dk-sending-fresh sending", "dk-sending-stuck unknown"]);
   });
 
   it("sweeps orphan (channel_id NULL) webhook_events past 60 days, keeps a fresh orphan + a channel-owned old row", async () => {
