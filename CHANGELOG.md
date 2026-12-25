@@ -23,6 +23,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Compose and the API now say in plain words how many photos or videos a carousel needs.
 - Insights now collects each day's numbers shortly after the platform's day changes, so the 7 and 30 day Reach totals are no longer missing for most of the day.
 - Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
+- Deleting a contact now also removes that person's name and id from post reactions, while the reaction totals stay the same.
 
 ## [0.27.26] - 2026-12-25
 
