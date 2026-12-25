@@ -17,6 +17,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.
 
 ### Fixed
+- An expired session now keeps the page and the typed text when you save, and asks you to sign in again in a new tab.
+- On a phone, messages now appear mid-screen and no longer cover the reply box or the Send button.
 - Newly added videos that are rotated by their metadata, such as portrait phone recordings, are now measured as they are displayed.
 - Auto-Story in media mode now checks a rotated recording by its displayed size, so a portrait phone recording can be published as video.
 - Compose and the API now say in plain words how many photos or videos a carousel needs.

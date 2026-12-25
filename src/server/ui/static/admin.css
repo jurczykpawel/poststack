@@ -729,6 +729,8 @@
   /* < 768px: compact spacing + readable tables via card transform */
   @media (max-width: 767.98px) {
     .topbar { padding: 12px 14px; }
+    /* Mid-screen: clear of the header, the reply bar and an on-screen keyboard. */
+    .toasts { bottom: 50%; }
     /* The ⌘K affordance is keyboard-centric — drop its label (and the hint) on small screens. */
     .cmdk-trigger-label { display: none; }
     .cmdk-trigger .cmdk-kbd { display: none; }
