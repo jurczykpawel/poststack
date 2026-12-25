@@ -14,7 +14,7 @@ const CAPS: FormatCapability[] = [
   {
     format: "short",
     media: { min: 1, max: 1, kinds: ["video"] },
-    video: { maxDurationSec: 60, aspectRatios: ["9:16"] },
+    video: { maxDurationSec: 180, orientation: "square_or_vertical" },
     title: { maxLength: 100, required: true },
     caption: { maxLength: 5000, required: false },
     mediaIngestion: "resumable_upload",

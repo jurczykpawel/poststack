@@ -11,14 +11,10 @@ export function youtubeFormat(request: PublishRequest, media: Film[]): string {
   const film = media[0];
   const fits = media.length === 1 && film != null && film.status !== "ingesting" &&
     film.durationSec != null && film.durationSec > 0 && film.durationSec <= cap.maxDurationSec! &&
-    film.width != null && film.height != null && film.width > 0 && film.height > 0 &&
-    cap.aspectRatios!.some(ratio => {
-      const [w, h] = ratio.split(":").map(Number);
-      return film.width! * h! === film.height! * w!;
-    });
+    film.width != null && film.height != null && film.width > 0 && film.width <= film.height;
   if (request.options?.youtubeFormatMode === "auto") return fits ? "short" : "video";
   if (request.format === "short" && !fits && film?.status !== "ingesting") {
-    throw new PermanentError(`YouTube short requires known duration up to ${cap.maxDurationSec} seconds and ${cap.aspectRatios!.join(" or ")} video; choose video instead`);
+    throw new PermanentError(`YouTube Shorts must be square or vertical and up to ${cap.maxDurationSec! / 60} minutes long; choose video instead`);
   }
   return request.format;
 }

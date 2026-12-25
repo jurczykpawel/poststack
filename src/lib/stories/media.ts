@@ -11,6 +11,7 @@ import { safeFetch } from "@/lib/media/ssrf";
 import { ApiError } from "@/lib/api/response";
 import { readBodyCapped } from "@/lib/media/read-capped";
 import { downloadToFile, instagramStoryClips, SPLIT_SOURCE_MAX_BYTES, storyClipCuts } from "./segments";
+import { ROTATION_ENTRIES, displaySize } from "@/lib/media/video-metadata";
 
 const run = promisify(execFile);
 export const resolveAutoStoryMode = (post?: AutoStoryMode | null, channel?: AutoStoryMode | null): AutoStoryMode => post ?? channel ?? "card";
@@ -57,9 +58,10 @@ export async function prepareStoryMedia(request: PublishRequest, workspaceId: st
       const file = join(directory, "video");
       const split = mode === "media" && platform === "instagram";
       await downloadToFile(asset.url, file, split ? SPLIT_SOURCE_MAX_BYTES : STORY_VIDEO_MAX_BYTES);
-      const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,pix_fmt,sample_rate,channels", "-of", "json", file], { timeout: 10_000, maxBuffer: 16 * 1024 });
+      const { stdout } = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", `format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,pix_fmt,sample_rate,channels:${ROTATION_ENTRIES}`, "-of", "json", file], { timeout: 10_000, maxBuffer: 16 * 1024 });
       const probe = JSON.parse(stdout);
-      const video = probe.streams?.find((stream: { codec_type: string }) => stream.codec_type === "video");
+      const stream = probe.streams?.find((stream: { codec_type: string }) => stream.codec_type === "video");
+      const video = stream && { ...stream, ...displaySize(stream) };
       const audio = probe.streams?.find((stream: { codec_type: string }) => stream.codec_type === "audio");
       const duration = Number(probe.format?.duration) || (asset.duration_sec ?? 0);
       const [n, d] = String(video?.avg_frame_rate ?? "0/1").split("/").map(Number);

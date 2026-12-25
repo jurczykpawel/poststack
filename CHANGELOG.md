@@ -9,7 +9,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.
+
 ### Fixed
+- Newly added videos that are rotated by their metadata, such as portrait phone recordings, are now measured as they are displayed.
+- Auto-Story in media mode now checks a rotated recording by its displayed size, so a portrait phone recording can be published as video.
 - Compose and the API now say in plain words how many photos or videos a carousel needs.
 - Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
 
