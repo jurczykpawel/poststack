@@ -447,7 +447,11 @@ it.each(["unknown","unsupported_metric","transient"] as const)("leaves account s
   expect(fetcher).toHaveBeenCalledTimes(10);
   const row=await connectionRow();
   expect(row).toMatchObject({access_state:"ready",reason:"none",failure_count:0,backoff_until:null});
-  expect(row.next_due_at.getTime()).toBeGreaterThan(Date.now()+86000000);
+  // Daily read: 5–35 minutes into the next Pacific day, never later than a day and an hour ahead.
+  const {providerDayStart,providerToday,shiftInsightDay}=await import("./calendar");
+  const nextDay=Date.parse(providerDayStart(shiftInsightDay(providerToday("America/Los_Angeles"),1),"America/Los_Angeles"));
+  expect(row.next_due_at.getTime()).toBeGreaterThan(Date.now());
+  expect(row.next_due_at.getTime()).toBeLessThanOrEqual(nextDay+35*60000);
 });
 it.each([["invalid_token","needs_reauth"],["missing_permission","missing_permission"],["rate_limited","ready"]] as const)("handles %s on posts like on account statistics",async(kind,state)=>{
   postFetcher.mockRejectedValue({kind,retryAfterSeconds:null});

@@ -17,4 +17,8 @@ CREATE TABLE "insight_posts" (
 --> statement-breakpoint
 ALTER TABLE "insight_posts" ADD CONSTRAINT "insight_posts_workspace_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "insight_posts" ADD CONSTRAINT "insight_posts_channel_fk" FOREIGN KEY ("workspace_id","channel_id","platform") REFERENCES "public"."channels"("workspace_id","id","platform") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "insight_posts_published_idx" ON "insight_posts" USING btree ("workspace_id","channel_id","published_at");
+CREATE INDEX "insight_posts_published_idx" ON "insight_posts" USING btree ("workspace_id","channel_id","published_at");--> statement-breakpoint
+-- A database that ran an earlier form of 0006 gets this table, and then the index, from the deltas.
+DO $$ BEGIN IF to_regclass('public.insight_observations') IS NOT NULL THEN
+CREATE INDEX "insight_observations_post_latest_idx" ON "insight_observations" USING btree ("workspace_id","channel_id","subject_key","metric_key","fetched_at" DESC NULLS LAST) WHERE "insight_observations"."level" = 'post';
+END IF; END $$;

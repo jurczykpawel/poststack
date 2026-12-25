@@ -48,7 +48,7 @@ function observation(overrides: Partial<InsightObservation>): InsightObservation
 }
 
 async function seed() {
-  for (const table of [s.insightObservations, s.insightConnections]) await db.delete(table).where(eq(table.workspace_id, WS));
+  for (const table of [s.insightObservations, s.insightPosts, s.insightConnections]) await db.delete(table).where(eq(table.workspace_id, WS));
   await db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where payload->>'workspaceId' = ${WS}`);
   for (const [channelId, transport, rev] of [[IG, "facebook", revision], [YT, "test", "test-revision"]] as const) {
     const ref = { workspaceId: WS, channelId };
@@ -314,5 +314,153 @@ describe("insights REST mutations", () => {
     expect(res.status).toBe(202);
     expect((await res.json()).data).toMatchObject({ queued: false, status: { collectionMode: "off" } });
     expect(await jobs()).toEqual([]);
+  });
+});
+
+describe("insights REST post results", () => {
+  type Row = { id: string; kind: string; metrics: Record<string, string | null>; updatedAt: string | null; lastSeenAt: string };
+  const KEYS = ["views", "reach", "likes", "comments", "saved", "shares", "total_interactions"];
+  const ref = { workspaceId: WS, channelId: IG };
+  const list = async (query = "", id = IG) => {
+    const res = await get(`${base(id)}/posts${query}`);
+    expect(res.status).toBe(200);
+    return await res.json() as { data: Row[]; meta: { sort: string; has_more: boolean; next_cursor: string | null } };
+  };
+  const allIds = async (query: string) => {
+    const ids: string[] = [];
+    for (let cursor: string | null = "", pages = 0; cursor !== null && pages < 20; pages++) {
+      const page = await list(`?${query}${cursor ? `&cursor=${cursor}` : ""}`);
+      ids.push(...page.data.map((r) => r.id));
+      cursor = page.meta.next_cursor;
+      expect(page.meta.has_more).toBe(cursor !== null);
+    }
+    return ids;
+  };
+  /** One read on `day` of October 2026: [post id, publish day, views or undefined when the platform sent none]. */
+  async function read(day: number, entries: [string, number, string?][], metricKey = "views", definitionVersion?: string) {
+    const stamp = String(day).padStart(2, "0");
+    const rows = entries.filter(([, , value]) => value !== undefined).map(([id, , value]) => observation({
+      level: "post", subjectKey: id, metricKey, grain: "snapshot", period: "lifetime", metricType: "media_lifetime", value,
+      windowStart: `2026-10-${stamp}T00:00:00Z`, windowEnd: `2026-10-${String(day + 1).padStart(2, "0")}T00:00:00Z`,
+      snapshotDay: `2026-10-${stamp}`, providerDay: null, fetchedAt: `2026-10-${stamp}T12:00:00.000Z`, definitionVersion: "instagram-media-v1",
+    }));
+    await service.storeInsightBatch(ref, revision, { usage: { percent: null, regainAfterSeconds: null }, observations: rows,
+      posts: entries.map(([id, published]) => ({ subjectKey: id, kind: "image", publishedAt: `2026-09-${String(published).padStart(2, "0")}T10:00:00.000Z`, caption: `caption ${id}`, permalink: `https://www.instagram.com/p/${id}/` })) });
+    if (definitionVersion) await db.update(s.insightObservations).set({ definition_version: definitionVersion })
+      .where(and(eq(s.insightObservations.workspace_id, WS), eq(s.insightObservations.snapshot_day, `2026-10-${stamp}`), eq(s.insightObservations.level, "post")));
+  }
+  /** Newest first: e, d, c, b, a. Views: a 5, b 9, c 5, d 0, e none. */
+  const five = () => read(1, [["a", 1, "5"], ["b", 2, "9"], ["c", 3, "5"], ["d", 4, "0"], ["e", 5]]);
+
+  it("returns posts newest first with every metric, zero kept and missing as null", async () => {
+    await five();
+    const { data, meta } = await list();
+    expect(meta).toEqual({ sort: "published", has_more: false, next_cursor: null });
+    expect(data.map((r) => r.id)).toEqual(["e", "d", "c", "b", "a"]);
+    const none = Object.fromEntries(KEYS.map((k) => [k, null]));
+    expect(data[1]).toEqual({ id: "d", kind: "image", publishedAt: "2026-09-04T10:00:00.000Z", caption: "caption d", permalink: "https://www.instagram.com/p/d/",
+      metrics: { ...none, views: "0" }, updatedAt: "2026-10-01T12:00:00.000Z", lastSeenAt: expect.stringMatching(/Z$/) });
+    expect(data[0]).toMatchObject({ metrics: none, updatedAt: null });
+    expect((await (await app.request(`${base(IG)}/posts`, { headers: { cookie } })).json()).data).toHaveLength(5);
+    expect(graphCalls()).toEqual([]);
+  });
+
+  it("takes each metric from its newest read and ignores another definition", async () => {
+    await read(1, [["a", 1, "3"]]);
+    await read(1, [["a", 1, "4"]], "likes");
+    await read(2, [["a", 1, "8"]]);
+    expect((await list()).data[0]).toMatchObject({ metrics: { views: "8", likes: "4" }, updatedAt: "2026-10-02T12:00:00.000Z" });
+    await db.delete(s.insightObservations).where(eq(s.insightObservations.workspace_id, WS));
+    await read(1, [["a", 1, "700"]], "views", "instagram-media-v0");
+    await read(2, [["a", 1, "8"]]);
+    expect((await list("?sort=views")).data[0].metrics.views).toBe("8");
+  });
+
+  it("sorts by a metric, largest first, ties by id and posts without it last", async () => {
+    await five();
+    const page = await list("?sort=views");
+    expect(page.meta.sort).toBe("views");
+    expect(page.data.map((r) => r.id)).toEqual(["b", "a", "c", "d", "e"]);
+  });
+
+  it.each(["published", "views"])("returns every post exactly once across pages sorted by %s", async (sort) => {
+    await five();
+    await read(1, [["f", 6]]);
+    const expected = sort === "views" ? ["b", "a", "c", "d", "e", "f"] : ["f", "e", "d", "c", "b", "a"];
+    for (const limit of [1, 2, 3, 5]) expect(await allIds(`sort=${sort}&limit=${limit}`)).toEqual(expected);
+  });
+
+  it("keeps the next page in place when a new read arrives between pages", async () => {
+    await five();
+    const first = await list("?limit=2");
+    await read(2, [["g", 20, "100"], ["e", 5, "1"], ["c", 3, "50"]]);
+    const rest = await list(`?limit=50&cursor=${first.meta.next_cursor}`);
+    expect([...first.data, ...rest.data].map((r) => r.id)).toEqual(["e", "d", "c", "b", "a"]);
+  });
+
+  it("pages 25 by default and at most 50", async () => {
+    await read(1, Array.from({ length: 51 }, (_, i): [string, number] => [`p${i}`, 1]));
+    expect((await list()).data).toHaveLength(25);
+    expect((await list("?limit=50")).data).toHaveLength(50);
+  });
+
+  it("answers an empty list for a channel without posts", async () => {
+    expect(await list()).toMatchObject({ data: [], meta: { has_more: false, next_cursor: null } });
+  });
+
+  it("never mixes another workspace's posts or values", async () => {
+    await read(1, [["a", 1, "5"]]);
+    const theirs = { workspace_id: OTHER_WS, channel_id: FOREIGN, platform: "instagram" as const };
+    await db.insert(s.insightPosts).values(["a", "z"].map((subject_key) => ({ ...theirs, subject_key, kind: "image" as const, published_at: new Date(), last_seen_at: new Date() })));
+    await db.insert(s.insightObservations).values({ ...theirs, metric_key: "views", level: "post", subject_key: "a", grain: "snapshot", period: "lifetime", metric_type: "media_lifetime",
+      window_start: new Date("2026-10-05T00:00:00Z"), window_end: new Date("2026-10-06T00:00:00Z"), snapshot_day: "2026-10-05", fetched_at: new Date("2026-10-05T12:00:00Z"),
+      boundary_basis: "read_day_utc", scalar: "999", response_state: "available", transport: "facebook", api_version: "v26.0",
+      definition_version: "instagram-media-v1", coverage_basis: "x", query_key: "0".repeat(64) });
+    try {
+      const { data } = await list("?sort=views");
+      expect(data.map((r) => [r.id, r.metrics.views])).toEqual([["a", "5"]]);
+      const res = await get(`${base(FOREIGN)}/posts`);
+      expect(res.status).toBe(404);
+    } finally {
+      await db.delete(s.insightPosts).where(eq(s.insightPosts.workspace_id, OTHER_WS));
+      await db.delete(s.insightObservations).where(eq(s.insightObservations.workspace_id, OTHER_WS));
+    }
+  });
+
+  it("requires a key with stats:read and a PRO licence", async () => {
+    expect((await app.request(`${base(IG)}/posts`)).status).toBe(401);
+    for (const key of [NONE, WRITE]) expect((await get(`${base(IG)}/posts`, key)).status).toBe(403);
+    const { clearLicense } = await import("@/lib/license/gate");
+    await clearLicense();
+    try {
+      const res = await app.request(`${base(IG)}/posts`, { headers: { cookie } });
+      expect(res.status).toBe(402);
+      await expect(service.readPostReport(ref)).rejects.toThrow("Account Insights");
+    } finally {
+      await licenseInstance("pro");
+    }
+  });
+
+  it("answers 404 for an unknown channel and insights_unsupported without post results", async () => {
+    expect((await get(`${base(randomUUID())}/posts`)).status).toBe(404);
+    for (const id of [TG, YT]) {
+      const res = await get(`${base(id)}/posts`);
+      expect(res.status).toBe(422);
+      expect((await res.json()).error.code).toBe("insights_unsupported");
+    }
+  });
+
+  it("refuses bad parameters and cursors of another sort", async () => {
+    await five();
+    const cursor = (await list("?limit=1")).meta.next_cursor!;
+    const byViews = (await list("?limit=1&sort=views")).meta.next_cursor!;
+    const forged = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    for (const query of ["sort=impressions", "sort=", "limit=0", "limit=51", "limit=1.5", "limit=x", "page=2", "limit=1&limit=2", "cursor=", "cursor=%21%21",
+      `cursor=${forged(["published", "yesterday", "a"])}`, `cursor=${forged(["published", "2026-09-01T10:00:00.000Z", ""])}`,
+      `cursor=${forged(["published", null, "a"])}`, `cursor=${forged({ a: 1 })}`, `cursor=${forged(["published", "2026-09-01T10:00:00.000Z", "a\u0000"])}`,
+      `sort=views&cursor=${forged(["views", "1e3", "a"])}`, `sort=views&cursor=${cursor}`, `cursor=${byViews}`, `sort=likes&cursor=${byViews}`, `cursor=${"A".repeat(2000)}`]) {
+      const res = await get(`${base(IG)}/posts?${query}`);
+      expect([query, res.status]).toEqual([query, 400]);
+    }
   });
 });

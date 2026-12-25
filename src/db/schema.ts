@@ -1863,6 +1863,7 @@ export const insightObservations = pgTable("insight_observations", {
 	uniqueIndex("insight_observations_identity_key").on(table.workspace_id, table.channel_id, table.platform, table.level, table.subject_key, table.metric_key, table.query_key, table.snapshot_day),
 	index("insight_observations_channel_window_idx").on(table.workspace_id, table.channel_id, table.window_start, table.window_end),
 	index("insight_observations_retention_idx").on(table.workspace_id, table.grain, table.snapshot_day),
+	index("insight_observations_post_latest_idx").on(table.workspace_id, table.channel_id, table.subject_key, table.metric_key, table.fetched_at.desc()).where(sql`${table.level} = 'post'`),
 	check("insight_observations_window_check", sql`${table.window_end} > ${table.window_start}`),
 	check("insight_observations_scalar_check", sql`${table.scalar} >= 0 AND ${table.scalar} NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)`),
 	check("insight_observations_response_check", sql`(${table.response_state} = 'available' AND ${table.scalar} IS NOT NULL) OR (${table.response_state} <> 'available' AND ${table.scalar} IS NULL)`),

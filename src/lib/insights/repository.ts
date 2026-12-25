@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 import { ApiError } from "@/lib/api/response";
 import { reconcileInsightCredentials } from "./lifecycle";
 import { resolveInsightCredential } from "./credentials";
-import type { ChannelRef, CollectionMode, InsightBatch, InsightObservation, InsightQuery } from "./types";
+import type { Platform } from "@/db/schema";
+import type { ChannelRef, CollectionMode, InsightBatch, InsightMetric, InsightObservation, InsightPost, InsightQuery } from "./types";
 
 const channelNotFound = () => new ApiError("not_found", "Channel not found", 404);
 
@@ -32,6 +33,36 @@ function observation(row: typeof insightObservations.$inferSelect): InsightObser
     fetchedAt: row.fetched_at.toISOString(), providerDay: row.provider_day, boundaryBasis: row.boundary_basis,
     value: row.scalar, state: row.response_state, dimensions: row.dimensions, queryParams: row.query_params,
     transport: row.transport, apiVersion: row.api_version, definitionVersion: row.definition_version, coverageBasis: row.coverage_basis };
+}
+
+export type PostSort = { metricKey: string | null; after: { value: string | null; subjectKey: string } | null; limit: number };
+export type PostRow = { subject_key: string; kind: InsightPost["kind"]; published_at: string; caption: string | null; permalink: string | null;
+  last_seen_at: string; updated_at: string | null; metrics: Record<string, string> | null; sort_value: string | null };
+
+/** One query: the newest stored value of every metric per post, ordered and paged by keyset (`metricKey` null = by publish time). */
+export async function readPosts(ref: ChannelRef, platform: Platform, metrics: readonly InsightMetric[], { metricKey, after, limit }: PostSort): Promise<PostRow[]> {
+  const column = metricKey === null ? sql`published_at` : sql`sort_value`;
+  const value = after?.value == null ? null : metricKey === null ? sql`${after.value}::timestamptz` : sql`${after.value}::numeric`;
+  const beyond = !after ? sql`true` : value === null ? sql`sort_value IS NULL AND subject_key > ${after.subjectKey}`
+    : sql`(${column} < ${value} OR (${column} = ${value} AND subject_key > ${after.subjectKey}) OR ${column} IS NULL)`;
+  const result = await db.execute<PostRow>(sql`
+    WITH post AS (
+      SELECT p.subject_key, p.kind, p.published_at, p.caption, p.permalink, p.last_seen_at, max(o.fetched_at) AS updated_at,
+        jsonb_object_agg(m.key, o.scalar::text) FILTER (WHERE o.scalar IS NOT NULL) AS metrics,
+        max(o.scalar) FILTER (WHERE m.key = ${metricKey}) AS sort_value
+      FROM ${insightPosts} p
+      CROSS JOIN (VALUES ${sql.join(metrics.map(m => sql`(${m.key}, ${m.definitionVersion})`), sql`, `)}) m(key, version)
+      LEFT JOIN LATERAL (
+        SELECT scalar, fetched_at FROM ${insightObservations}
+        WHERE workspace_id = ${ref.workspaceId} AND channel_id = ${ref.channelId} AND platform = ${platform} AND level = 'post' AND grain = 'snapshot'
+          AND subject_key = p.subject_key AND metric_key = m.key AND definition_version = m.version
+        ORDER BY fetched_at DESC NULLS LAST, id LIMIT 1
+      ) o ON true
+      WHERE p.workspace_id = ${ref.workspaceId} AND p.channel_id = ${ref.channelId}
+      GROUP BY p.workspace_id, p.channel_id, p.subject_key
+    )
+    SELECT * FROM post WHERE ${beyond} ORDER BY ${column} DESC NULLS LAST, subject_key LIMIT ${limit}`);
+  return result.rows;
 }
 
 /** Both comparison windows are read in one bounded query. */
@@ -132,16 +163,18 @@ export async function upsertInsightBatch(ref: ChannelRef, revision: string, batc
 export async function pruneInsights(workspaceId: string, now: Date, limit = 1000): Promise<number> {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 10000) throw new Error("Invalid insights retention request");
   const cutoff = (days: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - days * 86400000).toISOString().slice(0, 10);
-  const result = await db.execute(sql`DELETE FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND id IN (
+  // The batch is picked once: an IN/USING subquery may be re-run by the plan and exceed the limit.
+  const result = await db.execute(sql`DELETE FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND id = ANY(ARRAY(
     SELECT id FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND (
       (grain IN ('day','snapshot') AND snapshot_day < ${cutoff(400)}::date) OR
       (grain = 'range' AND fetched_at < ${new Date(now.getTime() - 7 * 86400000)}) OR
       (grain = 'audience_window' AND snapshot_day < ${cutoff(90)}::date)
     ) ORDER BY snapshot_day, id LIMIT ${limit} FOR UPDATE SKIP LOCKED
-  ) RETURNING id`);
-  const posts = await db.execute(sql`DELETE FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND (channel_id, subject_key) IN (
+  )) RETURNING id`);
+  const posts = await db.execute(sql`WITH batch AS MATERIALIZED (
     SELECT channel_id, subject_key FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND last_seen_at < ${cutoff(400)}::date
     ORDER BY last_seen_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
-  ) RETURNING subject_key`);
+  ) DELETE FROM ${insightPosts} p USING batch WHERE p.workspace_id = ${workspaceId} AND p.channel_id = batch.channel_id AND p.subject_key = batch.subject_key
+  RETURNING p.subject_key`);
   return result.rows.length + posts.rows.length;
 }
