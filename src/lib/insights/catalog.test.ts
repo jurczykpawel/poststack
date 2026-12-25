@@ -38,7 +38,7 @@ describe("platform insights connector", () => {
   });
 
   it("returns undefined for providers without a connector and inbound-only platforms", () => {
-    expect(catalog.getInsightsConnector("youtube")).toBeUndefined();
+    expect(catalog.getInsightsConnector("youtube")?.source).toBe("youtube");
     expect(catalog.getInsightsConnector("telegram")).toBeUndefined();
   });
 

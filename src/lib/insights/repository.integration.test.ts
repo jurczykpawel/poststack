@@ -87,13 +87,13 @@ it("serves a second platform through the same storage and report functions",asyn
   const metric: import("./types").InsightMetric={key:"views",label:"Views",level:"account",unit:"count",period:"day",grain:"day",aggregation:"sum",additive:true,definitionVersion:"test-views-v1",coverageBasis:"provider_end_time",cardOrder:1,chartable:true};
   const connector: import("./types").InsightsConnector={source:"test_youtube",catalog:()=>[metric],fetch:vi.fn(),access:vi.fn(),consentTransport:vi.fn()};
   const original=catalog.getInsightsConnector;
-  const spy=vi.spyOn(catalog,"getInsightsConnector").mockImplementation(platform=>platform==="youtube" ? connector : original(platform));
+  const spy=vi.spyOn(catalog,"getInsightsConnector").mockImplementation(platform=>platform==="tiktok" ? connector : original(platform));
   const yt=randomUUID(), ytRef={workspaceId:ws,channelId:yt};
   try {
-    await db.insert(s.channels).values({id:yt,workspace_id:ws,platform:"youtube",platform_id:"test-account",webhook_secret:"test",token_encrypted:"test-placeholder"});
+    await db.insert(s.channels).values({id:yt,workspace_id:ws,platform:"tiktok",platform_id:"test-account",webhook_secret:"test",token_encrypted:"test-placeholder"});
     await service.setCollectionMode(ytRef,"on");
     await db.update(s.insightConnections).set({transport:"test",credential_revision:"test-revision"}).where(and(eq(s.insightConnections.workspace_id,ws),eq(s.insightConnections.channel_id,yt)));
-    const observation: import("./types").InsightObservation={platform:"youtube",metricKey:"views",level:"account",subjectKey:"test-account",grain:"day",period:"day",metricType:"time_series",windowStart:"2026-11-01T00:00:00Z",windowEnd:"2026-11-02T00:00:00Z",snapshotDay:"2026-11-01",providerDay:"2026-11-01",boundaryBasis:"provider_end_time",fetchedAt:"2026-11-05T00:00:00Z",value:"0",state:"available",dimensions:{},queryParams:{},transport:"test",apiVersion:"test-v1",definitionVersion:metric.definitionVersion,coverageBasis:metric.coverageBasis};
+    const observation: import("./types").InsightObservation={platform:"tiktok",metricKey:"views",level:"account",subjectKey:"test-account",grain:"day",period:"day",metricType:"time_series",windowStart:"2026-11-01T00:00:00Z",windowEnd:"2026-11-02T00:00:00Z",snapshotDay:"2026-11-01",providerDay:"2026-11-01",boundaryBasis:"provider_end_time",fetchedAt:"2026-11-05T00:00:00Z",value:"0",state:"available",dimensions:{},queryParams:{},transport:"test",apiVersion:"test-v1",definitionVersion:metric.definitionVersion,coverageBasis:metric.coverageBasis};
     expect(await service.storeInsightBatch(ytRef,"test-revision",{observations:[observation],usage:{percent:null,regainAfterSeconds:null}})).toBe(1);
     const report=await service.readAccountInsights(ytRef,{level:"account",subjectKey:"test-account",grain:"day",metrics:["views"],from:observation.windowStart,to:observation.windowEnd});
     expect(report.status.source).toBe("test_youtube"); expect(report.summary[0]).toMatchObject({value:"0",complete:true});
@@ -158,4 +158,32 @@ it("removes posts not seen for 400 days, bounded and scoped to the workspace",as
   expect((await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,ws))).map(p=>p.subject_key)).toEqual(["kept"]);
   await expect(db.insert(s.insightPosts).values({...row,subject_key:"link",permalink:"http://example.test/",last_seen_at:now})).rejects.toThrow();
   await expect(db.insert(s.insightPosts).values({...row,subject_key:"long",caption:"x".repeat(281),last_seen_at:now})).rejects.toThrow();
+});
+
+it("erases YouTube channel data after 30 days without a read, after 6 without access, and keeps Instagram",async()=>{
+  const workspaceId=randomUUID(), now=new Date("2026-12-25T12:00:00Z");
+  const age=(days:number)=>new Date(now.getTime()-days*86400000);
+  await db.insert(s.workspaces).values({id:workspaceId,name:"Retention",slug:workspaceId});
+  const cases=[
+    {name:"fresh",days:29,state:"ready",status:"active",kept:true},
+    {name:"stale",days:31,state:"ready",status:"active",kept:false},
+    {name:"revoked-recently",days:5,state:"needs_reauth",status:"active",kept:true},
+    {name:"revoked",days:7,state:"needs_reauth",status:"active",kept:false},
+    {name:"channel-revoked",days:7,state:"ready",status:"needs_reauth",kept:false},
+    {name:"instagram",days:100,state:"needs_reauth",status:"needs_reauth",kept:true},
+  ] as const;
+  try {
+    for(const c of cases) {
+      const id=randomUUID(), platform=c.name==="instagram"?"instagram" as const:"youtube" as const;
+      await db.insert(s.channels).values({id,workspace_id:workspaceId,platform,platform_id:c.name,webhook_secret:"test",token_encrypted:"test",status:c.status});
+      await db.insert(s.insightConnections).values({workspace_id:workspaceId,channel_id:id,platform,collection_mode:"on",access_state:c.state,last_success_at:age(c.days)});
+      await db.insert(s.insightPosts).values({workspace_id:workspaceId,channel_id:id,platform,kind:"video",subject_key:c.name,published_at:age(200),last_seen_at:age(c.days)});
+      await db.insert(s.insightObservations).values({workspace_id:workspaceId,channel_id:id,platform,metric_key:"views",level:"account",subject_key:c.name,grain:"snapshot",period:"lifetime",metric_type:"profile_field",window_start:age(c.days+1),window_end:age(c.days),snapshot_day:age(c.days).toISOString().slice(0,10),fetched_at:age(c.days),scalar:"1",response_state:"available",boundary_basis:"read_day_utc",transport:platform,api_version:"v3",definition_version:"test",coverage_basis:"test",query_key:"a".repeat(64)});
+    }
+    expect(await repo.pruneInsights(other,now)).toBe(0);
+    await repo.pruneInsights(workspaceId,now);
+    const kept=cases.filter(c=>c.kept).map(c=>c.name).sort();
+    expect((await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,workspaceId))).map(p=>p.subject_key).sort()).toEqual(kept);
+    expect((await db.select().from(s.insightObservations).where(eq(s.insightObservations.workspace_id,workspaceId))).map(o=>o.subject_key).sort()).toEqual(kept);
+  } finally {await db.delete(s.workspaces).where(eq(s.workspaces.id,workspaceId));}
 });

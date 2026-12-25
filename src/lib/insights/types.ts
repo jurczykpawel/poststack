@@ -72,6 +72,8 @@ export type InsightCredential = {
   accountKey: string;
   revision: string;
   budgetKey: string;
+  /** Set when the stored token is short-lived: returns a usable one, refreshing it if needed. */
+  fresh?: () => Promise<string>;
 };
 
 export type InsightAccess = {
@@ -95,6 +97,8 @@ export type InsightBatch = {
   observations: InsightObservation[];
   /** Posts seen by this read; observations at level `post` belong to one of them. */
   posts?: InsightPost[];
+  /** Where the post list of this account starts, when an account read tells. */
+  postsCursor?: string;
   usage: { percent: number | null; regainAfterSeconds: number | null };
 };
 
@@ -103,7 +107,11 @@ export type InsightPostPage = InsightBatch & { posts: InsightPost[]; cursor: str
 
 export interface InsightPostsCapability {
   catalog(): readonly InsightMetric[];
-  /** One bounded GET. Without metrics the provider's basic post counters are read instead. */
+  /** Provider requests one page costs; 1 when absent. */
+  readonly requests?: number;
+  /** Pages leave some list entries out, so one without posts does not end the list. */
+  readonly sparse?: boolean;
+  /** One bounded page read. Without metrics the provider's basic post counters are read instead. */
   fetch(credential: InsightCredential, cursor: string | null, withMetrics: boolean): Promise<InsightPostPage>;
 }
 

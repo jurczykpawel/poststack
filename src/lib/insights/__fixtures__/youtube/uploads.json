@@ -1,0 +1,12 @@
+{
+  "kind": "youtube#playlistItemListResponse",
+  "etag": "etag0",
+  "nextPageToken": "PAGE2",
+  "items": [
+    { "kind": "youtube#playlistItem", "id": "item1", "contentDetails": { "videoId": "video-public", "videoPublishedAt": "2026-12-20T10:00:00Z" } },
+    { "kind": "youtube#playlistItem", "id": "item2", "contentDetails": { "videoId": "video-unlisted", "videoPublishedAt": "2026-12-19T10:00:00Z" } },
+    { "kind": "youtube#playlistItem", "id": "item3", "contentDetails": { "videoId": "video-private" } },
+    { "kind": "youtube#playlistItem", "id": "item4", "contentDetails": { "videoId": "video-removed", "videoPublishedAt": "2026-12-18T10:00:00Z" } }
+  ],
+  "pageInfo": { "totalResults": 4, "resultsPerPage": 50 }
+}

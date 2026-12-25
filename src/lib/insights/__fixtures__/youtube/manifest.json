@@ -1,0 +1,8 @@
+{
+  "fixtures": [
+    { "file": "channel.json", "provenance": "documentation", "url": "https://developers.google.com/youtube/v3/docs/channels", "readAt": "2026-12-25", "note": "Google publishes the resource representation without example values. Built on it; identifiers and numbers are invented.", "liveVerified": false },
+    { "file": "uploads.json", "provenance": "documentation", "url": "https://developers.google.com/youtube/v3/docs/playlistItems/list", "readAt": "2026-12-25", "note": "Documented response and playlistItem representation with invented values.", "liveVerified": false },
+    { "file": "videos.json", "provenance": "documentation", "url": "https://developers.google.com/youtube/v3/docs/videos", "readAt": "2026-12-25", "note": "Documented representation with invented values. A requested id that is absent stands for a removed video (videos.list omits inaccessible ids).", "liveVerified": false }
+  ],
+  "errorReasons": { "url": "https://developers.google.com/youtube/v3/docs/errors", "readAt": "2026-12-25", "reset": "https://developers.google.com/youtube/v3/determine_quota_cost: daily quotas reset at midnight Pacific Time" }
+}

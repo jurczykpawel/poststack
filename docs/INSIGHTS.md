@@ -1,6 +1,6 @@
 # Account Insights
 
-Account Insights shows the statistics Instagram shares about a professional account, collected into your own database and read from there: the dashboard screen (**Insights**, `/insights`) and the REST API (`/api/v1/channels/{channelId}/insights…`) never call the platform when you open them. Collection runs in the existing worker process.
+Account Insights shows the statistics Instagram shares about a professional account and collects the lifetime totals of a YouTube channel (see [YouTube](#youtube)), collected into your own database and read from there: the dashboard screen (**Insights**, `/insights`) and the REST API (`/api/v1/channels/{channelId}/insights…`) never call the platform when you open them. Collection runs in the existing worker process.
 
 Insights is a **PRO** feature (the `insights` entitlement in the publishing area). One account (channel) is shown at a time; numbers of different accounts are never added together.
 
@@ -10,7 +10,7 @@ Insights is a **PRO** feature (the `insights` entitlement in the publishing area
 | --- | --- |
 | Instagram **account** level, one metric: **Reach** per day | Stories, watch-time metrics |
 | Both Instagram logins (see below) | Audience demographics |
-| Dashboard screen, REST API, local history | Facebook Page insights, YouTube, TikTok, LinkedIn, X |
+| Dashboard screen, REST API, local history | Facebook Page insights, results for a period on YouTube, TikTok, LinkedIn, X |
 | Results of single posts and Reels (REST API only, see below) | A dashboard screen for them |
 
 The Reach request follows the platform's published documentation; confirming it against a real account that has granted the additional permission is still pending, so treat the first numbers on your instance as the check. Connecting Facebook for Instagram does not give you Facebook Page statistics. A metric with the same name on another platform will not necessarily mean the same thing; the catalog the API returns states each metric's definition.
@@ -27,6 +27,23 @@ The Reach request follows the platform's published documentation; confirming it 
 | Instagram Business Login | `graph.instagram.com` | `instagram_business_basic`, `instagram_business_manage_insights` |
 
 A Page-only token cannot read account statistics. Each login keeps its own grant: giving access on one does not grant it on the other, and reconnecting a login re-checks it. See [Meta connections](META_CONNECTIONS.md#instagram-insights-and-the-two-logins) for which app roles and review status you need.
+
+## YouTube
+
+Collected for a connected YouTube channel, through the YouTube Data API v3, as one reading per day of the **total so far**:
+
+| Level | Numbers |
+| --- | --- |
+| Channel | subscribers, views |
+| Video (public and unlisted, with a link; private videos are skipped) | views, likes, comments |
+
+- Both ways of connecting a channel work, and no new Google consent is asked for. If Google refuses the read because the sign-in lacks the access, the status is *Additional access required*: connect the channel again.
+- YouTube rounds the subscriber count down to three significant figures. A hidden subscriber count or hidden likes give no value, not zero.
+- The API does not say which videos are Shorts, so all are listed as videos. Only videos published in the last 90 days are read, newest first, at most 200.
+- No differences, percentages or sums are computed from these numbers, and there are no results for a period.
+- Quota: each list request costs 1 unit of the Google project's daily quota (10,000 by default), shared by every instance using that project. A run takes up to 9 units per channel. When the quota is exhausted, collection resumes after midnight Pacific time.
+- **Removal.** YouTube data of a channel (numbers and videos) is deleted when the last successful read is older than 30 days, and when it is older than 6 days while the channel needs a new sign-in or has been removed. This also applies while collection is off or the licence does not cover Insights. After reconnecting, collection starts again.
+- The dashboard screen does not present YouTube numbers yet.
 
 ## Turn it on
 
@@ -116,7 +133,7 @@ curl -X POST -H "Authorization: Bearer sk_live_…" "$APP_URL/api/v1/channels/$C
 
 Account Insights are stored in your database, per workspace, and nowhere else. They are **not** part of the anonymous usage report (see [PRIVACY](PRIVACY.md)).
 
-- Daily values are kept 400 days; range caches 7 days. Older rows are pruned automatically.
+- Daily values are kept 400 days; range caches 7 days. Older rows are pruned automatically. YouTube data leaves sooner, see [YouTube](#youtube).
 - For each post: its type, publish time, the beginning of the caption (up to 280 characters), its link and the numbers above. A post no longer listed by the platform is removed after 400 days.
 - Turning Insights **off** stops collection and keeps stored data until it expires.
 - If the licence stops covering Insights, collection stops and the screen and API lock; stored data stays untouched and is shown again when the licence returns.
@@ -126,7 +143,7 @@ Account Insights are stored in your database, per workspace, and nowhere else. T
 
 Insights is a capability of the publishing `Provider` pattern, independent of publishing: a channel reports whether its platform supports it and, separately, whether it has access now. Metric semantics (label, unit, aggregation, chart) come from a per-platform catalog; storage, status, API and screen are shared, so another platform adds a connector and a catalog rather than tables.
 
-- Contract and catalog: [`src/lib/insights/types.ts`](../src/lib/insights/types.ts), [`metric-catalog.ts`](../src/lib/insights/metric-catalog.ts), [`instagram/catalog.ts`](../src/lib/insights/instagram/catalog.ts)
+- Contract and catalog: [`src/lib/insights/types.ts`](../src/lib/insights/types.ts), [`metric-catalog.ts`](../src/lib/insights/metric-catalog.ts), [`instagram/catalog.ts`](../src/lib/insights/instagram/catalog.ts), [`youtube/`](../src/lib/insights/youtube)
 - Collection: [`sync.ts`](../src/lib/insights/sync.ts), [`schedule.ts`](../src/lib/insights/schedule.ts); read model: [`service.ts`](../src/lib/insights/service.ts)
 - Consent: [`consent.ts`](../src/lib/insights/consent.ts)
 - API: [`src/server/handlers/v1`](../src/server/handlers/v1) and [`openapi.ts`](../src/lib/api/openapi.ts); screen: [`insights.ts`](../src/server/ui/sections/insights.ts)
