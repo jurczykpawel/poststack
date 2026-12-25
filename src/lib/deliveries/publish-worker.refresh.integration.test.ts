@@ -9,6 +9,13 @@ vi.mock("@/lib/net/safe-fetch", async (importOriginal) => ({
   safeFetch: (url: string, init: RequestInit) => fetch(url, init),
 }));
 
+// Alerts leave through the pinned webhook connector, not globalThis.fetch.
+const { alertPost } = vi.hoisted(() => ({ alertPost: vi.fn(async (_url: string, _init: RequestInit) => new Response()) }));
+vi.mock("@/lib/webhooks/safe-target", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webhooks/safe-target")>()),
+  safeFetchWebhook: alertPost,
+}));
+
 // Pre-publish freshness guard (§5C): an oauth channel whose token is about to expire is refreshed
 // INLINE before the worker publishes. PostStack proved this with a synthetic provider; the trunk's
 // platform column is an enum, so we re-express the invariant against a real refreshable provider
@@ -256,16 +263,6 @@ describe("YouTube pre-publish refresh", () => {
     expect((await delivery(postId)).status).toBe("held");
   });
 
-  it("does not promise a retry after the last attempt", async () => {
-    if (!TEST_DB) return;
-    apps(GOOGLE, DIRECT);
-    stubGoogle(() => new Response("{}", { status: 503 }));
-    const { postId } = await seed();
-    const last = { ...helpers, job: { attempts: 10, max_attempts: 10 } } as unknown as JobHelpers;
-    await expect(processPublish({ postId }, last)).rejects.toThrow("YouTube is temporarily unavailable (503).");
-    expect(await delivery(postId)).toMatchObject({ status: "scheduled", last_error: "YouTube is temporarily unavailable (503)." });
-  });
-
   it("shows why a post is still waiting and clears it once sent", async () => {
     if (!TEST_DB) return;
     apps(GOOGLE, DIRECT);
@@ -300,5 +297,105 @@ describe("YouTube pre-publish refresh", () => {
     await processPublish({ postId }, helpers);
     expect(tokenCalls).toEqual(["panel-id"]);
     expect(uploadAuth).toEqual(["Bearer new"]);
+  });
+});
+
+describe("the job's last attempt fails", () => {
+  const attempt = (attempts: number) => ({ ...helpers, job: { attempts, max_attempts: 10 } }) as unknown as JobHelpers;
+  const alerts = () => alertPost.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
+  const delivery = async (id: string) => (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, id) }))!;
+  const failedEvents = async (id: string) => (await db.query.events.findMany({ where: eq(schema.events.subject_id, id) })).filter(e => e.type === "post.failed");
+
+  beforeEach(() => {
+    alertPost.mockClear();
+    vi.stubEnv("CHANNEL_ALERT_WEBHOOK_URL", "https://hooks.example.com/alert");
+    vi.stubEnv("GOOGLE_CLIENT_ID", "panel-id");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "panel-secret");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  async function seed(tokenExpiresInMs = 60_000) {
+    const [c] = await db.insert(schema.channels).values({
+      workspace_id: WS, platform: "youtube", platform_id: "UCx", connection_mode: "oauth", status: "active",
+      token_encrypted: encryptTokens({ access_token: "old", refresh_token: "R" }),
+      token_expires_at: new Date(Date.now() + tokenExpiresInMs), webhook_secret: "wh",
+    }).returning();
+    const [m] = await db.insert(schema.media).values({ workspace_id: WS, checksum: `z${Math.random()}`, storage_key: "k", url: "https://cdn/x.mp4", kind: "video" }).returning();
+    const [p] = await db.insert(schema.deliveries).values({
+      workspace_id: WS, channel_id: c!.id, format: "video", status: "scheduled",
+      payload: { format: "video", title: "T", media: [{ mediaId: m!.id }] },
+      scheduled_at: sql`now()`, run_at: sql`now()`,
+    }).returning();
+    return p!.id;
+  }
+  async function breakMedia(afterReads = 0) {
+    const service = await import("@/lib/media/service");
+    const read = service.getMedia;
+    let reads = 0;
+    vi.spyOn(service, "getMedia").mockImplementation(async (...args) => {
+      if (reads++ < afterReads) return read(...args);
+      throw new Error("Storage is unavailable");
+    });
+  }
+  async function expectFailedOnce(id: string, reason: string) {
+    expect(await delivery(id)).toMatchObject({ status: "failed", last_error: reason });
+    expect(await failedEvents(id)).toHaveLength(1);
+    expect(alerts()).toEqual([expect.objectContaining({ type: "delivery_failed", detail: reason })]);
+  }
+
+  it.each([
+    ["access renewal", async () => {}, "YouTube is temporarily unavailable (503)."],
+    ["the media check", () => breakMedia(), "Storage is unavailable"],
+    ["reading media for the send", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "new", expires_in: 3600 })));
+      await breakMedia(1);
+    }, "Storage is unavailable"],
+  ])("fails the post once, without promising a retry, after %s", async (_name, arrange, reason) => {
+    if (!TEST_DB) return;
+    await arrange();
+    const id = await seed();
+    await expect(processPublish({ postId: id }, attempt(10))).rejects.toThrow(reason);
+    await processPublish({ postId: id }, attempt(10));
+    await expectFailedOnce(id, reason);
+  });
+
+  it("keeps the post scheduled while another attempt is left", async () => {
+    if (!TEST_DB) return;
+    const id = await seed();
+    await expect(processPublish({ postId: id }, attempt(9))).rejects.toThrow("503");
+    expect(await delivery(id)).toMatchObject({ status: "scheduled", last_error: "YouTube is temporarily unavailable (503). We will try again automatically." });
+    expect(alerts()).toEqual([]);
+  });
+
+  it.each([
+    ["canceled", { status: "canceled" as const }],
+    ["scheduled", { scheduled_at: new Date(Date.now() + 3600_000) }],
+    ["scheduled", { scheduled_at: new Date(Date.now() - 3600_000) }],
+    ["sent", { status: "sent" as const }],
+  ])("leaves a post changed during the attempt as %s", async (status, change) => {
+    if (!TEST_DB) return;
+    const id = await seed();
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await db.update(schema.deliveries).set(change).where(eq(schema.deliveries.id, id));
+      return new Response("{}", { status: 503 });
+    }));
+    await expect(processPublish({ postId: id }, attempt(10))).rejects.toThrow("503");
+    expect((await delivery(id)).status).toBe(status);
+    expect(await failedEvents(id)).toHaveLength(0);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("leaves a send with an unknown result as sending", async () => {
+    if (!TEST_DB) return;
+    const id = await seed(3600_000);
+    const { youtubeProvider } = await import("@/lib/providers/youtube");
+    vi.spyOn(youtubeProvider, "publish").mockRejectedValue(new Error("Connection reset"));
+    await expect(processPublish({ postId: id }, attempt(10))).rejects.toThrow("Connection reset");
+    expect((await delivery(id)).status).toBe("sending");
+    expect(alerts()).toEqual([]);
   });
 });
