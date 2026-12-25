@@ -359,3 +359,156 @@ test.describe("an expired session", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 });
+
+test.describe("history entries after a different account signed in", () => {
+  const TYPED = "typed-by-the-first-account";
+  const run = crypto.randomUUID().slice(0, 8);
+  const emails = [`entry-a-${run}@example.test`, `entry-b-${run}@example.test`];
+  const brands = [`Brand A ${run}`, `Brand B ${run}`];
+  const wsIds: string[] = [];
+  let db: Client;
+  async function signIn(tab: Page, email: string) {
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    await tab.context().clearCookies();
+    expect((await tab.request.post("/api/auth/login", { data: { email, password: "e2e-password-123" } })).status()).toBe(200);
+  }
+  test.beforeAll(async () => {
+    db = new Client({ connectionString: E2E_DATABASE_URL });
+    await db.connect();
+    for (const [i, email] of emails.entries()) {
+      const { rows: [ws] } = await db.query("INSERT INTO workspaces (name, slug) VALUES ($1, $1) RETURNING id", [crypto.randomUUID()]);
+      const { rows: [user] } = await db.query("INSERT INTO users (email, password_hash) SELECT $1, password_hash FROM users WHERE email = 'admin@e2e.test' RETURNING id", [email]);
+      await db.query("INSERT INTO workspace_members (user_id, workspace_id) VALUES ($1, $2)", [user.id, ws.id]);
+      await db.query("INSERT INTO brands (workspace_id, key, name) VALUES ($1, $2, $3)", [ws.id, `entry-${i}`, brands[i]]);
+      wsIds.push(ws.id);
+    }
+  });
+  test.afterAll(async () => {
+    await db.query("DELETE FROM workspaces WHERE id = ANY($1::uuid[])", [wsIds]);
+    await db.query("DELETE FROM users WHERE email = ANY($1)", [emails]);
+    await db.query("DELETE FROM rate_limit_counters WHERE key LIKE 'rl:login:%'");
+    await db.end();
+  });
+  test.beforeEach(async ({ page }) => {
+    // The license belongs to the instance, so its admin sets it.
+    await signIn(page, "admin@e2e.test");
+    await setPro(page.request);
+    await signIn(page, emails[0]);
+  });
+
+  async function switchAccount(page: Page) {
+    const tab = await page.context().newPage();
+    await signIn(tab, emails[1]);
+    await tab.close();
+    await page.bringToFront();
+  }
+  async function back(page: Page, path: RegExp) {
+    await page.goBack();
+    await expect(page).toHaveURL(path);
+    await page.waitForLoadState("networkidle");
+  }
+  const ruleForm = (page: Page) => page.locator('form[hx-post="/rules"]');
+  async function typeRule(page: Page) {
+    await page.goto("/rules");
+    await page.getByText("+ New rule").click();
+    await ruleForm(page).locator('[name="name"]').fill(TYPED);
+    await ruleForm(page).locator('[name="keywords"]').fill("price");
+    await ruleForm(page).locator('textarea[name="text"]').fill(TYPED);
+  }
+  // No control of the page holds text from before.
+  const leftovers = (page: Page) => page.evaluate(typed =>
+    [...document.querySelectorAll<HTMLInputElement>("input, textarea, select")].filter(e => e.value.includes(typed)).map(e => e.name || e.id), TYPED);
+  // "input" keeps Alpine state in step, as typing does.
+  const fillEverything = (page: Page) => page.evaluate(typed => {
+    const fields = document.querySelectorAll<HTMLInputElement>("main :is(input:not([type]), input[type=text], input[type=url], input[type=search], textarea)");
+    for (const field of fields) { field.value = typed; field.dispatchEvent(new Event("input", { bubbles: true })); }
+    return fields.length;
+  }, TYPED);
+
+  for (const width of [1440, 390]) {
+    test(`Back shows an empty rule form (${width}px)`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 844 });
+      await typeRule(page);
+      await page.goto("/content");
+      await switchAccount(page);
+      await back(page, /\/rules$/);
+      await page.getByText("+ New rule").click();
+      for (const field of ['[name="name"]', '[name="keywords"]', 'textarea[name="text"]']) await expect(ruleForm(page).locator(field)).toHaveValue("");
+      expect(await leftovers(page)).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`after-back-${width}.png`), fullPage: true });
+    });
+  }
+
+  test("Back shows an empty Compose with the current account's brands", async ({ page }) => {
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: brands[0], exact: true }).click();
+    await page.getByLabel("Title (internal)").fill(TYPED);
+    const caption = page.getByPlaceholder("Write the caption every channel shares…");
+    await caption.fill(TYPED);
+    await page.goto("/content");
+    await switchAccount(page);
+    await back(page, /\/compose$/);
+    await expect(caption).toHaveValue("");
+    await expect(page.getByLabel("Title (internal)")).toHaveValue("");
+    await expect(page.locator("body")).not.toContainText(brands[0]);
+    expect(await leftovers(page)).toEqual([]);
+  });
+
+  test("Back without another sign-in brings the typed text back", async ({ page }) => {
+    await typeRule(page);
+    await page.goto("/content");
+    await back(page, /\/rules$/);
+    await page.getByText("+ New rule").click();
+    await expect(ruleForm(page).locator('[name="name"]')).toHaveValue(TYPED);
+    await expect(ruleForm(page).locator('textarea[name="text"]')).toHaveValue(TYPED);
+  });
+
+  test("Forward, a reload and an in-page anchor entry load the current account's page", async ({ page }) => {
+    await page.goto("/content");
+    await typeRule(page);
+    await page.evaluate(() => { location.hash = "main"; });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/rules$/);
+    await page.goForward();
+    await page.goto("/content");
+    await switchAccount(page);
+    await back(page, /\/rules(#main)?$/);
+    expect(await leftovers(page)).toEqual([]);
+    await page.reload();
+    expect(await leftovers(page)).toEqual([]);
+    await page.goForward();
+    await page.waitForLoadState("networkidle");
+    expect(await leftovers(page)).toEqual([]);
+  });
+
+  test("an entry added by an in-page swap loads the current account's page", async ({ page }) => {
+    await page.goto("/content");
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", '<a id="swap" href="/content" hx-get="/content?status=draft" hx-target="#main" hx-push-url="true">Drafts</a>');
+      (window as unknown as { htmx: { process(e: Element): void } }).htmx.process(document.querySelector("#swap")!);
+    });
+    await page.locator("#swap").click();
+    await expect(page).toHaveURL(/\/content\?status=draft$/);
+    await page.waitForLoadState("networkidle");
+    expect(await fillEverything(page)).toBeGreaterThan(0);
+    await page.goto("/overview");
+    await switchAccount(page);
+    await back(page, /\/content\?/);
+    expect(await leftovers(page)).toEqual([]);
+  });
+
+  test("the outdated document is dropped before it shows any field", async ({ page }) => {
+    // Each document notes on leaving how many controls it had come to show.
+    await page.addInitScript(() => window.addEventListener("pagehide", () => {
+      sessionStorage.setItem("left", `${sessionStorage.getItem("left") ?? ""}${location.pathname}:${document.querySelectorAll("input, textarea").length};`);
+    }));
+    await typeRule(page);
+    await page.goto("/content");
+    await switchAccount(page);
+    await page.evaluate(() => sessionStorage.removeItem("left"));
+    await back(page, /\/rules$/);
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("left"))).toMatch(/\/rules:0;/);
+    expect(await leftovers(page)).toEqual([]);
+  });
+});

@@ -16,9 +16,31 @@
     url.searchParams.set("ps_account", account());
     return url.pathname + url.search + url.hash;
   }
+  function reload() { window.location.replace(window.location.pathname + window.location.search); }
+  // A history entry remembers who it was shown to. Shown to someone else, the browser would put back
+  // what was typed there, so parsing stops and the page is loaded afresh.
+  var history = window.history;
+  if (history && account()) {
+    if ((history.state?.psAccount || account()) !== account()) {
+      window.stop();
+      // Loading the same address again keeps the entry's state, so the old mark goes first.
+      history.replaceState(null, "");
+      reload();
+    } else {
+      // Keep the mark when htmx or a page rewrites the entry, and put it on in-page anchor entries.
+      ["pushState", "replaceState"].forEach(function (name) {
+        var write = history[name];
+        history[name] = function (state, title, url) { write.call(history, Object.assign({}, state, { psAccount: account() }), title, url); };
+      });
+      var mark = function () { history.replaceState(history.state, ""); };
+      window.addEventListener("hashchange", mark);
+      window.addEventListener("popstate", mark);
+      mark();
+    }
+  }
   var notices = {
     account: ["X-PS-Account-Changed", "Different account signed in", "A different account is now signed in in this browser. Nothing was saved.",
-      "Reload page", function () { window.location.replace(window.location.pathname + window.location.search); }],
+      "Reload page", reload],
     session: ["X-PS-Session-Expired", "Your session has expired", "Nothing was saved. Sign in again in a new tab, then come back and save.",
       "Sign in", function (dialog) { dialog.close(); window.open("/login", "_blank", "noopener"); }],
   };
