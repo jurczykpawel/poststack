@@ -377,3 +377,85 @@ test.describe.serial("insights consumer acceptance", () => {
     }
   });
 });
+
+// ── Posts tab ──────────────────────────────────────────────────────────────────────────────────────
+
+test.describe.serial("insights posts tab", () => {
+  let seeded: InsightsFixture;
+  test.beforeAll(async () => {
+    mkdirSync(SHOTS, { recursive: true });
+    seeded = await seedInsights({ posts: 27 });
+  });
+  test.afterAll(async () => seeded.cleanup());
+  test.beforeEach(async ({ page }) => setPro(page.request));
+
+  const first = (page: Page) => page.locator(".ins-posts tbody tr").first();
+
+  for (const view of STATE_VIEWPORTS) {
+    test(`posts layout ${view.width} ${view.theme}`, async ({ page }) => {
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await gotoOk(page, `/insights?channel=${seeded.channelId}&view=posts`);
+      await setTheme(page, view.theme);
+      await expect(page.locator(".ins-posts tbody tr")).toHaveCount(25);
+      await expectNoHorizontalOverflow(page, view.width);
+      await expectTouchTargets(page);
+      for (const link of await page.locator("#insights-root .ins-tabs a, .ins-posts a, .ins-pages a").all()) {
+        expect((await link.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      }
+      const metrics = first(page).locator("td");
+      const boxes = await metrics.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+      expect(new Set(boxes).size).toBe(view.width < 768 ? 2 : boxes.length);
+      // The table itself must not scroll sideways either.
+      expect(await page.locator(".ins-posts").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: join(SHOTS, `posts-${view.width}-${view.theme}.png`), fullPage: true, animations: "disabled" });
+    });
+  }
+
+  for (const viewport of VIEWPORTS) {
+    test(`posts ${viewport.width}: keyboard opens the tab, sorts, pages and survives back and reload`, async ({ page }) => {
+      const { errors } = watchConsole(page);
+      await page.setViewportSize(viewport);
+      await gotoOk(page, `/insights?channel=${seeded.channelId}`);
+      await tabTo(page, ".ins-tabs a[href*='view=posts']");
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/view=posts/);
+      await expect(page.locator(".ins-tabs a[aria-current=page]")).toHaveText("Posts");
+      await expect(page.locator(".ins-seg")).toHaveCount(0);
+      await expect(first(page)).toContainText("Post 1.");
+
+      await tabTo(page, ".ins-sort button.ps-trigger");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/sort=views/);
+      await expect(first(page)).toContainText("Post 27.");
+
+      await tabTo(page, ".ins-pages a");
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/cursor=/);
+      await expect(page.locator(".ins-posts tbody tr")).toHaveCount(2);
+      await page.goBack();
+      await expect(first(page)).toContainText("Post 27.");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/view=posts.*sort=views|sort=views.*view=posts/);
+      await expect(page.locator("select[name=sort]")).toHaveValue("views");
+      expect(errors, errors.join("\n")).toEqual([]);
+    });
+  }
+
+  test("posts without scripting: tab, sort and next page are plain links and forms", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, storageState: "./e2e/.auth/state.json", viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      await gotoOk(page, `/insights?channel=${seeded.channelId}`);
+      await page.locator(".ins-tabs a", { hasText: "Posts" }).click();
+      await page.locator("select[name=sort]").selectOption("views");
+      await page.locator(".ins-sort button[type=submit]").click();
+      await expect(first(page)).toContainText("Post 27.");
+      await page.locator(".ins-pages a", { hasText: "Next" }).click();
+      await expect(page.locator(".ins-posts tbody tr")).toHaveCount(2);
+    } finally {
+      await context.close();
+    }
+  });
+});

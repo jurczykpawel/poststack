@@ -104,7 +104,7 @@ beforeAll(async () => {
   await licenseInstance("pro");
 });
 beforeEach(async () => {
-  for (const table of [s.insightObservations, s.insightConnections]) await db.delete(table).where(eq(table.workspace_id, WS));
+  for (const table of [s.insightObservations, s.insightPosts, s.insightConnections]) await db.delete(table).where(eq(table.workspace_id, WS));
   await db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where payload->>'workspaceId' = ${WS}`);
   await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.workspace_id, WS));
   fetchSpy = vi.fn(async () => new Response("unavailable", { status: 503 }));
@@ -343,5 +343,188 @@ describe("insights mutations", () => {
     expect(text).toContain('action="/insights/consent"');
     const telegram = await page(`/channels/${TG}`);
     expect(telegram.text).not.toContain("ins-channel-panel");
+  });
+});
+
+describe("insights posts tab", () => {
+  const ref = { workspaceId: WS, channelId: IG };
+  /** `id` doubles as the publish day of September 2026, so newest first is the highest id. */
+  async function seedPosts(entries: Array<{ id: number; caption?: string | null; views?: string }>) {
+    await connect(IG, "facebook", revision);
+    await connection(IG, { access_state: "ready", reason: "none", last_success_at: new Date() });
+    const posts = entries.map(({ id, caption }) => ({ subjectKey: `p${id}`, kind: "reel" as const, publishedAt: new Date(Date.UTC(2026, 8, 1, 0, id)).toISOString(),
+      caption: caption === undefined ? `caption ${id}.` : caption, permalink: `https://www.instagram.com/p/p${id}/` }));
+    const observations = entries.filter((e) => e.views !== undefined).map((e) => observation(day(-1), e.views!, {
+      level: "post", subjectKey: `p${e.id}`, metricKey: "views", grain: "snapshot", period: "lifetime", metricType: "media_lifetime",
+      definitionVersion: "instagram-media-v1", providerDay: null, fetchedAt: "2026-09-20T12:00:00.000Z",
+    }));
+    await service.storeInsightBatch(ref, revision, { usage, posts, observations });
+  }
+  const tab = (query = "", headers: Record<string, string> = {}) => page(`/insights?channel=${IG}&view=posts${query}`, headers);
+  const captions = (text: string) => [...text.matchAll(/caption (\d+)\./g)].map((m) => Number(m[1]));
+  const cell = (label: string, value: string) => new RegExp(`data-label="${label}">${value}</td>`);
+
+  it("offers the tab next to the account screen, which stays the default", async () => {
+    await seedPosts([{ id: 1, views: "3" }]);
+    const account = await page(`/insights?channel=${IG}&range=30`);
+    expect(account.text).toContain("view=posts");
+    expect(account.text).toContain("ins-cards");
+    expect(account.text).not.toContain("caption 1.");
+    const posts = await tab("&range=30");
+    expect(posts.status).toBe(200);
+    expect(posts.text).toContain("caption 1.");
+    expect(posts.text).not.toContain("ins-cards");
+    expect(posts.text).not.toContain('name="range" value="30" aria-pressed');
+    expect(posts.text).not.toContain("dashed line");
+    expect(posts.text).toContain('<input type="hidden" name="view" value="posts"');
+    expect(graphCalls()).toEqual([]);
+  });
+
+  it("shows every catalog metric, a true zero, a dash for a missing number and a safe link", async () => {
+    await seedPosts([{ id: 2, views: "0" }, { id: 1, caption: null, views: "1504" }]);
+    const { text } = await tab();
+    for (const label of ["Views", "Reach", "Likes", "Comments", "Saves", "Shares", "Interactions"]) expect(text).toContain(`<th scope="col">${label}</th>`);
+    expect(text).toMatch(cell("Views", "0"));
+    expect(text).toMatch(cell("Views", "1,504"));
+    expect(text).toMatch(cell("Likes", "—"));
+    expect(text).toContain("No caption");
+    expect(text).toContain("Reel");
+    expect(text).toMatch(/href="https:\/\/www\.instagram\.com\/p\/p2\/" target="_blank" rel="noopener noreferrer"[^>]*>Open on Instagram/);
+    expect(text).toContain("Totals since publishing · updated");
+    expect(text).toContain('datetime="2026-09-20T12:00:00.000Z"');
+    expect(text).toContain("Meta may update these numbers for up to 48 hours");
+  });
+
+  it("renders a caption as text and links only to https addresses", async () => {
+    await seedPosts([{ id: 1, caption: '<img src=x onerror="alert(1)">' }]);
+    const { text } = await tab();
+    expect(text).toContain("&lt;img src=x");
+    expect(text).not.toContain("<img src=x");
+    const { postsList } = await import("./insights-posts");
+    for (const permalink of ["http://example.test/p/1", "javascript:alert(1)", "not a link", null]) {
+      const markup = String(postsList({ catalog: [], sort: "published", nextCursor: null, posts: [{ id: "1", kind: "image", publishedAt: "2026-09-01T00:00:00.000Z",
+        caption: "x", permalink, metrics: {}, updatedAt: null, lastSeenAt: "2026-09-02T00:00:00.000Z" }] }, "Instagram"));
+      expect(markup).not.toContain("Open on");
+    }
+  });
+
+  it("sorts by a metric and pages with the same order", async () => {
+    await seedPosts(Array.from({ length: 27 }, (_, i) => ({ id: i + 1, views: String(27 - i) })));
+    const newest = await tab();
+    expect(captions(newest.text)).toEqual(Array.from({ length: 25 }, (_, i) => 27 - i));
+    expect(newest.text).not.toContain("Back to first page");
+    const sorted = await tab("&sort=views");
+    expect(captions(sorted.text)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
+    expect(sorted.text).toMatch(/<option value="views" selected/);
+    const next = /href="([^"]*cursor=[^"]*)"/.exec(sorted.text)![1].replaceAll("&amp;", "&");
+    expect(next).toContain("sort=views");
+    const second = await page(next);
+    expect(captions(second.text)).toEqual([26, 27]);
+    expect(second.text).toContain("Back to first page");
+    expect(second.text).not.toContain(">Next<");
+    // Changing channel or brand starts from the first page in the default order.
+    expect(second.text).not.toMatch(/type="hidden" name="(sort|cursor)"/);
+  });
+
+  it("falls back to the first default page for a broken cursor or sort", async () => {
+    await seedPosts([{ id: 2, views: "1" }, { id: 1, views: "9" }]);
+    const ancient = Buffer.from(JSON.stringify(["published", "0000-01-01T00:00:00.000Z", "p1"])).toString("base64url");
+    for (const query of ["&cursor=broken", "&sort=nope", "&sort=views&cursor=broken", `&cursor=${ancient}`, `&cursor=${"a".repeat(3000)}`]) {
+      const res = await tab(query);
+      expect(res.status, query).toBe(200);
+      expect(captions(res.text), query).toEqual([2, 1]);
+      expect(res.text, query).not.toContain("Back to first page");
+    }
+  });
+
+  it("never lists another workspace's posts", async () => {
+    await seedPosts([{ id: 1 }]);
+    await db.insert(s.insightPosts).values({ workspace_id: OTHER_WS, channel_id: FOREIGN, platform: "instagram", subject_key: "foreign", kind: "image",
+      published_at: new Date(), caption: "foreign caption", last_seen_at: new Date() });
+    expect((await tab()).text).not.toContain("foreign caption");
+    const foreign = await page(`/insights?channel=${FOREIGN}&view=posts`);
+    expect(foreign.text).toContain("This channel is not available");
+    expect(foreign.text).not.toContain("foreign caption");
+  });
+
+  it("locks the tab on FREE without showing stored posts", async () => {
+    await seedPosts([{ id: 1 }]);
+    await gate.clearLicense();
+    const { text } = await tab();
+    expect(text).toContain("Upgrade to PRO");
+    expect(text).not.toContain("caption 1.");
+  });
+
+  it("shows the account screen for a channel without post results", async () => {
+    await connect(YT, "test", "test-revision");
+    await connection(YT, { access_state: "ready", reason: "none" });
+    const { status, text } = await page(`/insights?channel=${YT}&view=posts`);
+    expect(status).toBe(200);
+    expect(text).toContain("ins-cards");
+    expect(text).not.toContain("view=posts");
+    expect(text).not.toContain('name="view"');
+  });
+
+  it("explains an empty list and keeps the tab across refresh and collection forms", async () => {
+    await seedPosts([]);
+    const { text } = await tab();
+    expect(text).toContain("Posts from the last 90 days appear after the next collection");
+    const off = await post("/insights/collection", { channel: IG, mode: "off", view: "posts" });
+    expect(off.headers.get("location")).toBe(`/insights?channel=${IG}&range=7&view=posts`);
+  });
+
+  it("keeps collected posts visible while collection is off or access is missing", async () => {
+    await seedPosts([{ id: 1 }]);
+    await connection(IG, { access_state: "missing_permission", reason: "permission_required" });
+    const missing = await tab();
+    expect(missing.text).toContain("Insights needs additional access");
+    expect(missing.text).toContain("caption 1.");
+    await service.setCollectionMode(ref, "off");
+    const off = await tab();
+    expect(off.text).toContain("Previously collected data is shown below");
+    expect(off.text).toContain("caption 1.");
+  });
+});
+
+describe("insights reach card before the newest reading arrives", () => {
+  /** The platform's stored unique total for provider days [from, to), as offsets from today. */
+  const total = (from: number, to: number, value: string) => observation(day(from), value, {
+    grain: "range", metricType: "total_value", windowStart: dayStart(day(from)), windowEnd: dayStart(day(to)), providerDay: null,
+  });
+  const reachCard = async (totals: InsightObservation[], range = 7) => {
+    await connect(IG, "facebook", revision);
+    await connection(IG, { access_state: "ready", reason: "none", last_success_at: new Date() });
+    await service.storeInsightBatch({ workspaceId: WS, channelId: IG }, revision, { usage, observations: totals });
+    const { text } = await page(`/insights?channel=${IG}&range=${range}`);
+    return /<button type="submit" class="ins-card"[\s\S]*?<\/button>/.exec(text)![0];
+  };
+  const parts = (offset: number) => {
+    const at = new Date(`${day(offset)}T00:00:00Z`);
+    return { day: String(at.getUTCDate()), month: at.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) };
+  };
+
+  it("shows the last full period with its dates and no percentage", async () => {
+    const card = await reachCard([total(-8, -1, "4210"), total(-15, -8, "1000")]);
+    expect(card).toMatch(/class="ins-card-v">4,210</);
+    const first = parts(-8), last = parts(-2);
+    expect(card).toMatch(new RegExp(`class="ins-card-d">${first.day}\\b[^<]*–[^<]*\\b${last.day} ${last.month}<`));
+    expect(card).not.toContain("%");
+    expect(card).not.toContain("Total not available");
+  });
+
+  it("does the same for 30 days", async () => {
+    expect(await reachCard([total(-31, -1, "9000")], 30)).toMatch(/class="ins-card-v">9,000</);
+  });
+
+  it("prefers the current period when its total is there", async () => {
+    const card = await reachCard([total(-7, 0, "55"), total(-8, -1, "4210")]);
+    expect(card).toMatch(/class="ins-card-v">55</);
+    expect(card).not.toContain("4,210");
+  });
+
+  it("keeps the dash when the newest total is two days behind", async () => {
+    const card = await reachCard([total(-9, -2, "4210")]);
+    expect(card).toMatch(/class="ins-card-v">—</);
+    expect(card).toContain("Total not available for unique metrics");
   });
 });

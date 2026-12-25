@@ -1969,6 +1969,20 @@ button.ins-card:hover { border-color: var(--border-strong); }
 .ins-table th:first-child { text-align: left; }
 .ins-table thead th { color: var(--text-3); font-weight: 500; }
 .ins-table tbody th { font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.ins-tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.ins-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 88px; padding: 0 14px; color: var(--text-2); text-decoration: none; border-bottom: 2px solid transparent; }
+.ins-tab[aria-current="page"] { color: var(--text-1); font-weight: 600; border-bottom-color: var(--accent); }
+.ins-sort { margin-bottom: 10px; }
+.ins-posts { overflow-x: auto; margin-bottom: 12px; }
+.ins-posts table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ins-posts th, .ins-posts td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; font-variant-numeric: tabular-nums; }
+.ins-posts thead th { color: var(--text-3); font-weight: 500; }
+.ins-posts th:first-child { text-align: left; font-weight: 400; min-width: 200px; }
+.ins-post-meta { display: block; color: var(--text-3); font-size: 12px; }
+.ins-post-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-1); }
+.ins-post-link { display: inline-flex; align-items: center; min-height: 44px; }
+.ins-pages { display: flex; gap: 8px; flex-wrap: wrap; }
+.ins-pages .btn { min-height: 44px; display: inline-flex; align-items: center; }
 .ins-lock { max-width: 38rem; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ins-lock p { flex-basis: 100%; margin: 0 0 4px; }
 @media (max-width: 767.98px) {
@@ -1998,3 +2012,13 @@ button.ins-card:hover { border-color: var(--border-strong); }
   .ins-line, .ins-prov { stroke-width: 2; }
 }
 @media (min-width: 1200px) { .ins-tl text { font-size: 8.5px; } }
+@media (max-width: 767.98px) {
+  .ins-tab { flex: 1 1 0; }
+  /* The global table-to-cards rules do the transform; here the numbers share a row in pairs. */
+  .ins-posts { overflow-x: visible; }
+  .ins-posts th:first-child { display: block; min-width: 0; }
+  .ins-posts tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; padding: 12px 14px; }
+  .ins-posts th:first-child { grid-column: 1 / -1; border: 0; padding: 0 0 6px; }
+  .ins-posts tbody td[data-label] { gap: 8px; min-height: 0; padding: 5px 0; border: 0; }
+  .ins-posts tbody td[data-label]::before { flex: 0 1 auto; }
+}

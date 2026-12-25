@@ -131,7 +131,7 @@ function decodePostCursor(token: string, sort: string): NonNullable<repository.P
   try { parts = token.length <= 1024 ? JSON.parse(Buffer.from(token, "base64url").toString("utf8")) : null; } catch { parts = null; }
   const [from, value, subjectKey] = Array.isArray(parts) && parts.length === 3 ? parts as unknown[] : [];
   const valid = sort === "published"
-    ? typeof value === "string" && /^\d{4}-/.test(value) && Number.isFinite(Date.parse(value)) && isoTime(value) === value
+    ? typeof value === "string" && /^(?!0000)\d{4}-/.test(value) && Number.isFinite(Date.parse(value)) && isoTime(value) === value
     : value === null || (typeof value === "string" && value.length <= 512 && isDecimal(value));
   if (from !== sort || !valid || typeof subjectKey !== "string" || !subjectKey || subjectKey.length > 255 || subjectKey.includes("\0")) throw invalidRange("Invalid cursor");
   return { value: value as string | null, subjectKey };

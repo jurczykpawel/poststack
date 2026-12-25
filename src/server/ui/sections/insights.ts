@@ -10,11 +10,13 @@ import { getInsightStatus, type AccountReport, type InsightStatus } from "@/lib/
 import type { ChannelRef } from "@/lib/insights/types";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { platform as platformEnum, type Platform } from "@/db/schema";
+import { PLATFORM_LABELS } from "../components/platform";
 import * as insightsApi from "@/server/handlers/v1/channels/[channelId]/insights/route";
 import * as refreshApi from "@/server/handlers/v1/channels/[channelId]/insights/refresh/route";
 import { localTime } from "../components/format";
 import { dashboardDoc } from "../layout";
-import { formatMetricValue, insightsChart } from "./insights-chart";
+import { formatMetricValue, insightsChart, reportDays } from "./insights-chart";
+import { postsView, screenLink } from "./insights-posts";
 import { INSIGHT_RANGES, insightPlatforms, insightsHref, loadInsightsPage, readInsightsQuery, type InsightChannelOption, type InsightsQuery } from "./insights-data";
 
 type Html = ReturnType<typeof html>;
@@ -35,7 +37,8 @@ const NOTICES: Record<string, { tone: "err" | "ok" | "info"; text: string }> = {
 };
 
 const hxNav = html`hx-get="${PATH}" hx-target="#insights-root" hx-swap="outerHTML" hx-push-url="true"`;
-const hidden = (q: InsightsQuery, omit: Array<keyof InsightsQuery> = []) => (["brand", "channel", "range", "metric"] as const)
+// Sort and cursor are never carried: every form starts the post list from the default first page.
+const hidden = (q: InsightsQuery, omit: Array<keyof InsightsQuery> = []) => (["brand", "channel", "range", "metric", "view"] as const)
   .filter((k) => !omit.includes(k) && q[k] !== "")
   .map((k) => html`<input type="hidden" name="${k}" value="${String(q[k])}" />`);
 
@@ -55,11 +58,10 @@ export function workerDelayed(status: InsightStatus, now = Date.now()): boolean 
 }
 
 /** The access/collection state as one message with its action; null when data can be shown as is. */
-function accessState(status: InsightStatus, report: Report, channel: InsightChannelOption, q: InsightsQuery): Html | null {
+function accessState(status: InsightStatus, report: Report, retained: boolean, channel: InsightChannelOption, q: InsightsQuery): Html | null {
   const id = status.channelId;
   if (status.collectionMode === "off") {
     const metrics = report.catalog.filter((m) => m.active).map((m) => m.label).join(", ");
-    const retained = report.series.length > 0;
     return stateCard("info", t("insights.off.title", { channel: channel.label.split(" · ").slice(1).join(" · ") || channel.label }),
       html`${t("insights.off.body", { metrics })} ${t("insights.off.note")}${retained ? html`<br />${t("insights.off.retained")}` : ""}`,
       html`<form method="post" action="${PATH}/collection" hx-post="${PATH}/collection" hx-target="#insights-root" hx-swap="outerHTML">
@@ -73,7 +75,7 @@ function accessState(status: InsightStatus, report: Report, channel: InsightChan
     const missing = status.missingPermissions.length ? html`<ul class="ins-perms">${status.missingPermissions.map((p) => html`<li><code>${p}</code></li>`)}</ul>` : "";
     return stateCard("warn", t("insights.permission.title"), html`${t("insights.permission.body")} ${t("insights.permission.declined")}${missing}`, consentForm(id, "Grant Insights access"));
   }
-  if (status.displayStatus === "checking" && !report.series.length && !status.lastSuccessfulSyncAt && !workerDelayed(status)) return stateCard("info", t("insights.checking.title"), t("insights.checking.body"));
+  if (status.displayStatus === "checking" && !retained && !status.lastSuccessfulSyncAt && !workerDelayed(status)) return stateCard("info", t("insights.checking.title"), t("insights.checking.body"));
   return null;
 }
 
@@ -98,11 +100,20 @@ function comparisonText(percent: string, range: number): Html {
   return html`<span class="ins-card-d ins-${tone}">${n > 0 ? "+" : ""}${n}% vs previous ${range} days</span>`;
 }
 
-function card(metric: ReportMetric, report: Report, q: InsightsQuery, selected: string): Html {
+/** "17–23 Dec": the provider days a report covers. */
+function periodLabel(report: Report): string {
+  const days = reportDays(report);
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" })
+    .formatRange(new Date(`${days[0]}T00:00:00Z`), new Date(`${days[days.length - 1]}T00:00:00Z`));
+}
+
+function card(metric: ReportMetric, report: Report, earlier: Report | null, q: InsightsQuery, selected: string): Html {
   const summary = report.summary.find((s) => s.metricKey === metric.key);
-  const value = summary?.value ?? null;
+  const fallback = summary?.value == null ? earlier?.summary.find((s) => s.metricKey === metric.key)?.value ?? null : null;
+  const value = summary?.value ?? fallback;
   let note: Html;
-  if (value === null) note = html`<span class="ins-card-d">${summary?.reason === "unique_range_unavailable" ? t("insights.uniqueTotal") : t("insights.incomplete")}</span>`;
+  if (fallback !== null) note = html`<span class="ins-card-d">${periodLabel(earlier!)}</span>`;
+  else if (value === null) note = html`<span class="ins-card-d">${summary?.reason === "unique_range_unavailable" ? t("insights.uniqueTotal") : t("insights.incomplete")}</span>`;
   else if (summary?.comparisonPercent) note = comparisonText(summary.comparisonPercent, q.range);
   else if (metric.aggregation === "latest_snapshot") note = html`<span class="ins-card-d">Latest reading</span>`;
   else note = html`<span class="ins-card-d">${t("insights.noComparison")}</span>`;
@@ -113,14 +124,14 @@ function card(metric: ReportMetric, report: Report, q: InsightsQuery, selected: 
     <button type="submit" class="ins-card" name="metric" value="${metric.key}" aria-pressed="${metric.key === selected ? "true" : "false"}">${body}</button></form>`;
 }
 
-function dataView(report: Report, q: InsightsQuery, isInstagram: boolean): Html {
+function dataView(report: Report, earlier: Report | null, q: InsightsQuery, isInstagram: boolean): Html {
   const cards = report.catalog.filter((m) => m.active && m.cardOrder !== null).sort((a, b) => a.cardOrder! - b.cardOrder!);
   const chartable = cards.filter((m) => m.chartable);
   const metric = chartable.find((m) => m.key === q.metric) ?? chartable[0];
   const inactive = report.catalog.filter((m) => !m.active).map((m) => m.label);
   const hasRows = report.series.some((o) => o.value !== null);
   return html`${hasRows ? "" : stateCard("info", t("insights.empty.title"), t("insights.empty.body"))}
-    <div class="ins-cards">${cards.map((m) => card(m, report, q, metric?.key ?? ""))}</div>
+    <div class="ins-cards">${cards.map((m) => card(m, report, earlier, q, metric?.key ?? ""))}</div>
     ${inactive.length ? html`<p class="ins-note">${t("insights.inactive", { metrics: inactive.join(", ") })}</p>` : ""}
     ${metric ? html`<section class="panel ins-panel">
       <h3>${metric.label} per day</h3>
@@ -130,18 +141,20 @@ function dataView(report: Report, q: InsightsQuery, isInstagram: boolean): Html 
     </section>` : ""}`;
 }
 
-function syncLine(status: InsightStatus | null, extra: Html | string = ""): Html {
+function syncLine(status: InsightStatus | null, view: InsightsQuery["view"], extra: Html | string = ""): Html {
   const last = status?.lastSuccessfulSyncAt ? html`Last sync: ${localTime(new Date(status.lastSuccessfulSyncAt))}` : t("insights.sync.never");
-  return html`<div class="ins-meta" id="insights-sync"><span><span class="ins-live${status?.displayStatus === "connected" ? " ins-live-ok" : ""}" aria-hidden="true"></span>${last}</span><span>${t("insights.sync.provisional")}</span>${extra}</div>`;
+  return html`<div class="ins-meta" id="insights-sync"><span><span class="ins-live${status?.displayStatus === "connected" ? " ins-live-ok" : ""}" aria-hidden="true"></span>${last}</span>${view === "posts" ? "" : html`<span>${t("insights.sync.provisional")}</span>`}${extra}</div>`;
 }
 
-const pollBlock = (channelId: string, since: string, n: number) =>
-  html`<span class="ins-poll" hx-get="${PATH}/status?channel=${channelId}&since=${encodeURIComponent(since)}&n=${n}" hx-trigger="load delay:5s" hx-target="#insights-sync" hx-swap="outerHTML">${t("insights.refresh.queued")}</span>`;
+const pollBlock = (channelId: string, view: InsightsQuery["view"], since: string, n: number) =>
+  html`<span class="ins-poll" hx-get="${PATH}/status?channel=${channelId}${view ? `&view=${view}` : ""}&since=${encodeURIComponent(since)}&n=${n}" hx-trigger="load delay:5s" hx-target="#insights-sync" hx-swap="outerHTML">${t("insights.refresh.queued")}</span>`;
+
+const getForm = (cls: string, keep: Html[], control: Html, trigger = "") =>
+  html`<form class="${cls}" method="get" action="${PATH}" ${hxNav} ${trigger ? html`hx-trigger="${trigger}"` : ""}>${keep}${control}</form>`;
 
 /** Brand, channel and range each submit their own GET form, so changing one keeps the rest of the URL state. */
 function filters(channels: InsightChannelOption[], q: InsightsQuery, brands: Array<{ key: string; name: string }>, selectedId: string | null): Html {
-  const form = (cls: string, keep: Html[], control: Html, trigger = "") =>
-    html`<form class="${cls}" method="get" action="${PATH}" ${hxNav} ${trigger ? html`hx-trigger="${trigger}"` : ""}>${keep}${control}</form>`;
+  const form = getForm;
   const current = { ...q, channel: selectedId ?? "" };
   const brand = brands.length > 1 ? form("ins-field", hidden(current, ["brand", "channel"]), html`<label><span class="sr-only">Brand</span>
     <select class="input" name="brand" aria-label="Brand"><option value="">All brands</option>${brands.map((b) => html`<option value="${b.key}" ${q.brand === b.key ? "selected" : ""}>${b.name}</option>`)}</select>
@@ -150,7 +163,8 @@ function filters(channels: InsightChannelOption[], q: InsightsQuery, brands: Arr
     <select class="input" name="channel" aria-label="Channel">${selectedId ? "" : html`<option value="" selected disabled>Choose a channel</option>`}
       ${channels.map((c) => html`<option value="${c.id}" ${c.id === selectedId ? "selected" : ""}>${c.label}</option>`)}</select>
     </label><noscript><button type="submit" class="btn btn-secondary">Show</button></noscript>`, "change, submit");
-  const range = html`<div class="ins-seg" role="group" aria-label="Range">${INSIGHT_RANGES.map((r) => form("", hidden(current, ["range"]),
+  // Post numbers are totals since publishing, so the range does not apply to them.
+  const range = q.view === "posts" ? "" : html`<div class="ins-seg" role="group" aria-label="Range">${INSIGHT_RANGES.map((r) => form("", hidden(current, ["range"]),
     html`<button type="submit" name="range" value="${String(r)}" aria-pressed="${q.range === r ? "true" : "false"}">${r} days</button>`))}</div>`;
   return html`<div class="ins-filters">${brand}${channel}${range}</div>`;
 }
@@ -162,7 +176,7 @@ function notice(code: string): Html | string {
 
 /** The swappable page body (#insights-root). */
 function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands: Array<{ key: string; name: string }>, noticeCode: string): Html {
-  const { channels, selected, report } = data;
+  const { channels, selected, report, hasPosts, posts, earlier } = data;
   const channel = selected ? channels.find((c) => c.id === selected.channelId) : undefined;
   // Every form below carries the channel actually shown, also when the URL relied on the default.
   const q = channel ? { ...data.query, channel: channel.id } : data.query;
@@ -178,9 +192,17 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
   } else if (!channel || !report || !status) {
     body = html`${filters(channels, q, brands, null)}${stateCard("info", t("insights.missing.title"), t("insights.missing.body"))}`;
   } else {
-    const access = accessState(status, report, channel, q);
-    const showData = !access || (status.collectionMode === "off" && report.series.length > 0) || status.displayStatus === "additional_access_required" && report.series.length > 0;
-    body = html`${filters(channels, q, brands, channel.id)}${syncLine(status)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${dataView(report, q, channel.platform === "instagram")}`}`;
+    const hasData = posts ? posts.posts.length > 0 : report.series.length > 0;
+    const access = accessState(status, report, hasData, channel, q);
+    const showData = !access || (status.collectionMode === "off" && hasData) || status.displayStatus === "additional_access_required" && hasData;
+    const tab = (view: InsightsQuery["view"], label: string) => screenLink({ ...q, view, sort: "", cursor: "" }, label, "ins-tab", q.view === view);
+    const tabs = hasPosts ? html`<nav class="ins-tabs" aria-label="Insights views">${tab("", "Account")}${tab("posts", "Posts")}</nav>` : "";
+    const platform = PLATFORM_LABELS[channel.platform] ?? channel.platform;
+    const view = () => posts
+      ? postsView(posts, q, platform, channel.platform === "instagram" ? "Meta" : platform,
+        (control) => getForm("ins-field ins-sort", hidden(q), control, "change, submit"))
+      : dataView(report, earlier, q, channel.platform === "instagram");
+    body = html`${filters(channels, q, brands, channel.id)}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
   }
   return html`<div class="page ins-page" id="insights-root">${head}${notice(noticeCode)}${body}</div>`;
 }
@@ -285,14 +307,14 @@ export function registerInsights(app: Hono, requireAuth: MiddlewareHandler): voi
     if (!fragmentRequest(c)) return c.redirect(backHref(q, res.status === 202 ? "refresh_queued" : "refresh_later"), 303);
     if (res.status === 202) {
       const status = await getInsightStatus(ref);
-      return c.html(syncLine(status, pollBlock(q.channel, status.lastSuccessfulSyncAt ?? "", 1)));
+      return c.html(syncLine(status, q.view, pollBlock(q.channel, q.view, status.lastSuccessfulSyncAt ?? "", 1)));
     }
     if (res.status === 429) {
       const body = (await res.json()) as { error?: { details?: { next_retry_at?: string } } };
       const nextAt = body.error?.details?.next_retry_at;
       const status = await getInsightStatus(ref);
       const [before, after] = t("insights.refresh.later", { at: "\u0000" }).split("\u0000");
-      return c.html(syncLine(status, nextAt ? html`<span class="ins-poll">${before}${localTime(new Date(nextAt))}${after}</span>` : ""));
+      return c.html(syncLine(status, q.view, nextAt ? html`<span class="ins-poll">${before}${localTime(new Date(nextAt))}${after}</span>` : ""));
     }
     return c.html(html`<div class="notice notice-err" role="alert" id="insights-sync">${await errorMessage(res, "Refresh is not available for this channel.")}</div>`);
   });
@@ -310,10 +332,10 @@ export function registerInsights(app: Hono, requireAuth: MiddlewareHandler): voi
     if (status.status !== 204) return c.html(html`<div class="ins-meta" id="insights-sync">${await errorMessage(status, "Status is not available.")}</div>`);
     const current = await getInsightStatus({ workspaceId: a.workspaceId, channelId: q.channel });
     if (current.lastSuccessfulSyncAt && current.lastSuccessfulSyncAt !== since) {
-      return c.html(syncLine(current, html`<span class="ins-poll">${t("insights.refresh.done")} <a href="${insightsHref({ channel: q.channel })}">Show new data</a></span>`));
+      return c.html(syncLine(current, q.view, html`<span class="ins-poll">${t("insights.refresh.done")} <a href="${insightsHref({ channel: q.channel, view: q.view })}">Show new data</a></span>`));
     }
-    if (n >= POLL_LIMIT) return c.html(syncLine(current, html`<span class="ins-poll">${t("insights.refresh.waiting")}</span>`));
-    return c.html(syncLine(current, pollBlock(q.channel, since, n + 1)));
+    if (n >= POLL_LIMIT) return c.html(syncLine(current, q.view, html`<span class="ins-poll">${t("insights.refresh.waiting")}</span>`));
+    return c.html(syncLine(current, q.view, pollBlock(q.channel, q.view, since, n + 1)));
   });
 
   // Start the platform consent for this channel (the transport is chosen from its stored credentials).
