@@ -145,7 +145,7 @@ export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
       const result = await response.json();
       if (result.error) throw new ApiError(result.error.code, result.error.message, response.status, result.error.details);
       if (action === "models") return c.html(modelList(result.data.models, result.data, f.all === "1"));
-      if (action === "test") return c.html(result.data.ok ? notice("ok", "Test passed") : notice("err", `Test failed: ${result.data.error.code}`));
+      if (action === "test") return c.html(result.data.ok ? notice("ok", "Test passed") : notice("err", `Test failed: ${result.data.error.message}`));
       if (action === "save") listChanged(c);
       return c.html(await renderProviderList(scope));
     } catch (e) {
@@ -164,6 +164,6 @@ export function registerAiProvider(app: Hono, guard: MiddlewareHandler): void {
     const response = await providerOperation(new Request(c.req.url, { method: "POST", headers: c.req.raw.headers, body: "{}" }), action, c.req.param("id"));
     const result = await response.json();
     if (action === "remove" && !result.error) listChanged(c);
-    return c.html(await renderProviderList(scope, undefined, result.error?.message ?? (action === "test" ? result.data.ok ? "Test passed" : `Test failed: ${result.data.error.code}` : "Provider removed")));
+    return c.html(await renderProviderList(scope, undefined, result.error?.message ?? (action === "test" ? result.data.ok ? "Test passed" : `Test failed: ${result.data.error.message}` : "Provider removed")));
   });
 }

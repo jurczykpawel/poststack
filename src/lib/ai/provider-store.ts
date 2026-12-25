@@ -7,8 +7,9 @@ import { decryptString, encryptString } from "../crypto";
 import { ApiError } from "../api/response";
 import { configField } from "../settings/registry";
 import { invalidateConfigCache } from "../settings/config";
-import { AI_PROVIDER_IDS, baseUrlError, modelIdError, resolveBaseUrl, type ProviderCall } from "./providers";
-import { listModels, testConnection } from "./models";
+import { AI_PROVIDER_IDS, baseUrlError, hostOf, modelIdError, resolveBaseUrl, type ProviderCall } from "./providers";
+import { listModels, testConnection, AiError } from "./models";
+import { aiErrorMessage } from "./settings";
 
 export const providerInput = z.object({
   provider: z.enum(AI_PROVIDER_IDS).optional(),
@@ -71,12 +72,18 @@ export async function removeProvider(scope: ProviderScope, id: string) {
   });
 }
 export async function probeProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
-  const result = await testConnection(await providerAccess(scope, input, id));
+  const access = await providerAccess(scope, input, id);
+  const result = await testConnection(access);
+  if (!result.ok) result.error.message = aiErrorMessage(result.error.code, hostOf(access.baseUrl), result.error.http_status);
   if (id) await db.update(aiProviders).set({ last_test_status: result.ok ? "ok" : result.error.code === "no_models_endpoint" ? "bad_response" : result.error.code, last_test_at: new Date() }).where(and(where(scope), eq(aiProviders.id, id)));
   return result;
 }
 export async function providerModels(scope: ProviderScope, input: ProviderInput, id?: string, options: { refresh?: boolean; all?: boolean } = {}) {
-  return listModels(await providerAccess(scope, { ...input, model: input.model ?? "model-list" }, id), options);
+  const access = await providerAccess(scope, { ...input, model: input.model ?? "model-list" }, id);
+  return listModels(access, options).catch((e) => {
+    if (e instanceof AiError) e.message = aiErrorMessage(e.code, hostOf(access.baseUrl), e.httpStatus);
+    throw e;
+  });
 }
 async function prepareProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
   const access = await providerAccess(scope, input, id);

@@ -41,7 +41,7 @@ export async function providerOperation(request: Request, action: "list" | "save
         return ok(saved, undefined, id ? 200 : 201);
       }
       try { return ok(action === "test" ? await probeProvider(scope, candidate, id ?? bodyId) : await providerModels(scope, candidate, bodyId, { refresh, all })); }
-      catch (e) { if (e instanceof AiError) return err(e.code, "Provider request failed", 422); throw e; }
+      catch (e) { if (e instanceof AiError) return err(e.code, e.message, 422); throw e; }
     }
   }
   await recordAudit({ workspaceId: auth.workspaceId, actor: actorFromAuth(auth), action: AuditAction.AiSettingsUpdated, metadata: { operation: action } });

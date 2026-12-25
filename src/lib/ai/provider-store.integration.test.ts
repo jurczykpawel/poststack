@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, beforeEach, expect, it } from "vitest";
+import { beforeAll, afterAll, beforeEach, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { eq, isNull } from "drizzle-orm";
@@ -35,7 +35,7 @@ beforeAll(async () => {
     let raw = ""; req.on("data", b => { raw += b; }); req.on("end", () => {
       const body = raw ? JSON.parse(raw) : {};
       seen.push({ model: body.model ?? "", path: req.url! }); res.setHeader("content-type", "application/json");
-      if (req.url?.endsWith("/messages") ? req.headers["x-api-key"] !== KEY : req.headers.authorization !== `Bearer ${KEY}`) { res.statusCode = 401; return res.end("{}"); }
+      if (req.url?.endsWith("/messages") ? req.headers["x-api-key"] !== KEY : req.headers.authorization !== `Bearer ${KEY}`) { res.statusCode = 401; return res.end(JSON.stringify({ error: { message: "raw-provider-answer" } })); }
       const status = /^http-(\d+)/.exec(body.model ?? "");
       if (status) { res.statusCode = Number(status[1]); return res.end(JSON.stringify({ error: { code: res.statusCode === 429 ? "insufficient_quota" : "invalid_request" } })); }
       if (body.model === "empty") return res.end(JSON.stringify({ choices: [] }));
@@ -159,4 +159,32 @@ it("tests a saved provider without a request body", async () => {
   const saved = (await add()).body.data;
   const response = await request("POST", `/${saved.id}/test`);
   expect(response.status).toBe(200); expect(response.body.data.ok).toBe(true);
+});
+const WRONG = "sk-wrong-0000000000000000000000000000";
+const BAD_KEY = "The API key is invalid or has no access. Check that you copied all of it.";
+const form = async (path: string, body: unknown) => (await app.request(`/settings/ai/providers/${path}`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) })).text();
+it("says in words why the model list and the connection test failed", async () => {
+  const logs = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level));
+  const wrong = { provider: "custom", base_url: base, model: "good", api_key: WRONG };
+  const list = await request("POST", "/models", wrong);
+  expect(list.status).toBe(422);
+  expect(list.body.error).toEqual({ code: "invalid_key", message: BAD_KEY });
+  const test = await request("POST", "/test", wrong);
+  expect(test.status).toBe(200);
+  expect(test.body.data).toEqual({ ok: false, error: { code: "invalid_key", http_status: 401, message: BAD_KEY } });
+  const shown = [await form("models", wrong), await form("test", wrong)];
+  expect(shown[0]).toContain(BAD_KEY);
+  expect(shown[1]).toContain(`Test failed: ${BAD_KEY}`);
+  const said = JSON.stringify([list.body, test.body, shown, logs.flatMap((l) => l.mock.calls)]);
+  expect(said).not.toContain(WRONG);
+  expect(said).not.toContain("raw-provider-answer");
+  logs.forEach((l) => l.mockRestore());
+});
+it("names the cause when testing a saved provider again, also for other causes", async () => {
+  const saved = (await add()).body.data;
+  await db.update(s.aiProviders).set({ model: "http-429" }).where(eq(s.aiProviders.id, saved.id));
+  expect(await form(`test-again/${saved.id}`, {})).toContain("Test failed: The provider account has no credits left.");
+  const blocked = await request("POST", "/models", { provider: "custom", base_url: "http://127.0.0.1:1/v1", api_key: WRONG });
+  expect(blocked.body.error.code).toBe("blocked_target");
+  expect(blocked.body.error.message).toContain("add it to AI_ALLOWED_PRIVATE_TARGETS");
 });
