@@ -173,3 +173,45 @@ test("Compose schedules twenty mixed Threads items and explains smaller destinat
     await client.end();
   }
 });
+
+test("Compose type list follows the carousel limit of the selected channels", async ({ page }, info) => {
+  await setPro(page.request);
+  const { errors } = watchConsole(page);
+  await page.goto("/compose");
+  await page.getByRole("button", { name: "Brand", exact: true }).click();
+  await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+  const instagram = page.locator(".target").filter({ hasText: "Instagram" });
+  for (const name of ["Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: name }).click();
+  const trigger = page.getByRole("button", { name: "Content type", exact: true });
+  const list = page.locator(".ps-select").filter({ has: trigger }).getByRole("listbox");
+  const option = (max: number) => list.getByRole("option", { name: `Carousel (2–${max} media)`, exact: true });
+
+  // Keyboard selection of the carousel, with Instagram selected.
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(option(10)).toBeVisible();
+  const steps = await page.locator('select[aria-label="Content type"]').evaluate((s: HTMLSelectElement) => [...s.options].findIndex(o => o.value === "carousel") - s.selectedIndex);
+  for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "ArrowDown" : "ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('select[aria-label="Content type"]')).toHaveValue("carousel");
+  await expect(trigger).toHaveText("Carousel (2–10 media)");
+  await expect(trigger).toBeFocused();
+
+  await instagram.click();
+  await expect(trigger).toHaveText("Carousel (2–20 media)");
+
+  // The channels change while the list is open (a click that does not reach the document keeps it open).
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  const active = await list.locator(".ps-opt.active").textContent();
+  await instagram.dispatchEvent("click", { bubbles: false });
+  await expect(option(10)).toBeVisible();
+  await expect(trigger).toHaveText("Carousel (2–10 media)");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(trigger).toBeFocused();
+  await expect(option(10)).toHaveAttribute("aria-selected", "true");
+  await expect(list.locator(".ps-opt.active")).toHaveText(active!);
+  await page.screenshot({ path: info.outputPath("compose-type-list.png"), animations: "disabled" });
+  expect(errors).toEqual([]);
+});
