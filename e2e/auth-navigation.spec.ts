@@ -21,7 +21,7 @@ test.describe("full document auth redirects", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
   for (const branded of [false, true]) {
-    test(`stale Settings save redirects without page errors (branding=${branded})`, async ({ page, context, browser }, testInfo) => {
+    test(`stale Settings save keeps the page and signs in again without page errors (branding=${branded})`, async ({ page, context, browser }, testInfo) => {
       const errors: string[] = [];
       const lifecycle: string[] = [];
       const navigation: Array<{ path: string; status: number; redirect?: string }> = [];
@@ -74,13 +74,12 @@ test.describe("full document auth redirects", () => {
         authenticated = false;
         // Exercise both a cleared cookie and a still-present, revoked session cookie.
         if (branded) await context.addCookies(cookies);
-        const response = page.waitForResponse((r) => r.request().method() === "POST" && r.headers()["hx-redirect"] === "/login");
+        const response = page.waitForResponse((r) => r.request().method() === "POST" && r.headers()["x-ps-session-expired"] === "1");
         await save.click();
-        expect((await response).status()).toBe(200);
-        await expect(page).toHaveURL(/\/login$/);
-        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-        await expect(page).toHaveTitle(branded ? /MQA5 Orchard/ : /PostStack/);
-        await page.screenshot({ path: testInfo.outputPath("stale-login.png"), animations: "disabled" });
+        expect((await response).status()).toBe(401);
+        await expect(page.getByRole("alertdialog", { name: "Your session has expired" })).toBeVisible();
+        await expect(page).toHaveURL(/\/settings\/ai$/);
+        await page.screenshot({ path: testInfo.outputPath("stale-save.png"), animations: "disabled" });
         // Also navigate to the branded login directly from a live dashboard document.
         await login();
         await context.clearCookies();
@@ -88,6 +87,7 @@ test.describe("full document auth redirects", () => {
         await page.evaluate(() => { location.href = "/login"; });
         await expect(page).toHaveURL(/\/login$/);
         await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+        await expect(page).toHaveTitle(branded ? /MQA5 Orchard/ : /PostStack/);
         await page.screenshot({ path: testInfo.outputPath("dashboard-login.png"), animations: "disabled" });
         writeFileSync(testInfo.outputPath("auth-redirects.json"), JSON.stringify({ browser: browser.version(), branded, navigation, lifecycle, errors }, null, 2));
         expect(lifecycle.some((entry) => entry.includes('"event":"pagereveal","url":"/login","transition":true'))).toBe(true);
