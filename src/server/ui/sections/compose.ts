@@ -1,5 +1,5 @@
 import { validateComposeCarousel } from "./compose-media";
-import { carouselMaxMessage, carouselMinMessage } from "@/lib/providers/validate";
+import { carouselMaxMessage, carouselMinMessage, photoLimit, photoMaxMessage, photosOnlyMessage } from "@/lib/providers/validate";
 import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
@@ -113,7 +113,7 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { captionLimits?: { video: number; other: number }; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { captionLimits?: { video: number; other: number }; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
 /** Facebook's counter follows its publishing formats, never past what the composer itself accepts. */
 function facebookCaptionLimits() {
@@ -138,15 +138,19 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
       hints: slots.filter((s) => s.channel && noTarget(s)).map((s) => ({ text: `Telegram “${s.channel!.label}” can't publish yet — set “Publish to” in its channel settings.`, href: `/channels/${s.channel!.id}` })),
       platforms: slots
         .filter((s) => s.channel && !noTarget(s))
-        .map((s) => ({
+        .map((s) => {
+          const photoMax = photoLimit(getProviderForPlatform(s.platform).capabilities());
+          return {
+          photoMax,
+          photosOnlyHint: photosOnlyMessage(photoMax),
           autoStory: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story,
           autoStoryMode: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story_mode,
           channelId: s.channel!.id,
           text: supportsTextOnly(s.platform),
           captionLimits: s.platform === "facebook" ? facebookCaptionLimits() : undefined,
           carousel: !!carouselMedia(s.platform),
-          carouselMax: carouselMedia(s.platform)?.max ?? 0,
-          carouselMaxHint: carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
+          carouselMax: carouselMedia(s.platform)?.max ?? photoMax,
+          carouselMaxHint: photoMax ? photoMaxMessage(photoMax) : carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
           providerId: getProviderForPlatform(s.platform).id,
           videoCarousel: channelRows.find(c => c.id === s.channel!.id)?.video_carousel === "available",
           platform: s.platform,
@@ -154,7 +158,8 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           label: s.channel!.label,
           color: platformColor(s.platform),
           glyph: platformGlyphString(s.platform, 16),
-        })),
+          };
+        }),
     };
   }
   await Promise.all(Object.values(out).flatMap((b) => b.platforms).filter((p) => p.platform === "tiktok").map(async (p) => {
@@ -214,7 +219,7 @@ function composeScript(): Html {
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },
         setMedia(urls) { var chosen = this.type === "carousel" && !this.allMedia().length; this.mediaUrl = urls[0] || ""; this.extraMedia = urls.slice(1); this.slideMenu = -1; if (urls.length > 1) this.type = "carousel"; else if (urls.length === 1 && !chosen) this.type = this.mediaVideo(urls[0]) ? "video" : "image"; },
-        mediaLimit() { var targets = this.selectedPlatforms().filter(p => p.carousel); return targets.length ? Math.min(...targets.map(p => p.carouselMax)) : 20; },
+        mediaLimit() { var targets = this.selectedPlatforms().filter(p => p.carouselMax); return targets.length ? Math.min(...targets.map(p => p.carouselMax)) : 20; },
         addMedia(url, kind) {
           if (!url || this.allMedia().length >= this.mediaLimit()) return;
           if (kind) this.mediaKinds[url] = kind;
@@ -234,7 +239,8 @@ function composeScript(): Html {
         fbVideoBlocked() { return this.allMedia().length > 0 && this.isOn("facebook") && !this.availPlatforms.find(p => p.platform === "facebook")?.videoCarousel; },
         carouselNotice(p) {
           if (this.allMedia().length < 2 && this.type !== "carousel") return "";
-          if (p.carousel && this.allMedia().length > p.carouselMax) return p.carouselMaxHint;
+          if (p.carouselMax && this.allMedia().length > p.carouselMax) return p.carouselMaxHint;
+          if (p.photoMax && this.allMedia().length > 1) return this.allMedia().some(u => this.mediaVideo(u)) ? p.photosOnlyHint : "";
           if (!p.carousel) return "unsupported format 'carousel' for " + p.providerId;
           if (p.platform === "facebook" && !p.videoCarousel && this.allMedia().some(u => this.mediaVideo(u))) return seqCfg.videoCarouselHint;
           return "";
@@ -495,7 +501,7 @@ async function composePage(
           </section>
 
           <section class="panel">
-            <div class="panel-head"><h3>Media</h3><span class="panel-count" x-text="allMedia().length + ' / 10'" aria-live="polite"></span></div>
+            <div class="panel-head"><h3>Media</h3><span class="panel-count" x-text="allMedia().length + ' / ' + (selectedPlatforms().some(p => p.photoMax) ? mediaLimit() : 10)" aria-live="polite"></span></div>
             <div class="compose-body">
               <div class="media-row">
                 <div class="media-thumb">

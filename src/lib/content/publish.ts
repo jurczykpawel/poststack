@@ -10,7 +10,7 @@ import { enqueueIngest } from "@/lib/media/async-ingest";
 import { getMedia } from "@/lib/media/service";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
-import { carouselMaxMessage } from "@/lib/providers/validate";
+import { carouselMaxMessage, photoLimit, photoListError } from "@/lib/providers/validate";
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
 import { resolveDisclosure, type ResolvedDisclosure } from "@/lib/ai-disclosure/resolve";
@@ -299,21 +299,29 @@ export async function preparePublishRequest(
   const pickUrl = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
   const mediaUrl = pickUrl(post.video_url) ?? pickUrl(post.media_url) ?? pickUrl(urls[0]);
 
-  const carouselCap = getProviderForPlatform(post.platform).capabilities().find((c) => c.format === "carousel");
-  const carousel = !!carouselCap && urls.length > 1;
-  const publishUrls = carousel ? urls.map(value => {
-    const url = pickUrl(value);
-    if (!url) throw new ApiError("invalid_request", "Carousel media URLs must not be blank", 422);
-    return url;
-  }) : mediaUrl ? [mediaUrl] : [];
-  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", carouselMaxMessage(carouselCap.media), 422);
-
   const content = post.content_id
     ? await db.query.content.findFirst({ where: and(eq(contentTable.id, post.content_id), eq(contentTable.workspace_id, workspaceId)) })
     : undefined;
 
   format ??= post.article_url || content?.content_type === "article" ? "article" : undefined;
   if (format === "article" && urls.length > 1) throw new ApiError("invalid_request", "Article allows one thumbnail", 422);
+
+  const capabilities = getProviderForPlatform(post.platform).capabilities();
+  const carouselCap = capabilities.find((c) => c.format === "carousel");
+  const carousel = !!carouselCap && urls.length > 1;
+  const photoMax = !format || format === "image" ? photoLimit(capabilities) : 0;
+  const photoUrls = photoMax ? urls.map(pickUrl).filter((url): url is string => !!url) : [];
+  const photos = photoUrls.length > 1;
+  const assertPhotos = (kinds: string[]) => {
+    const error = photoListError(photoMax, kinds);
+    if (error) throw new ApiError("invalid_request", error, 422);
+  };
+  const publishUrls = photos ? photoUrls : carousel ? urls.map(value => {
+    const url = pickUrl(value);
+    if (!url) throw new ApiError("invalid_request", "Carousel media URLs must not be blank", 422);
+    return url;
+  }) : mediaUrl ? [mediaUrl] : [];
+  if (carousel && urls.length > carouselCap.media.max) throw new ApiError("invalid_request", carouselMaxMessage(carouselCap.media), 422);
 
   // AIDISC2: resolve the declaration down the post → channel → brand cascade. The brand row is only
   // fetched when the channel is actually assigned to one, so the common unbranded case adds no query.
@@ -346,10 +354,12 @@ export async function preparePublishRequest(
   if (publishUrls.length) {
     // Register media BEFORE the tx — createDelivery validates media on a separate connection.
     const media = [];
+    if (photos) assertPhotos(publishUrls.map(url => mediaKind(null, url)));
     for (const url of publishUrls) media.push(await deps.registerMedia(url, workspaceId));
+    if (photos) assertPhotos(await Promise.all(media.map(async m => (await getMedia(m.id, workspaceId))?.kind ?? "")));
     // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
     if (!format && media.length === 1) assertTypeFitsFile(post.platform, content?.content_type, await getMedia(media[0]!.id, workspaceId), publishUrls[0]!);
-    const resolved = resolveFormat(post.platform, content?.content_type, publishUrls[0]);
+    const resolved = photos ? { format: "image", kind: "image" as const } : resolveFormat(post.platform, content?.content_type, publishUrls[0]!);
     request = {
       format: format ?? (carousel ? "carousel" : resolved.format),
       media: media.map(m => ({ mediaId: m.id })),

@@ -4,7 +4,7 @@ import { sourceSize, sourceRange } from "./range-source";
 import { readProviderBody } from "./download";
 import { assertAllowedHost } from "./follow";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, SubAccount, TokenSet } from "./types";
-import { validate } from "./validate";
+import { photoLimit, photosOnlyMessage, validate } from "./validate";
 import { PermanentError, PermissionError, TransientError, type PublishPhase } from "./errors";
 import { classifyHttp, oauth2Refresh } from "./http";
 import { asString } from "./util";
@@ -126,6 +126,8 @@ async function publishAs(author: string, { tokens, request, mediaUrls, mediaKind
   // Media count is capability-gated upstream.
   const urls = mediaUrls ?? [];
   if (urls.length === 0) throw new PermanentError(`linkedin: format '${request.format}' needs media`);
+  // A file still downloading at scheduling time had no known kind then.
+  if (urls.length > 1 && mediaKinds?.includes("video")) throw new PermanentError(photosOnlyMessage(photoLimit(linkedinProvider.capabilities())));
   if (request.format === "video") return post({ media: { id: await uploadVideo(token, author, urls[0]!) } });
   const images: { id: string }[] = [];
   for (const url of urls) images.push({ id: await uploadImage(token, author, url) });
