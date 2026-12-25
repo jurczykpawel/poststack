@@ -9,7 +9,7 @@ import { getProvider } from "@/lib/platforms/registry";
 import { refreshIfNearExpiry } from "@/lib/channels/refresh-if-near-expiry";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { env } from "@/lib/env";
-import { markEntrySent, runDelivery, recordFailedReply, type DeliveryChannel, type Executor } from "./delivery";
+import { markEntrySent, runDelivery, recordFailedReply, threadExists, type DeliveryChannel, type Executor } from "./delivery";
 import { captureFieldFromQuickReplies } from "@/lib/contacts/capture";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
@@ -160,7 +160,7 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
         const { copyWasStored } = await markEntrySent(tx, heldMessageId, conversationId, platformMessageId,
           { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null });
         if (copyWasStored) newerSince = conversations.last_inbound_at;
-      } else {
+      } else if (await threadExists(tx, conversationId)) {
         await tx.insert(messages).values({
           conversation_id: conversationId,
           direction: "outbound",

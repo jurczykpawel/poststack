@@ -22,7 +22,7 @@ beforeAll(async () => {
 async function seedDelivery(
   key: string,
   taskName: string,
-  status: "sent" | "failed" | "held" | "pending" | "expired",
+  status: "sent" | "failed" | "held" | "pending" | "expired" | "unknown",
   createdAt: Date,
   contactId: string | null = CONTACT,
 ) {
@@ -71,6 +71,14 @@ describe("loadOverview", () => {
     expect(ov.failed).toBe(1);
     expect(ov.held).toBe(1);
     expect(ov.today).toBe(1); // Only d1 was sent and created today.
+  });
+
+  it("counts replies with an unclear outcome as failed, but not approved drafts", async () => {
+    if (!TEST_DB) return;
+    await seedDelivery("u1", "outgoing-message", "unknown", new Date());
+    await seedDelivery("u2", "outgoing-comment", "unknown", new Date());
+    await seedDelivery("approval:u3", "outgoing-message", "unknown", new Date());
+    expect((await loadOverview(WS)).failed).toBe(2);
   });
 
   it("counts today's replies in the viewer's calendar day", async () => {

@@ -8,7 +8,7 @@ import { decryptChannelToken } from "@/lib/channels/tokens";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { getProvider } from "@/lib/platforms/registry";
 import { ensureConversation, DM_THREAD } from "./resolve-contact";
-import { runDelivery, type DeliveryChannel, type Executor } from "./delivery";
+import { runDelivery, threadExists, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Send a private reply to a comment (comment-to-DM, addressed by comment_id). Works for
@@ -91,7 +91,7 @@ export async function processOutgoingPrivateReply(
           .update(messages)
           .set({ status: "sent", platform_message_id: platformMessageId, failure_reason: null })
           .where(eq(messages.id, heldMessageId));
-      } else {
+      } else if (await threadExists(tx, dmConversationId)) {
         await tx.insert(messages).values({
           conversation_id: dmConversationId,
           direction: "outbound",

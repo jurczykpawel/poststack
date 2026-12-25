@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError } from "@/lib/platforms/errors";
@@ -136,6 +136,23 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
   });
 }
 
+/** End a claimed send as unclear; its parked entry no longer waits for the channel. False when not `sending`. */
+function markUnknown(where: SQL, detail: string, entryId: unknown): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const rows = await tx.update(outboundDeliveries).set({ status: "unknown", last_error: detail })
+      .where(and(where, eq(outboundDeliveries.status, "sending"))).returning({ id: outboundDeliveries.id });
+    if (rows.length && typeof entryId === "string") {
+      await tx.update(messages).set({ status: "pending" }).where(and(eq(messages.id, entryId), eq(messages.status, "held")));
+    }
+    return rows.length > 0;
+  });
+}
+
+/** Whether the thread is still there to write into; holds it there until the transaction ends. */
+export async function threadExists(tx: Executor, conversationId: string): Promise<boolean> {
+  return (await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("key share")).length > 0;
+}
+
 /**
  * Turn the entry that waited for this send into the sent message, dated when it went out. The platform's
  * copy of it may be in the thread already (see incoming-echo-worker): it hands over its receipts and goes.
@@ -151,9 +168,10 @@ export async function markEntrySent(
     created_at: sql`case when ${messages.status} = 'pending' then current_timestamp else ${messages.created_at} end`,
   }).where(entry).returning({ id: messages.id });
   if (!found) {
-    await tx.insert(messages).values({ ...removed, conversation_id: conversationId, direction: "outbound", status: "sent", platform_message_id: platformMessageId })
-      .onConflictDoUpdate({ target: [messages.conversation_id, messages.platform_message_id], set: { status: "sent" } });
-    return { copyWasStored: false };
+    if (!await threadExists(tx, conversationId)) return { copyWasStored: false };
+    const [stored] = await tx.insert(messages).values({ ...removed, conversation_id: conversationId, direction: "outbound", status: "sent", platform_message_id: platformMessageId })
+      .onConflictDoUpdate({ target: [messages.conversation_id, messages.platform_message_id], set: { status: "sent" } }).returning();
+    return { copyWasStored: stored.delivered_at !== null };
   }
   if (!platformMessageId) return { copyWasStored: false };
   // Taking the id with an upsert also waits for a copy that is being stored right now.
@@ -245,10 +263,9 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       // A previous attempt committed `sending` then died before recording the outcome.
       // We cannot tell whether the provider accepted it; re-sending risks a duplicate to a
       // real recipient. Record the ambiguity and stop (at-most-once across the boundary).
-      await db
-        .update(outboundDeliveries)
-        .set({ status: "unknown", last_error: "interrupted after dispatch" })
-        .where(eq(outboundDeliveries.id, prior.id));
+      const detail = "interrupted after dispatch";
+      const marked = await markUnknown(eq(outboundDeliveries.id, prior.id), detail, (prior.payload as Record<string, unknown> | null)?.heldMessageId);
+      if (marked && !approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: prior.workspace_id, detail: `Delivery unknown: ${detail}` });
       helpers.logger.info(`delivery ${deliveryKey} interrupted mid-send — marked unknown, not re-sending`);
       return "skipped_unknown";
     }
@@ -350,9 +367,8 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   } catch (e) {
     if (isAmbiguousSendError(e)) {
       const detail = redactSecrets(publicErrorText(e));
-      await db.update(outboundDeliveries).set({ status: "unknown", last_error: detail })
-        .where(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id),
-          eq(outboundDeliveries.status, "sending")));
+      await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
+        detail, payload.heldMessageId);
       // An approved draft already shows this in its history.
       if (!approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail: `Delivery unknown: ${detail}` });
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);

@@ -67,7 +67,7 @@ export async function processOutgoingComment(
       const thread = and(eq(conversations.id, payload.conversationId!), eq(conversations.channel_id, channelId), eq(conversations.workspace_id, payload.workspaceId!));
       if (payload.heldMessageId && payload.conversationId) {
         await markEntrySent(tx, payload.heldMessageId, payload.conversationId, platformMessageId, { text });
-      } else if (manual || (repliedAt && (await tx.select({ id: conversations.id }).from(conversations).where(thread).for("update")).length)) {
+      } else if ((manual || repliedAt) && (await tx.select({ id: conversations.id }).from(conversations).where(thread).for("update")).length) {
         await tx.insert(messages).values({ conversation_id: payload.conversationId!, direction: "outbound", text, status: "sent", platform_message_id: platformMessageId });
       }
       if (manual || repliedAt) {

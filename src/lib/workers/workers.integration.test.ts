@@ -2655,6 +2655,70 @@ describe("unclear send outcome", () => {
     const [event] = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
     expect(event!.payload).toMatchObject({ firstComment: { status: "failed", reason: expect.stringContaining("Delivery unknown") } });
   });
+
+  const row = (key: string) => db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+  const interrupted = (key: string) => db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {} });
+
+  it.each(roads)("raises the alert once for an interrupted %s", async (_name, method, run) => {
+    if (!TEST_DB) return;
+    await interrupted("cut");
+    await run("cut");
+    await run("cut");
+    expect(provider[method]).not.toHaveBeenCalled();
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "Delivery unknown: interrupted after dispatch"]]);
+  });
+
+  it("raises no alert for an interrupted approved draft", async () => {
+    if (!TEST_DB) return;
+    const key = "approval:eeeeeeee-0000-4000-8000-0000000000a1";
+    await interrupted(key);
+    await w.processOutgoingMessage({ ...dm, idempotencyKey: key } as never, helpers);
+    expect([(await row(key))?.status, alerts]).toEqual(["unknown", []]);
+  });
+
+  it("tells the integrator once that an interrupted first comment is unclear", async () => {
+    if (!TEST_DB) return;
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+    const key = `first-comment:${delivery!.id}`;
+    await interrupted(key);
+    const run = () => w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: key }, helpers);
+    await run();
+    await run();
+    const events = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
+    expect(events.map((e) => e.payload)).toMatchObject([{ firstComment: { status: "failed", reason: expect.stringContaining("Delivery unknown, check the post: ") } }]);
+  });
+
+  it.each(["a timeout", "an interruption"])("stops counting a held message as held after %s", async (how) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await w.processOutgoingMessage({ ...dm, idempotencyKey: "parked" } as never, helpers);
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    const replay = (await row("parked"))!.payload;
+    if (how === "a timeout") provider.sendMessage.mockRejectedValueOnce(timeout());
+    else await db.update(s.outboundDeliveries).set({ status: "sending" }).where(eq(s.outboundDeliveries.delivery_key, "parked"));
+    await w.processOutgoingMessage(replay as never, helpers);
+    expect((await row("parked"))?.status).toBe("unknown");
+    expect(await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true } })).toEqual([{ status: "pending" }]);
+    const { pruneWorkspaceMessages } = await import("@/lib/retention");
+    expect((await pruneWorkspaceMessages(WS, 1, new Date(Date.now() + 100 * 86_400_000))).deletedMessages).toBe(1);
+  });
+
+  it.each([
+    ["queued message", "sendMessage", () => w.processOutgoingMessage({ ...dm, isManual: true, heldMessageId: "eeeeeeee-0000-4000-8000-0000000000e1", idempotencyKey: "gone" } as never, helpers)],
+    ["rule message", "sendMessage", () => w.processOutgoingMessage({ ...dm, idempotencyKey: "gone" } as never, helpers)],
+    ["manual comment", "sendComment", () => w.processOutgoingComment({ ...comment, idempotencyKey: "gone" } as never, helpers)],
+    ["private reply", "sendPrivateReply", () => w.processOutgoingPrivateReply({ channelId: CH, conversationId: CONV, contactId: CONTACT, commentId: "cmt-unclear", text: "hi", idempotencyKey: "gone" } as never, helpers)],
+  ] as const)("records a %s as sent when its conversation is removed during the send", async (_name, method, run) => {
+    if (!TEST_DB) return;
+    provider[method].mockImplementationOnce(async () => {
+      await db.delete(s.conversations).where(eq(s.conversations.id, CONV));
+      return { platformMessageId: "GONE" };
+    });
+    await run();
+    expect((await row("gone"))?.status).toBe("sent");
+    expect(await db.$count(s.messages, eq(s.messages.platform_message_id, "GONE"))).toBe(0);
+  });
 });
 
 describe("incoming-echo worker (THREADSYNC1)", () => {
@@ -2778,6 +2842,31 @@ describe("a queued reply and the platform's own copy of it", () => {
     await reply.dm();
     expect((await thread()).map((m) => [m.status, m.platform_message_id])).toEqual([["sent", "PMID-1"]]);
     expect(await ledger()).toBe("sent");
+  });
+
+  it.each([["first", false], ["parallel", false], ["first", true]] as const)("leaves Needs reply when the entry was removed and the copy came %s (newer customer message: %s)", async (order, newer) => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ needs_manual_reply: true, last_message_at: minutesAgo(10), last_inbound_at: minutesAgo(10) }).where(eq(s.conversations.id, CONV));
+    const reply = await queued();
+    await db.delete(s.messages).where(eq(s.messages.id, reply.id));
+    let storing: Promise<void> | undefined;
+    provider.sendMessage.mockImplementationOnce(async () => {
+      if (order === "first") await w.processIncomingEcho({ platform: "facebook", pageId: PAGE, recipientId: PSID, mid: "PMID-1", text: "hi", timestamp: ts() + 5 } as never, helpers);
+      else await new Promise<void>((inserted) => {
+        storing = db.transaction(async (tx) => {
+          await tx.insert(s.messages).values(copy("PMID-1"));
+          await tx.update(s.conversations).set({ last_message_at: new Date(Date.now() + 5000) }).where(eq(s.conversations.id, CONV));
+          inserted();
+          await new Promise((r) => setTimeout(r, 300));
+        });
+      });
+      if (newer) await w.processIncomingMessage({ platform: "facebook", pageId: PAGE, senderId: PSID, recipientId: PAGE, mid: "newer", text: "wait", timestamp: ts() + 10 } as never, helpers);
+      return { platformMessageId: "PMID-1" };
+    });
+    await reply.dm(minutesAgo(10).toISOString());
+    await storing;
+    expect((await thread()).filter((m) => m.direction === "outbound").map((m) => m.status)).toEqual(["sent"]);
+    expect((await db.query.conversations.findFirst({ where: eq(s.conversations.id, CONV) }))!.needs_manual_reply).toBe(newer);
   });
 
   it.each([[false, false], [true, true]])("after the copy arrived first, a newer customer message (%s) decides Needs reply", async (newer, expected) => {
