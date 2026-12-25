@@ -172,6 +172,7 @@ async function tabTo(page: Page, selector: string, max = 60) {
 const STATES: Array<{ name: string; seed: SeedOptions; heading?: string | RegExp; text: RegExp[] }> = [
   { name: "off", seed: { mode: "off", state: "unknown", reason: "collection_off" }, text: [/Turn on Insights for/, /Previously collected data is shown below/] },
   { name: "checking", seed: { state: "unknown", reason: "first_sync", lastSuccessHoursAgo: null, withData: false }, text: [/Collecting the first data/] },
+  { name: "limited", seed: { state: "unknown", reason: "rate_limited", lastSuccessHoursAgo: null, lastAttemptMinutesAgo: 20, backoffInMinutes: 300, withData: false }, text: [/Collecting the first data/, /A request limit has been reached\. Next attempt: /] },
   { name: "connected", seed: {}, text: [/Last sync:/] },
   { name: "permission", seed: { state: "missing_permission" }, text: [/Insights needs additional access/, /Grant Insights access/] },
   { name: "stale", seed: { reason: "rate_limited", lastSuccessHoursAgo: 5, backoffInMinutes: 30 }, text: [/Showing data collected/, /Next attempt/] },

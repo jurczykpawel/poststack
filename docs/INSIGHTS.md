@@ -62,12 +62,12 @@ The API can switch collection on or off (`PATCH`), but granting access is always
 | You see | Meaning | What to do |
 | --- | --- | --- |
 | Turn on Insights | Collection is off. Earlier data, if any, is shown. | Turn it on. |
-| Collecting the first data | Access check or first collection in progress. | Wait a few minutes. The platform shares only recent days, so 30 days fill in over time. |
+| Collecting the first data | Access check or first collection in progress. | Wait a few minutes; if the card shows a next attempt time, it retries by itself then. The platform shares only recent days, so 30 days fill in over time. |
 | Insights needs additional access | The login used for the channel lacks the statistics permission, or you declined it. | **Grant Insights access**. |
 | Sign in again to keep collecting | The login used for Insights is no longer valid. | Reconnect the channel; publishing and Inbox report their own status on **Channels**. |
 | This account does not provide account statistics | Not a professional account. | Switch the account type on Instagram. |
 | Channel is paused | The channel is not active. | Reactivate the channel; collection resumes. |
-| Showing data collected … Next attempt … | The platform is limiting requests or did not answer. | Nothing; it retries by itself. **Refresh** does not shorten this wait. |
+| Showing data collected … Next attempt … | A request limit was reached or the platform did not answer. | Nothing; it retries by itself. **Refresh** does not shorten this wait. |
 | Collection looks delayed | No success for over 48 hours, or a first collection with no progress for over 15 minutes. | Check that the worker process is running. This is a hint, not a diagnosis. |
 | No data for this period yet | Collection works but nothing is stored for the range. | Wait for the next collection; the platform can deliver data up to 48 hours late. |
 

@@ -85,20 +85,29 @@ function accessState(status: InsightStatus, report: Report, retained: boolean, c
     const missing = status.missingPermissions.length ? html`<ul class="ins-perms">${status.missingPermissions.map((p) => html`<li><code>${p}</code></li>`)}</ul>` : "";
     return stateCard("warn", t("insights.permission.title"), youtube ? t("insights.youtube.permission.body") : html`${t("insights.permission.body")} ${t("insights.permission.declined")}${missing}`, accessAction(channel, "Grant Insights access"));
   }
-  if (status.displayStatus === "checking" && !retained && !status.lastSuccessfulSyncAt && !workerDelayed(status)) return stateCard("info", t("insights.checking.title"), youtube ? t("insights.youtube.checking.body") : t("insights.checking.body"));
+  const retry = retrySentence(status);
+  // A known next attempt means the collection is waiting, not that the worker is delayed.
+  if (status.displayStatus === "checking" && !retained && !status.lastSuccessfulSyncAt && (retry || !workerDelayed(status))) return stateCard("info", t("insights.checking.title"), retry ?? (youtube ? t("insights.youtube.checking.body") : t("insights.checking.body")));
   return null;
+}
+
+/** Why collection waits and when it tries again; null without a next attempt in the future. */
+function retrySentence(status: InsightStatus): Html | null {
+  if (status.reason !== "rate_limited" && status.reason !== "provider_unavailable") return null;
+  if (!status.nextRetryAt || Date.parse(status.nextRetryAt) <= Date.now()) return null;
+  const body = status.reason === "rate_limited" ? "insights.limited.body" : "insights.unavailable.body";
+  const [before, after] = t(body, { next: "\u0000" }).split("\u0000");
+  return html`${before}${localTime(new Date(status.nextRetryAt))}${after}`;
 }
 
 /** Banners that accompany data: provider limits/outage and a delayed worker. */
 function freshnessBanners(status: InsightStatus): Html {
   const at = status.lastSuccessfulSyncAt ? localTime(new Date(status.lastSuccessfulSyncAt)) : html`${t("insights.sync.never").toLowerCase()}`;
-  const next = status.nextRetryAt && Date.parse(status.nextRetryAt) > Date.now() ? localTime(new Date(status.nextRetryAt)) : null;
+  const retry = retrySentence(status);
   const out: Html[] = [];
-  if (next && (status.reason === "rate_limited" || status.reason === "provider_unavailable")) {
-    const body = status.reason === "rate_limited" ? "insights.limited.body" : "insights.unavailable.body";
-    const [before, after] = t(body, { next: "\u0000" }).split("\u0000");
+  if (retry) {
     const [titleBefore, titleAfter] = t("insights.limited.title", { at: "\u0000" }).split("\u0000");
-    out.push(stateCard("warn", "", html`<strong>${titleBefore}${at}${titleAfter}</strong><br />${before}${next}${after}`));
+    out.push(stateCard("warn", "", html`<strong>${titleBefore}${at}${titleAfter}</strong><br />${retry}`));
   }
   if (workerDelayed(status)) out.push(stateCard("warn", t("insights.delayed.title"), t("insights.delayed.body")));
   return html`${out}`;
