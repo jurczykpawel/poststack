@@ -2558,7 +2558,7 @@ async function loadRules(workspaceId: string) {
     .filter((id): id is string => typeof id === "string");
   const seqNames = seqIds.length
     ? new Map(
-        (await db.query.sequences.findMany({ where: inArray(sequencesTbl.id, seqIds), columns: { id: true, name: true } })).map((seq) => [seq.id, seq.name]),
+        (await db.query.sequences.findMany({ where: and(eq(sequencesTbl.workspace_id, workspaceId), inArray(sequencesTbl.id, seqIds)), columns: { id: true, name: true } })).map((seq) => [seq.id, seq.name]),
       )
     : new Map<string, string>();
   return rows.map((r) => ({

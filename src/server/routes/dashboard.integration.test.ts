@@ -465,6 +465,29 @@ describe("dashboard rule builder", () => {
     expect((after!.response_config as Record<string, unknown>).ai_rephrase).toBeUndefined();
   });
 
+  it("rules list names a sequence only when it belongs to the current workspace", async () => {
+    if (!TEST_DB) return;
+    const OTHER_WS = "dddddddd-0000-0000-0000-0000000000b1";
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));
+    await db.insert(s.workspaces).values({ id: OTHER_WS, name: "Other", slug: `o-${OTHER_WS}` });
+    try {
+      const [own, other] = await db.insert(s.sequences).values([
+        { workspace_id: WS, name: "Own welcome drip" },
+        { workspace_id: OTHER_WS, name: "Other workspace drip" },
+      ]).returning({ id: s.sequences.id });
+      await db.insert(s.autoReplyRules).values([own!, other!].map((seq, i) => ({
+        workspace_id: WS, name: `Seq rule ${i}`, trigger_type: "keyword" as const, trigger_config: { keywords: ["hi"] },
+        response_type: "sequence" as const, response_config: { sequence_id: seq.id },
+      })));
+      const body = await (await app.request("/rules", { headers: { cookie } })).text();
+      expect(body).toContain("Own welcome drip");
+      expect(body).not.toContain("Other workspace drip");
+      expect(body).toContain("(deleted sequence)");
+    } finally {
+      await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER_WS));
+    }
+  });
+
   it("rules list shows what each rule does — keywords, reply text and button link", async () => {
     if (!TEST_DB) return;
     await db.insert(s.autoReplyRules).values({
