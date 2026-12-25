@@ -239,12 +239,14 @@ export const beforeSend = <T>(step: Promise<T>): Promise<T> => step.catch((error
 const hasCode = (error: Error, codes: ReadonlySet<string>) => [error, error.cause].some(
   (cause) => !!cause && typeof cause === "object" && "code" in cause && codes.has(String(cause.code)));
 
+/** The host name did not resolve, so there was nothing to connect to. */
+const UNRESOLVED = new Set(["ENOTFOUND", "EAI_AGAIN"]);
 const BROKEN_OFF = new Set(["ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
 /** Sends that found no connection. Noted at the send, so a database or queue error is never taken for one. */
 const unreachable = new WeakSet<object>();
 
 export function noteSendError(error: unknown): void {
-  if (error instanceof Error && hasCode(error, CONNECT_ERRORS)) unreachable.add(error);
+  if (error instanceof Error && (hasCode(error, CONNECT_ERRORS) || hasCode(error, UNRESOLVED))) unreachable.add(error);
 }
 
 /** The reason a person reads for a failed delivery; the server log keeps the error itself. */

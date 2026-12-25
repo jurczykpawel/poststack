@@ -2610,6 +2610,8 @@ describe("alert triggers (real Postgres)", () => {
   const refused = () => Object.assign(new TypeError("ECONNREFUSED: Unable to connect. Is the computer able to access the url?"), { code: "ECONNREFUSED" });
   // As thrown by Node's fetch: the code sits on the cause.
   const refusedNode = () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+  // Bun's shape again, for a host name that does not resolve.
+  const noDns = (code: string) => () => Object.assign(new TypeError(`getaddrinfo ${code} graph.facebook.com`), { code });
   const takeAway = (how: string) => db.update(s.channels).set(how === "removed" ? { deleted_at: new Date() } : { status: "disabled" }).where(eq(s.channels.id, CH));
   /** A person's reply, or an approved draft with the approval it came from. */
   const person = async (key: string) => {
@@ -2639,7 +2641,8 @@ describe("alert triggers (real Postgres)", () => {
       expect(await outcome(key)).toEqual(failedWith("The channel was removed or disabled."));
     });
 
-  it.each([["a reply", "unreachable", refused], ["an approved draft", APPROVED, refused], ["a reply", "unreachable-node", refusedNode]] as const)(
+  it.each([["a reply", "unreachable", refused], ["an approved draft", APPROVED, refused], ["a reply", "unreachable-node", refusedNode],
+    ["a reply", "no-dns", noDns("ENOTFOUND")], ["a reply", "dns-busy", noDns("EAI_AGAIN")]] as const)(
     "says in plain words that %s could not connect (%s)", async (_what, key, error) => {
       if (!TEST_DB) return;
       provider.sendMessage.mockRejectedValue(error());
