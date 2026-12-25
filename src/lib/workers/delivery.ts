@@ -200,6 +200,26 @@ export async function markEntrySent(
  * A caught transient error records a retryable state and rethrows, so graphile retries cleanly.
  */
 export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult> {
+  let quiet = false;
+  try {
+    return await attemptDelivery(args, () => { quiet = true; });
+  } catch (e) {
+    const job = args.helpers.job;
+    if (!quiet && job?.attempts >= job?.max_attempts) await alertDeadDelivery(args, e).catch(() => {});
+    throw e;
+  }
+}
+
+/** The last try failed, whatever it failed on. An unfinished or unclear send is reported as unclear instead. */
+async function alertDeadDelivery({ deliveryKey, channelId }: RunDeliveryArgs, error: unknown): Promise<void> {
+  // Best effort: the database may be what failed.
+  const ledger = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, deliveryKey), columns: { status: true } }).catch(() => undefined);
+  if (ledger?.status === "sending" || ledger?.status === "unknown") return;
+  const channel = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }).catch(() => undefined);
+  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: publicErrorText(error) });
+}
+
+async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Promise<DeliveryResult> {
   const { deliveryKey, channelId, taskName, payload, helpers, allowWhenPaused, send, onSent, onHeld } = args;
   // The addressed contact (DM / follow-gate carry it; public comments don't). Stamping it on
   // the ledger row gives the FK that makes a contact erasure cascade here.
@@ -299,6 +319,8 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   });
   const unavailable = "The channel was removed or disabled.";
   if (!channel || channel.deleted_at || channel.status === "disabled") helpers.logger.info(`delivery ${deliveryKey}: channel ${channelId} not found or disabled`);
+  // The operator took the channel away and no earlier try failed: nothing new to tell them.
+  if ((!channel || channel.deleted_at || channel.status === "disabled") && !prior?.last_error) keepQuiet();
   if (!channel) throw new Error(unavailable);
 
   const finalAttempt = helpers.job?.attempts >= helpers.job?.max_attempts;
@@ -324,11 +346,6 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     const rows = await db.update(outboundDeliveries).set({ status, last_error: detail })
       .where(and(scope, outcome === "failed" ? ne(outboundDeliveries.status, "unknown") : undefined)).returning({ id: outboundDeliveries.id });
     return rows.length > 0;
-  };
-
-  /** A send that still has a retry is not the operator's problem yet. */
-  const alertIfDead = async (detail: string) => {
-    if (finalAttempt) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail });
   };
 
   if (channel.deleted_at || channel.status === "disabled") {
@@ -437,14 +454,12 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
         return "rate_limited";
       }
       helpers.logger.info(`delivery ${deliveryKey} rate-limited past retry budget — failing`);
-      await alertIfDead(publicErrorText(e));
       throw e;
     }
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
     const detail = publicErrorText(e);
     if (!await recordFailure(detail)) return "skipped_terminal";
-    await alertIfDead(detail);
     throw e;
   }
 

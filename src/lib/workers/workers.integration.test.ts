@@ -2574,6 +2574,50 @@ describe("alert triggers (real Postgres)", () => {
     expect(log.join("\n")).toContain(CH);
   });
 
+  const countAlerts = async () => vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+  const breaks = {
+    "the channel was removed": async () => { await db.update(s.channels).set({ deleted_at: new Date() }).where(eq(s.channels.id, CH)); },
+    "the database fails before the send": async () => { vi.spyOn(db.query.channels, "findFirst").mockRejectedValueOnce(new Error("db gone")); },
+    "the retry after a platform limit cannot be queued": async () => {
+      provider.sendMessage.mockRejectedValueOnce(new RateLimitError("rate limited", 1_000));
+      vi.spyOn(await import("@/lib/queue/client"), "addJob").mockRejectedValueOnce(new Error("queue gone"));
+    },
+  };
+
+  it.each(Object.keys(breaks).flatMap((how) => [[how, "a reply", "dies"], [how, "an approved draft", APPROVED]] as const))(
+    "raises one alert when the last try fails because %s (%s)", async (how, _what, key) => {
+      if (!TEST_DB) return;
+      const spy = await countAlerts();
+      try {
+        provider.sendMessage.mockRejectedValueOnce(new Error("blip")).mockRejectedValueOnce(new Error("blip"));
+        for (const n of [1, 2]) await expect(w.processOutgoingMessage(reply(key), tryNo(n))).rejects.toThrow("blip");
+        await breaks[how as keyof typeof breaks]();
+        await expect(w.processOutgoingMessage(reply(key), tryNo(3))).rejects.toThrow();
+        expect(spy.mock.calls.map(([a]) => [a.type, a.workspaceId])).toEqual([["delivery_failed", WS]]);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+  it.each(["disabled-from-start", APPROVED])("raises no alert for a channel the operator had already disabled (%s)", async (key) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "disabled" }).where(eq(s.channels.id, CH));
+    for (const n of [1, 2, 3]) await expect(w.processOutgoingMessage(reply(key), tryNo(n))).rejects.toThrow("removed or disabled");
+    expect(alerts).toEqual([]);
+  });
+
+  it("keeps the send's own error when the alert itself fails", async () => {
+    if (!TEST_DB) return;
+    const spy = (await countAlerts()).mockRejectedValue(new Error("no alert"));
+    try {
+      provider.sendMessage.mockRejectedValueOnce(new Error("blip"));
+      await expect(w.processOutgoingMessage(reply("mute"), tryNo(3))).rejects.toThrow("blip");
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("a transient delivery failure raises a delivery_failed alert", async () => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
