@@ -2608,6 +2608,8 @@ describe("alert triggers (real Postgres)", () => {
 
   // As thrown by Bun's fetch when nothing accepts the connection.
   const refused = () => Object.assign(new TypeError("ECONNREFUSED: Unable to connect. Is the computer able to access the url?"), { code: "ECONNREFUSED" });
+  // As thrown by Node's fetch: the code sits on the cause.
+  const refusedNode = () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
   const takeAway = (how: string) => db.update(s.channels).set(how === "removed" ? { deleted_at: new Date() } : { status: "disabled" }).where(eq(s.channels.id, CH));
   /** A person's reply, or an approved draft with the approval it came from. */
   const person = async (key: string) => {
@@ -2636,6 +2638,23 @@ describe("alert triggers (real Postgres)", () => {
       await expect(w.processOutgoingMessage(await person(key), tryNo(3))).rejects.toThrow("removed or disabled");
       expect(await outcome(key)).toEqual(failedWith("The channel was removed or disabled."));
     });
+
+  it.each([["a reply", "unreachable", refused], ["an approved draft", APPROVED, refused], ["a reply", "unreachable-node", refusedNode]] as const)(
+    "says in plain words that %s could not connect (%s)", async (_what, key, error) => {
+      if (!TEST_DB) return;
+      provider.sendMessage.mockRejectedValue(error());
+      // The job still fails with the error itself, which is what the worker log keeps.
+      for (const n of [1, 2, 3]) await expect(w.processOutgoingMessage(await person(key), tryNo(n))).rejects.toThrow(error().message);
+      expect(await outcome(key)).toEqual(failedWith("Could not connect to the platform."));
+    });
+
+  it("keeps the platform's own explanation", async () => {
+    if (!TEST_DB) return;
+    const answer = 'send message failed: {"error":{"message":"(#200) Requires pages_messaging permission","code":200}}';
+    provider.sendMessage.mockRejectedValue(new Error(answer));
+    for (const n of [1, 2, 3]) await expect(w.processOutgoingMessage(await person("denied"), tryNo(n))).rejects.toThrow();
+    expect(await outcome("denied")).toEqual(failedWith(answer));
+  });
 
   it("leaves an unclear send unclear when the channel is removed afterwards", async () => {
     if (!TEST_DB) return;

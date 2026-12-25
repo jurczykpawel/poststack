@@ -40,7 +40,7 @@ async function resolveSafeUrl(
 }
 
 /** Errors after which another address may be tried, if no connection was made. */
-const CONNECT_ERRORS: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ETIMEDOUT"]);
+export const CONNECT_ERRORS: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ETIMEDOUT"]);
 /** Errors raised before the request had a connection, so nothing was sent. */
 const notConnected = new WeakSet<object>();
 
