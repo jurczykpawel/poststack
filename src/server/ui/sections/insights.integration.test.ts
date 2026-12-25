@@ -212,6 +212,47 @@ describe("insights states", () => {
     expect(text).toContain("Collecting the first data");
   });
 
+  describe("first collection waiting for the next attempt", () => {
+    const YOUTUBE = randomUUID();
+    beforeAll(async () => {
+      const { encryptTokens } = await import("@/lib/crypto");
+      await db.insert(s.channels).values({ id: YOUTUBE, workspace_id: WS, platform: "youtube", platform_id: "real-yt", display_name: "Studio",
+        token_encrypted: encryptTokens({ access_token: "test-youtube-access", refresh_token: "test-youtube-refresh" }), webhook_secret: "unused" });
+    });
+    afterAll(async () => { await db.delete(s.channels).where(eq(s.channels.id, YOUTUBE)); });
+
+    const waiting = async (channelId: string, reason: "rate_limited" | "provider_unavailable", minutes: number) => {
+      await service.setCollectionMode({ workspaceId: WS, channelId }, "on");
+      const next = new Date(Date.now() + minutes * 60000);
+      // The last attempt is older than the 15 minutes after which a silent first sync counts as delayed.
+      await connection(channelId, { reason, backoff_until: next, last_attempt_at: minutes > 0 ? new Date(Date.now() - 20 * 60000) : null });
+      return next;
+    };
+
+    it.each([
+      ["Instagram", IG, "rate_limited", "A request limit has been reached."],
+      ["YouTube", YOUTUBE, "rate_limited", "A request limit has been reached."],
+      ["Instagram", IG, "provider_unavailable", "The platform did not answer the last request."],
+      ["YouTube", YOUTUBE, "provider_unavailable", "The platform did not answer the last request."],
+    ] as const)("tells the time and the reason on %s (%#)", async (_name, channelId, reason, sentence) => {
+      const next = await waiting(channelId, reason, 300);
+      for (const view of ["", "posts"]) {
+        const { text } = await page(`/insights?channel=${channelId}&view=${view}`);
+        expect(text).toContain("Collecting the first data");
+        expect(text).toContain(`${sentence} Next attempt: <time datetime="${next.toISOString()}"`);
+        expect(text).not.toContain("few minutes");
+        expect(text).not.toContain("Collection looks delayed");
+      }
+    });
+
+    it.each([["Instagram", IG], ["YouTube", YOUTUBE]])("keeps the usual card on %s once the time has passed", async (_name, channelId) => {
+      await waiting(channelId, "rate_limited", -1);
+      const { text } = await page(`/insights?channel=${channelId}`);
+      expect(text).toContain("This usually takes a few minutes.");
+      expect(text).not.toContain("Next attempt");
+    });
+  });
+
   it("asks for additional access with a consent action when a permission is missing or was declined", async () => {
     await connect(IG, "facebook", revision);
     await connection(IG, { access_state: "missing_permission", reason: "permission_required" });
@@ -251,7 +292,7 @@ describe("insights states", () => {
     const next = new Date(Date.now() + 3600000);
     await connection(IG, { backoff_until: next, reason: "rate_limited" });
     const { text } = await page(`/insights?channel=${IG}`);
-    expect(text).toContain("temporarily limiting requests");
+    expect(text).toContain("A request limit has been reached. Next attempt: <time");
     expect(text).toContain(`datetime="${next.toISOString()}"`);
     expect(text).toMatch(new RegExp(`<th scope="row">${day(-3)}[^<]*</th><td>9</td>`));
   });

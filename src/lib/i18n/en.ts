@@ -32,7 +32,7 @@ export const en = {
   "insights.paused.title": "Channel is paused",
   "insights.paused.body": "Collection resumes when the channel is active again.",
   "insights.limited.title": "Showing data collected {at}",
-  "insights.limited.body": "The platform is temporarily limiting requests. Next attempt: {next}.",
+  "insights.limited.body": "A request limit has been reached. Next attempt: {next}.",
   "insights.unavailable.body": "The platform did not answer the last request. Next attempt: {next}.",
   "insights.delayed.title": "Collection looks delayed",
   "insights.delayed.body": "No new data has arrived for a while. Check that the worker process is running.",
