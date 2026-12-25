@@ -2715,9 +2715,9 @@ describe("incoming-receipt worker (THREADSYNC1)", () => {
     expect(m!.delivered_at).not.toBeNull();
   });
 
-  it("does not mark a reply that is still being sent as delivered or read", async () => {
+  it.each(["pending", "held", "failed"] as const)("does not mark a reply that has not gone out as delivered or read (%s)", async (status) => {
     if (!TEST_DB) return;
-    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "queued", status: "pending" });
+    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "queued", status });
     for (const kind of ["delivered", "read"]) {
       await w.processIncomingReceipt({ platform: "facebook", pageId: PAGE, userId: PSID, kind, watermark: Date.now() + 60_000 } as never, helpers);
     }

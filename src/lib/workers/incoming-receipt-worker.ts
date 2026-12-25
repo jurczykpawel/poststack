@@ -59,7 +59,7 @@ export async function processIncomingReceipt(payload: IncomingReceiptJob, helper
   if (!scope) return;
 
   const now = new Date();
-  const target = and(eq(messages.conversation_id, conv.id), eq(messages.direction, "outbound"), ne(messages.status, "pending"), scope);
+  const target = and(eq(messages.conversation_id, conv.id), eq(messages.direction, "outbound"), inArray(messages.status, ["sent", "delivered"]), scope);
 
   if (kind === "read") {
     // A read message was necessarily delivered → backfill delivered_at too.

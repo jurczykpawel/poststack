@@ -487,6 +487,23 @@ it("records a final failure when the channel is disabled before the first claim"
   expect(await loadOverview(WS)).toMatchObject({ failed: 1, sent: 0 });
 });
 
+it("follows the newest Inbox entry when the first failed one was removed", async () => {
+  const { processOutgoingMessage } = await import("@/lib/workers/outgoing-message-worker");
+  const id = await seedApproval();
+  const outbound = and(eq(s.messages.conversation_id, CONV_DM), eq(s.messages.direction, "outbound"));
+  await post(`/approvals/${id}/approve`);
+  send.mockRejectedValue(new Error("Provider unavailable"));
+  await expect(processOutgoingMessage(await approvalJob(`approval-${id}`), attempt(3))).rejects.toThrow();
+  await db.delete(s.messages).where(outbound);
+  await post(`/approvals/${id}/retry`);
+  await expect(processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(3))).rejects.toThrow();
+  await post(`/approvals/${id}/retry`);
+  send.mockReset().mockResolvedValue({ platformMessageId: "sent-at-last" });
+  await processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(1));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect((await db.query.messages.findMany({ where: outbound })).map((m) => m.status)).toEqual(["sent"]);
+});
+
 it("sends a failed public reply on retry and updates its Inbox message", async () => {
   const { processOutgoingComment } = await import("@/lib/workers/outgoing-comment-worker");
   const id = await seedApproval({ conversation_id: CONV_COMMENT }, { comment: { text: "Public reply", commentId: "CMT-F9" } });
