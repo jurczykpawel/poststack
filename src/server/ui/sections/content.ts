@@ -5,19 +5,19 @@ import { postPatch } from "@/lib/content/schemas";
 import { LIMITS } from "@/lib/api/limits";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
-import { inArray, and, eq, asc, isNotNull } from "drizzle-orm";
+import { inArray, and, eq, sql, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
 import { isPending } from "./queue-data";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
-import { listContent, getContent, getPost, patchPost, type PostRow } from "@/lib/content/service";
+import { listContent, getContent, getPost, patchPost, shownStatus, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
 import { renderPage } from "../layout";
-import { statusBadge, postTone } from "../components/status";
+import { statusBadge, statusLabel, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
 import { btn } from "../components/button";
 import { copyBtn } from "../components/copy";
@@ -61,7 +61,8 @@ function platformStrip(posts: { platform: string; status: string }[]): Html {
 }
 
 function libCard(
-  c: { id: string; title: string; content_type: string | null; status: string; updated_at: Date },
+  c: { id: string; title: string; content_type: string | null; updated_at: Date },
+  status: string,
   posts: { platform: string; status: string }[],
 ): Html {
   return html`<a class="lib-card" href="/content/${c.id}">
@@ -71,7 +72,7 @@ function libCard(
         <span class="lib-title">${c.title}</span>
         <span class="lib-type">${c.content_type ?? "—"}</span>
       </span>
-      ${statusBadge(c.status)}
+      ${statusBadge(status)}
     </div>
     <div class="lib-foot">
       ${platformStrip(posts)}
@@ -89,11 +90,11 @@ function filterBar(
     (b) => html`<option value="${b.key}"${active.profile === b.key ? raw(" selected") : raw("")}>${b.name}</option>`,
   );
   // Status is open-set free text (NocoDB import), so the dropdown is built from the statuses actually
-  // present in this workspace — no guessing, no typing. The active value is included even if it somehow
+  // shown in this workspace — no guessing, no typing. The active value is included even if it somehow
   // isn't in the distinct set, so a deep-linked filter never silently drops.
   const statusValues = active.status && !statuses.includes(active.status) ? [active.status, ...statuses] : statuses;
   const statusOpts = statusValues.map(
-    (s) => html`<option value="${s}"${active.status === s ? raw(" selected") : raw("")}>${s}</option>`,
+    (s) => html`<option value="${s}"${active.status === s ? raw(" selected") : raw("")}>${statusLabel(s)}</option>`,
   );
   return html`<form class="filter-bar" method="get" action="/content" role="search">
     <div class="filter-search">
@@ -126,17 +127,18 @@ async function listPage(c: Context): Promise<Response> {
 
   const [brands, { items }, lic, statusRows] = await Promise.all([
     listBrands(ws),
-    listContent({ workspaceId: ws, limit: 200, status, profile, q }),
+    listContent({ workspaceId: ws, limit: 200, shownStatus: status, profile, q }),
     getInstanceLicense(),
-    // Distinct statuses present in this workspace → drives the status dropdown (open-set, so derived
+    // Distinct statuses shown in this workspace → drives the status dropdown (open-set, so derived
     // from data, not a hardcoded enum).
-    db.selectDistinct({ status: contentTbl.status }).from(contentTbl)
-      .where(eq(contentTbl.workspace_id, ws)).orderBy(asc(contentTbl.status)),
+    db.selectDistinct({ status: shownStatus }).from(contentTbl)
+      .where(eq(contentTbl.workspace_id, ws)).orderBy(sql`1`),
   ]);
   const statuses = statusRows.map((r) => r.status).filter((s): s is string => !!s);
   const nameByKey = new Map(brands.map((b) => [b.key, b.name] as const));
 
   const ids = items.map((i) => i.id);
+  const statusById = ids.length ? await shownStatuses(ws, ids) : new Map<string, string>();
   const postsByContent = new Map<string, { platform: string; status: string }[]>();
   if (ids.length) {
     const rows = await db.query.posts.findMany({
@@ -167,7 +169,7 @@ async function listPage(c: Context): Promise<Response> {
     const brand = brands.find((b) => b.key === k);
     return html`<section class="lib-group">
       <div class="lib-group-head">${brandChip(k || null, brand)}<span class="panel-count">${list.length}</span></div>
-      <div class="lib-grid">${list.map((it) => libCard(it, postsByContent.get(it.id) ?? []))}</div>
+      <div class="lib-grid">${list.map((it) => libCard(it, statusById.get(it.id) ?? it.status, postsByContent.get(it.id) ?? []))}</div>
     </section>`;
   });
 
@@ -186,6 +188,12 @@ async function listPage(c: Context): Promise<Response> {
           : html`<div class="lib">${groupsHtml}</div>`}`,
     }),
   );
+}
+
+async function shownStatuses(ws: string, ids: string[]): Promise<Map<string, string>> {
+  const rows = await db.select({ id: contentTbl.id, status: shownStatus }).from(contentTbl)
+    .where(and(eq(contentTbl.workspace_id, ws), inArray(contentTbl.id, ids)));
+  return new Map(rows.map((r) => [r.id, r.status]));
 }
 
 // ── post card ────────────────────────────────────────────────────────────────
@@ -325,6 +333,8 @@ function postCardEdit(contentId: string, post: PostRow, article: boolean, { arti
   </article>`;
 }
 
+const contentBadge = (status: string, swap = "") => html`<span id="content-status"${raw(swap)}>${statusBadge(status)}</span>`;
+
 // ── publish panel ──────────────────────────────────────────────────────────────
 function rescheduleAll(contentId: string, views: PostView[]): Html | string {
   if (!views.some((v) => v.post.delivery_id && ["scheduled", "held"].includes(v.post.status))) return "";
@@ -402,10 +412,11 @@ async function detailPage(c: Context): Promise<Response> {
   const content = await getContent(id, ws);
   if (!content) return c.text("not found", 404);
 
-  const [brand, views, lic] = await Promise.all([
+  const [brand, views, lic, statusById] = await Promise.all([
     content.profile ? getBrand(ws, content.profile.trim()) : Promise.resolve(undefined),
     resolvePosts(ws, content.profile, content.posts),
     getInstanceLicense(),
+    shownStatuses(ws, [id]),
   ]);
 
   return c.html(
@@ -417,7 +428,7 @@ async function detailPage(c: Context): Promise<Response> {
       breadcrumb: `Content / ${content.title}`,
       primaryAction: btn({ label: "All content", href: "/content", variant: "ghost" }),
       body: html`<section class="panel">
-          <div class="panel-head"><h3>Content</h3>${brandChip(content.profile, brand)} ${statusBadge(content.status)}</div>
+          <div class="panel-head"><h3>Content</h3>${brandChip(content.profile, brand)} ${contentBadge(statusById.get(id) ?? content.status)}</div>
           <dl class="meta-list">
             <div class="meta-row"><dt>Type</dt><dd>${content.content_type ? icon(typeIcon(content.content_type), "ico", 14) : ""}<span class="mode-tag">${content.content_type ?? "—"}</span></dd></div>
             ${content.base_description ? html`<div class="meta-row"><dt>Base caption</dt><dd><span style="white-space:pre-wrap">${content.base_description}</span> ${copyBtn(content.base_description, "Copy")}</dd></div>` : ""}
@@ -438,7 +449,9 @@ async function renderPublishPanel(ws: string, contentId: string): Promise<Html |
   const content = await getContent(contentId, ws);
   if (!content) return null;
   const views = await resolvePosts(ws, content.profile, content.posts);
-  return publishPanel(contentId, views);
+  const status = (await shownStatuses(ws, [contentId])).get(contentId) ?? content.status;
+  // The badge sits outside the panel, so it is swapped along with it.
+  return html`${publishPanel(contentId, views)}${contentBadge(status, ' hx-swap-oob="true"')}`;
 }
 
 async function cardFragment(ws: string, contentId: string, postId: string, edit: false | EditState, notice?: Html): Promise<Html | null> {

@@ -466,3 +466,112 @@ it("reschedule forms return 404 for invalid resource identifiers", async () => {
     expect(res.status).toBe(404);
   }
 });
+
+describe("content badge follows its posts", () => {
+  type Sent = (typeof deliveries.$inferInsert)["status"];
+  // A plain string is a post without a delivery; "d:x" is a post whose delivery is in state x.
+  async function seed(states: string[], status = "draft", title = "Badge", ws = workspaceId) {
+    const [c] = await db.insert(content).values({ workspace_id: ws, title, status }).returning();
+    for (const state of states) await addPost(c!.id, state, ws);
+    return c!.id;
+  }
+  async function addPost(contentId: string, state: string, ws = workspaceId) {
+    let delivery_id: string | null = null;
+    if (state.startsWith("d:")) {
+      const [ch] = await db.insert(channels).values({ workspace_id: ws, platform: "instagram", platform_id: crypto.randomUUID(), connection_mode: "manual_token", token_encrypted: "", webhook_secret: "w" }).returning();
+      const [d] = await db.insert(deliveries).values({ workspace_id: ws, channel_id: ch!.id, format: "reel", status: state.slice(2) as Sent, payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+      delivery_id = d!.id;
+    }
+    // The delivery state wins over the post's own, so the latter is left stale here.
+    await db.insert(posts).values({ workspace_id: ws, content_id: contentId, platform: "instagram", status: delivery_id ? "planned" : state, delivery_id });
+  }
+  const page = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+  const badgeIn = (chunk: string) => chunk.match(/<span class="badge tone-(\w+)">([^<]*)</)?.slice(1).join(":");
+  const listBadge = (out: string, id: string) => badgeIn(out.split(`href="/content/${id}"`)[1]?.split("</a>")[0] ?? "");
+  const detailBadge = async (id: string) => badgeIn((await page(`/content/${id}`)).split("<h3>Content</h3>")[1]!);
+  const listed = (out: string) => [...out.matchAll(/class="lib-card" href="\/content\/([^"]+)"/g)].map((m) => m[1]!).sort();
+
+  const ATTENTION = "warn:Needs attention";
+  const SCHEDULED = "info:scheduled";
+  const PUBLISHED = "ok:Published";
+  const DRAFT = "neutral:draft";
+
+  it.each([
+    [["d:failed"], ATTENTION], [["d:held"], ATTENTION], [["d:unknown"], ATTENTION], [["needs_attention"], ATTENTION],
+    [["d:scheduled"], SCHEDULED], [["d:sending"], SCHEDULED], [["d:processing"], SCHEDULED], [["publishing"], SCHEDULED],
+    [["d:sent"], PUBLISHED], [["published"], PUBLISHED], [["published_external"], PUBLISHED],
+    [[], DRAFT], [["planned"], DRAFT], [["d:canceled"], DRAFT], [["planned", "canceled"], DRAFT],
+    [["d:sent", "d:failed"], ATTENTION], [["d:scheduled", "d:held"], ATTENTION],
+    [["d:sent", "d:scheduled"], SCHEDULED], [["d:sent", "planned", "d:canceled"], PUBLISHED],
+  ])("posts %j read %s on the list and the content page", async (states, badge) => {
+    if (!TEST_DB) return;
+    const id = await seed(states);
+    expect(listBadge(await page("/content"), id)).toBe(badge);
+    expect(await detailBadge(id)).toBe(badge);
+  });
+
+  it("shows any other stored status as it is", async () => {
+    if (!TEST_DB) return;
+    const id = await seed(["d:failed"], "in review");
+    expect(listBadge(await page("/content"), id)).toBe("neutral:in review");
+    expect(await detailBadge(id)).toBe("neutral:in review");
+  });
+
+  it("filters and offers statuses by what the badges say", async () => {
+    if (!TEST_DB) return;
+    const draft = await seed([]);
+    const scheduled = await seed(["d:scheduled"]);
+    const imported = await seed([], "scheduled");
+    const failed = await seed(["d:failed"]);
+    expect(listed(await page("/content?status=draft"))).toEqual([draft]);
+    expect(listed(await page("/content?status=scheduled"))).toEqual([scheduled, imported].sort());
+    expect(listed(await page("/content?status=needs_attention"))).toEqual([failed]);
+    const options = (await page("/content")).split('name="status"')[1]!.split("</select>")[0]!;
+    expect([...options.matchAll(/value="([^"]*)"/g)].map((m) => m[1])).toEqual(["", "draft", "needs_attention", "scheduled"]);
+    expect(options).toContain(">Needs attention</option>");
+  });
+
+  it("finds a match older than the newest 200 contents", async () => {
+    if (!TEST_DB) return;
+    const id = await seed(["d:scheduled"]);
+    await db.update(content).set({ created_at: new Date("2020-01-01T00:00:00Z") }).where(eq(content.id, id));
+    await db.insert(content).values(Array.from({ length: 205 }, (_, i) => ({ workspace_id: workspaceId, title: `filler ${i}`, status: "draft" })));
+    expect(listed(await page("/content?status=scheduled"))).toEqual([id]);
+    expect(listed(await page("/content?status=draft"))).toHaveLength(200);
+  });
+
+  it("ignores content, posts and statuses of another workspace", async () => {
+    if (!TEST_DB) return;
+    const [other] = await db.insert(workspaces).values({ name: "other", slug: `other-${crypto.randomUUID()}` }).returning();
+    try {
+      const theirs = await seed(["d:failed"], "draft", "Theirs", other!.id);
+      const mine = await seed([]);
+      await addPost(mine, "d:scheduled", other!.id);
+      const out = await page("/content");
+      expect(listed(out)).toEqual([mine]);
+      expect(listBadge(out, mine)).toBe(DRAFT);
+      expect(out).not.toContain('value="needs_attention"');
+      expect(listed(await page("/content?status=needs_attention"))).toEqual([]);
+      expect((await app.request(`/content/${theirs}`, { headers: { cookie } })).status).toBe(404);
+    } finally {
+      await db.delete(workspaces).where(eq(workspaces.id, other!.id));
+    }
+  });
+
+  it("updates the content page badge together with the publish panel", async () => {
+    if (!TEST_DB) return;
+    const { contentId, postId } = await seedMapped();
+    await db.update(content).set({ status: "draft" }).where(eq(content.id, contentId));
+    const out = await (await app.request(`/content/${contentId}/posts/${postId}/publish`, { method: "POST", headers: htmx })).text();
+    expect(badgeIn(out.split('id="content-status" hx-swap-oob="true">')[1] ?? "")).toBe(SCHEDULED);
+  });
+
+  it("leaves the status of the content API as stored", async () => {
+    if (!TEST_DB) return;
+    const id = await seed(["d:scheduled"]);
+    const api = async (path: string) => (await (await app.request(path, { headers: { cookie } })).json()) as { data: unknown };
+    expect((await api(`/api/v1/content/${id}`)).data).toMatchObject({ status: "draft" });
+    expect((await api("/api/v1/content?status=draft")).data).toMatchObject({ items: [{ id, status: "draft" }] });
+    expect((await api("/api/v1/content?status=scheduled")).data).toMatchObject({ items: [] });
+  });
+});

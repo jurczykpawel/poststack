@@ -25,8 +25,11 @@ const DELIVERY_TONE: Record<string, Tone> = {
 export function statusBadge(status: string): Html {
   const channel = CHANNEL_TONE[status];
   const tone: Tone = channel?.[0] ?? POST_TONE[status] ?? "neutral";
-  const label = channel?.[1] ?? POST_LABEL[status] ?? status;
-  return html`<span class="badge tone-${tone}">${label}</span>`;
+  return html`<span class="badge tone-${tone}">${statusLabel(status)}</span>`;
+}
+
+export function statusLabel(status: string): string {
+  return CHANNEL_TONE[status]?.[1] ?? POST_LABEL[status] ?? status;
 }
 
 /** Tone for an editorial post status (for compact dots/strips). */
