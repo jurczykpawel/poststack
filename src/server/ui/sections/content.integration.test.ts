@@ -414,6 +414,31 @@ describe("content cockpit", () => {
     expect(await res.text()).toContain("view delivery");
   });
 
+  it("says every platform is already scheduled when nothing is left to publish", async () => {
+    if (!TEST_DB) return;
+    const { contentId, postId } = await seedMapped();
+    await app.request(`/content/${contentId}/posts/${postId}/publish`, { method: "POST", headers: htmx });
+    const out = await (await app.request(`/content/${contentId}`, { headers: { cookie } })).text();
+    expect(out).toContain("Nothing to publish — every platform is already scheduled, sent or unmapped.");
+  });
+
+  it.each(["scheduled", "held"] as const)("offers no new time for a %s post of a removed channel, alone or with the others", async (status) => {
+    if (!TEST_DB) return;
+    const { contentId, postId } = await seedMapped();
+    await app.request(`/content/${contentId}/posts/${postId}/publish`, { method: "POST", headers: htmx });
+    await db.update(deliveries).set({ status }).where(eq(deliveries.workspace_id, workspaceId));
+    const [live] = await db.insert(channels).values({ workspace_id: workspaceId, platform: "facebook", platform_id: "fb1", connection_mode: "manual_token", token_encrypted: "", webhook_secret: "w" }).returning();
+    const [d] = await db.insert(deliveries).values({ workspace_id: workspaceId, channel_id: live!.id, format: "reel", status: "scheduled", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [other] = await db.insert(posts).values({ workspace_id: workspaceId, content_id: contentId, platform: "facebook", status: "scheduled", delivery_id: d!.id }).returning();
+    await db.update(channels).set({ deleted_at: new Date() }).where(eq(channels.platform_id, "ig1"));
+    const out = await (await app.request(`/content/${contentId}`, { headers: { cookie } })).text();
+    expect(out).toContain("The channel for this post was removed, so it cannot be published.");
+    expect(out).not.toContain(`/content/${contentId}/posts/${postId}/reschedule`);
+    expect(out).toContain(`/content/${contentId}/posts/${other!.id}/reschedule`);
+    expect(out).not.toContain(`action="/content/${contentId}/reschedule"`);
+    expect(out).toContain("The channel for one of these posts was removed, so they cannot all be rescheduled together.");
+  });
+
   it("an already-published post shows the link, not a publish control", async () => {
     if (!TEST_DB) return;
     await db.insert(brands).values({ workspace_id: workspaceId, key: "tsa", name: "TSA" });
