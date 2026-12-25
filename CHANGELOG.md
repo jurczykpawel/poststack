@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.27.26] - 2026-12-25
+
 ### Changed
 - API: `POST /api/v1/contacts` now refuses unknown fields with 422 naming each one, instead of ignoring them.
 
