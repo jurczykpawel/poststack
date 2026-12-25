@@ -103,6 +103,20 @@ function page<T extends { created_at: Date; id: string }>(rows: T[], limit: numb
 
 // ── content (workspace-scoped) ──────────────────────────────────────────────────
 
+// The status the dashboard shows and filters by: a draft follows its posts (delivery state first), any
+// other stored value stays. Posts and deliveries are plain SQL, because the relational query builder
+// re-aliases every Drizzle column of a filter to the content table.
+export const shownStatus = sql<string>`case when content.status = 'draft' then (
+  select case
+    when bool_or(coalesce(d.status::text, p.status) in ('failed', 'held', 'unknown', 'needs_attention')) then 'needs_attention'
+    when bool_or(coalesce(d.status::text, p.status) in ('scheduled', 'sending', 'processing', 'publishing')) then 'scheduled'
+    when bool_or(coalesce(d.status::text, p.status) in ('sent', 'published', 'published_external')) then 'published'
+    else 'draft'
+  end
+  from posts p left join deliveries d on d.id = p.delivery_id and d.workspace_id = p.workspace_id
+  where p.content_id = content.id and p.workspace_id = content.workspace_id
+) else content.status end`;
+
 export async function createContent(input: ContentWritable, workspaceId: string, idempotencyKey?: string, requestHash?: string): Promise<ContentRow> {
   const values = mapFields(input, CONTENT_MAP, CONTENT_DATES) as typeof contentTable.$inferInsert;
   values.workspace_id = workspaceId;
@@ -130,6 +144,7 @@ export async function listContent(args: {
   cursor?: string;
   sort?: string;
   status?: string;
+  shownStatus?: string;
   profile?: string;
   contentType?: string;
   q?: string;
@@ -139,6 +154,7 @@ export async function listContent(args: {
     eq(contentTable.workspace_id, args.workspaceId),
     ks.where,
     args.status ? eq(contentTable.status, args.status) : undefined,
+    args.shownStatus ? eq(shownStatus, args.shownStatus) : undefined,
     args.profile ? eq(contentTable.profile, args.profile) : undefined,
     args.contentType ? eq(contentTable.content_type, args.contentType) : undefined,
     args.q ? ilike(contentTable.title, `%${args.q}%`) : undefined,

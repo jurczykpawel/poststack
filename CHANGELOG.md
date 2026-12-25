@@ -13,6 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - API: `POST /api/v1/contacts` now refuses unknown fields with 422 naming each one, instead of ignoring them.
 
 ### Fixed
+- Content now shows whether a draft's posts are scheduled, published or need attention, and its status filter matches.
 - Settings → License and PRO features no longer hang when the license server does not answer.
 - The bundled nginx now accepts media uploads up to 4 GiB; existing installations need the new `docker/nginx.conf`.
 - A media upload that takes longer than 5 minutes is no longer cut off; the app now allows one hour.
