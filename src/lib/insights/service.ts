@@ -33,8 +33,8 @@ function publicStatus(ref: ChannelRef, context: Awaited<ReturnType<typeof reposi
   const stale = !!last && Date.now() - last.getTime() > 48 * 3600000;
   let reason: InsightReason = c?.reason ?? (mode === "off" ? "collection_off" : "first_sync");
   if (mode === "off") reason = "collection_off";
-  else if (channel.status !== "active") reason = "channel_paused";
-  else if (state === "needs_reauth") reason = "token_required";
+  else if (channel.status === "paused" || channel.status === "disabled") reason = "channel_paused";
+  else if (channel.status === "needs_reauth" || state === "needs_reauth") reason = "token_required";
   else if (state === "missing_permission") reason = "permission_required";
   else if (reason === "none" && !last) reason = "first_sync";
   else if (reason === "none" && stale) reason = "worker_delayed";

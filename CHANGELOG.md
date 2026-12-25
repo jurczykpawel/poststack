@@ -12,6 +12,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - When access to a channel cannot be renewed, or a post's media cannot be read, on every attempt, the post is now shown as failed with the reason and you get the usual alert, instead of staying scheduled and never going out.
 - LinkedIn: a post with several photos now publishes all of them, in the order you chose, from both the API and Compose. A list with more than 9 photos, or with photos and video together, is refused with a message instead of being cut to the first file.
+- Insights keeps saved readings visible when YouTube or Instagram needs a new sign-in. Links to unsupported platforms now explain which channel to choose.
 
 ## [0.29.0] - 2026-12-25
 

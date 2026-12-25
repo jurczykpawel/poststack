@@ -4,6 +4,8 @@ Account Insights shows the statistics Instagram shares about a professional acco
 
 Insights is a **PRO** feature (the `insights` entitlement in the publishing area). One account (channel) is shown at a time; numbers of different accounts are never added together.
 
+With collection on, a channel requiring sign-in returns `reason: token_required`. Account and Posts keep the latest readings below the sign-in prompt. Refresh and delay warnings stay hidden. Paused and disabled channels return `reason: channel_paused`.
+
 ## What release A covers
 
 | Covered | Not covered yet |

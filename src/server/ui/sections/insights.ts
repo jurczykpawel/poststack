@@ -59,9 +59,12 @@ const accessAction = (channel: ReconnectTarget, label: string) => channel.platfo
 const latestOnly = (report: Report) => report.catalog.every((m) => !m.active || m.aggregation === "latest_snapshot");
 const hasReading = (report: Report) => report.summary.some((s) => s.aggregation === "latest_snapshot" && s.value !== null);
 
+const requiresAccess = (status: InsightStatus) =>
+  status.reason === "token_required" || status.displayStatus === "additional_access_required";
+
 /** "worker delayed": no success for 48 h, or a first sync attempt without progress for 15 min. */
 export function workerDelayed(status: InsightStatus, now = Date.now()): boolean {
-  if (status.collectionMode !== "on" || status.reason === "channel_paused" || status.displayStatus === "additional_access_required") return false;
+  if (status.collectionMode !== "on" || status.reason === "channel_paused" || requiresAccess(status)) return false;
   if (status.lastSuccessfulSyncAt) return now - Date.parse(status.lastSuccessfulSyncAt) > 48 * HOUR;
   return !!status.lastAttemptAt && now - Date.parse(status.lastAttemptAt) > 15 * 60000;
 }
@@ -79,9 +82,9 @@ function accessState(status: InsightStatus, report: Report, retained: boolean, c
         <button type="submit" class="btn btn-primary">Turn on Insights</button></form>`);
   }
   if (status.reason === "channel_paused") return stateCard("warn", t("insights.paused.title"), t("insights.paused.body"), html`<a class="btn btn-secondary" href="/channels/${id}">Open channel</a>`);
-  if (status.displayStatus === "additional_access_required") {
+  if (requiresAccess(status)) {
+    if (status.reason === "token_required") return stateCard("warn", t("insights.reauth.title"), youtube ? t("insights.youtube.reauth.body") : t("insights.reauth.body"), accessAction(channel, "Sign in again"));
     if (status.state === "unsupported") return stateCard("warn", t("insights.unsupported.title"), t("insights.unsupported.body"), html`<a class="btn btn-secondary" href="/channels">Go to Channels</a>`);
-    if (status.state === "needs_reauth") return stateCard("warn", t("insights.reauth.title"), youtube ? t("insights.youtube.reauth.body") : t("insights.reauth.body"), accessAction(channel, "Sign in again"));
     const missing = status.missingPermissions.length ? html`<ul class="ins-perms">${status.missingPermissions.map((p) => html`<li><code>${p}</code></li>`)}</ul>` : "";
     return stateCard("warn", t("insights.permission.title"), youtube ? t("insights.youtube.permission.body") : html`${t("insights.permission.body")} ${t("insights.permission.declined")}${missing}`, accessAction(channel, "Grant Insights access"));
   }
@@ -203,20 +206,25 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
   // Every form below carries the channel actually shown, also when the URL relied on the default.
   const q = channel ? { ...data.query, channel: channel.id } : data.query;
   const status = report?.status ?? null;
-  const canRefresh = !!status && status.collectionMode === "on" && status.displayStatus !== "additional_access_required" && status.reason !== "channel_paused";
+  const canRefresh = !!status && status.collectionMode === "on" && !requiresAccess(status) && status.reason !== "channel_paused";
   const head = html`<div class="ins-head"><div><h1>${t("insights.title")}</h1><p class="section-intro">${t("insights.intro")}</p></div>
     ${canRefresh ? html`<form method="post" action="${PATH}/refresh" hx-post="${PATH}/refresh" hx-target="#insights-sync" hx-swap="outerHTML">
       <input type="hidden" name="channel" value="${selected!.channelId}" />${hidden(q, ["channel", "metric"])}
       <button type="submit" class="btn btn-secondary">Refresh data</button></form>` : ""}</div>`;
   let body: Html;
-  if (!channels.length && !q.brand) {
+  if (data.unsupported) {
+    body = html`${channels.length ? filters(channels, q, brands, null, false) : ""}${stateCard("info",
+      t("insights.platform.title", { platform: PLATFORM_LABELS[data.unsupported] ?? data.unsupported }),
+      channels.length ? t("insights.platform.body") : t("insights.noChannels.body", { platforms: insightPlatforms().join(", ") }),
+      channels.length ? undefined : html`<a class="btn btn-secondary" href="/channels">Go to Channels</a>`)}`;
+  } else if (!channels.length && !q.brand) {
     body = stateCard("info", t("insights.noChannels.title"), t("insights.noChannels.body", { platforms: insightPlatforms().join(", ") }), html`<a class="btn btn-secondary" href="/channels">Go to Channels</a>`);
   } else if (!channel || !report || !status) {
     body = html`${filters(channels, q, brands, null)}${stateCard("info", t("insights.missing.title"), t("insights.missing.body"))}`;
   } else {
     const hasData = posts ? posts.posts.length > 0 : report.series.length > 0 || hasReading(report);
     const access = accessState(status, report, hasData, channel, q);
-    const showData = !access || (status.collectionMode === "off" && hasData) || status.displayStatus === "additional_access_required" && hasData;
+    const showData = !access || (status.collectionMode === "off" && hasData) || requiresAccess(status) && hasData;
     const tab = (view: InsightsQuery["view"], label: string) => screenLink({ ...q, view, sort: "", cursor: "" }, label, "ins-tab", q.view === view);
     const tabs = hasPosts ? html`<nav class="ins-tabs" aria-label="Insights views">${tab("", "Account")}${tab("posts", "Posts")}</nav>` : "";
     const platform = PLATFORM_LABELS[channel.platform] ?? channel.platform;
