@@ -404,7 +404,9 @@ schedule and any copies stored separately.
 The instance operator can set YouTube direct publishing, TikTok, LinkedIn, X and Threads
 client IDs/keys and secrets in **Settings → Integrations**. Google also shows the separate
 `GOOGLE_CLIENT_*` pair used by the dedicated YouTube/Gmail connection flow; direct publishing
-uses `YOUTUBE_CLIENT_*`. Each pair must match the OAuth app that issued the channel token.
+uses `YOUTUBE_CLIENT_*`. A YouTube access token is renewed with `GOOGLE_CLIENT_*` first; if
+Google refuses that pair or it is not set, the `YOUTUBE_CLIENT_*` pair is tried. A pair with an
+empty value is skipped, so a channel connected in the dashboard needs only `GOOGLE_CLIENT_*`.
 
 Settings are stored encrypted in the existing instance settings table and override the
 matching environment variables. Blank form fields keep their current values; **Use environment

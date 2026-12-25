@@ -4,12 +4,13 @@ import { sourceSize } from "./range-source";
 import { uploadYouTube } from "./youtube-upload";
 import type { TokenSet } from "./types";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle } from "./types";
-import { PermanentError } from "./errors";
+import { PermanentError, TokenInvalidError } from "./errors";
 import { classifyHttp, oauth2Refresh } from "./http";
 import { assertAllowedHost } from "./follow";
 import { readProviderCover } from "./download";
 import { asString } from "./util";
 import { safeFetch } from "@/lib/media/ssrf";
+import { getConfig } from "@/lib/settings/config";
 
 const CAPS: FormatCapability[] = [
   {
@@ -61,12 +62,27 @@ export const youtubeProvider: Provider = {
     };
   },
 
+  // A channel connected in the dashboard belongs to the GOOGLE_CLIENT_* app, one connected through
+  // /api/oauth/connect/youtube to the YOUTUBE_CLIENT_* app: try each configured app in that order.
   async refreshToken(tokens: TokenSet): Promise<TokenSet> {
-    return oauth2Refresh({
-      tokenUrl: "https://oauth2.googleapis.com/token",
-      ...await oauthCredentials("youtube"),
-      refreshToken: tokens.refreshToken ?? "",
-    });
+    const dashboard = { clientId: await getConfig("GOOGLE_CLIENT_ID"), clientSecret: await getConfig("GOOGLE_CLIENT_SECRET") };
+    const direct = await oauthCredentials("youtube");
+    const apps = [dashboard, direct].filter((app) => app.clientId && app.clientSecret);
+    if (apps.length === 2 && direct.clientId === dashboard.clientId && direct.clientSecret === dashboard.clientSecret) apps.pop();
+    if (!apps.length) throw new Error("YouTube access cannot be renewed: set the Google OAuth Client ID and Secret in Settings → Integrations.");
+
+    let dead: TokenInvalidError | undefined;
+    let refused: unknown;
+    for (const app of apps) {
+      try {
+        return await oauth2Refresh({ tokenUrl: "https://oauth2.googleapis.com/token", ...app, refreshToken: tokens.refreshToken ?? "" });
+      } catch (err) {
+        if (err instanceof TokenInvalidError) dead ??= err;
+        else if (err instanceof PermanentError && /\b(unauthorized_client|invalid_request)$/.test(err.message)) refused = err;
+        else throw err;
+      }
+    }
+    throw dead ?? refused;
   },
 
   async healthCheck(tokens: TokenSet): Promise<AccountInfo> {
