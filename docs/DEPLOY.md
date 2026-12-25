@@ -260,6 +260,21 @@ ensure repeat runs preserve existing data and the final schema, including rename
 AI-drafted replies remain **PRO**, use the existing `AI_*` provider config (**BYOK**) and respect
 `AI_DRAFT_DAILY_LIMIT` (default `0` = unlimited).
 
+### 2.5 Bundled nginx config and upload limits
+
+`docker/nginx.conf` comes from your checkout, not from the app image, so pulling a new image does not
+update it. When a release changes it, update the checkout and recreate only nginx:
+
+```bash
+git pull
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate nginx
+docker compose -f docker-compose.prod.yml exec nginx nginx -t
+```
+
+StackPilot installs keep their own `nginx.conf` in the stack directory. A proxy in front of nginx can
+have its own request size limit (Cloudflare: [100 MB on Free and Pro](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/)).
+If you raise `MEDIA_MAX_BYTES` above 4 GiB, raise `client_max_body_size` for `/api/v1/media` too.
+
 ---
 
 ## 3. Rollback

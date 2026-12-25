@@ -627,7 +627,8 @@ Neither path adds a watermark or logo.
 
 URL ingestion streams into S3 multipart storage with an in-flight SHA-256 checksum. The default
 `MEDIA_MAX_BYTES` is 4 GiB; keep overrides within the storage backend's single-object copy limit
-(5 GiB for S3). Reserve temporary disk space for each concurrent ingest so `ffprobe` can inspect
+(5 GiB for S3); above 4 GiB, also raise the
+[bundled nginx limit](docs/DEPLOY.md#25-bundled-nginx-config-and-upload-limits). Reserve temporary disk space for each concurrent ingest so `ffprobe` can inspect
 complete files, including videos with metadata at the end. `MEDIA_FETCH_TIMEOUT_MS` defaults to
 one hour. The development in-memory adapter retains its 256 MiB limit; use S3 for larger files.
 Uploaded and ingested images are decoded once to reject damaged or incomplete files; for animated
