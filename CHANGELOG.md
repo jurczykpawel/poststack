@@ -10,6 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- The delivery alert for a temporary error now goes out only when the last try fails, not before an automatic retry that may still deliver the message.
 - A send cut off by a restart now shows "Delivery unknown" and raises one delivery alert also when the hourly cleanup is what finds it, including a resumed message that stayed "Held" and sends without a conversation entry, which stay in your recent sends. An interrupted first comment reports its event once.
 - Overview: the Failed and Held tiles say "1 post" and "1 reply" instead of "1 posts" and "1 replies".
 - AI providers: when the model list, a connection test or saving a provider fails, the message now says why, for example that the API key is invalid.

@@ -2527,13 +2527,43 @@ describe("alert triggers (real Postgres)", () => {
     delete process.env.CHANNEL_ALERT_WEBHOOK_URL;
   });
 
+  const tryNo = (attempts: number) => ({ logger: { info: () => {} }, job: { id: `try-${attempts}`, attempts, max_attempts: 3 } }) as never;
+  const reply = (key: string) => ({ channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: key }) as never;
+  const APPROVED = "approval:eeeeeeee-0000-4000-8000-0000000000a3";
+
+  it.each([["a reply", "retried"], ["an approved draft", APPROVED]])("raises no alert when %s goes out on a later try", async (_what, key) => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
+    await expect(w.processOutgoingMessage(reply(key), tryNo(1))).rejects.toThrow();
+    await w.processOutgoingMessage(reply(key), tryNo(2));
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+    expect(alerts).toEqual([]);
+  });
+
+  it("raises one alert when an approved draft fails its last try", async () => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValue(new Error("network blip"));
+    for (const n of [1, 2, 3]) await expect(w.processOutgoingMessage(reply(APPROVED), tryNo(n))).rejects.toThrow();
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "network blip"]]);
+  });
+
+  it.each([["a reply", "throttled"], ["an approved draft", APPROVED]])("raises one alert when the platform limit outlasts every retry of %s", async (_what, key) => {
+    if (!TEST_DB) return;
+    await db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "failed", payload: {}, attempts: 9 });
+    provider.sendMessage.mockRejectedValue(new RateLimitError("rate limited", 1_000));
+    for (const n of [1, 2]) await expect(w.processOutgoingMessage(reply(key), tryNo(n))).rejects.toThrow();
+    expect(alerts).toEqual([]);
+    await expect(w.processOutgoingMessage(reply(key), tryNo(3))).rejects.toThrow();
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "rate limited"]]);
+  });
+
   it("a transient delivery failure raises a delivery_failed alert", async () => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
     await expect(
       w.processOutgoingMessage(
-        { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: "alert-failed" } as never,
-        helpers,
+        reply("alert-failed"),
+        tryNo(3),
       ),
     ).rejects.toThrow();
     expect(alerts.some((a) => a.type === "delivery_failed" && a.channel_id === CH)).toBe(true);
@@ -2575,8 +2605,8 @@ describe("alert triggers (real Postgres)", () => {
     for (const key of ["thr-1", "thr-2", "thr-3"]) {
       await expect(
         w.processOutgoingMessage(
-          { channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: key } as never,
-          helpers,
+          reply(key),
+          tryNo(3),
         ),
       ).rejects.toThrow();
     }

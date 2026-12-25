@@ -319,6 +319,11 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     }
   };
 
+  /** A send that still has a retry is not the operator's problem yet. */
+  const alertIfDead = async (detail: string) => {
+    if (finalAttempt) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail });
+  };
+
   if (channel.deleted_at || channel.status === "disabled") {
     if (approvalId && finalAttempt) await recordFailure("Channel disabled or disconnected");
     throw new Error(unavailable);
@@ -425,14 +430,14 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
         return "rate_limited";
       }
       helpers.logger.info(`delivery ${deliveryKey} rate-limited past retry budget — failing`);
+      await alertIfDead(publicErrorText(e));
       throw e;
     }
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
     const detail = publicErrorText(e);
     await recordFailure(detail);
-    // Surface the failed delivery (throttled per channel, so a flapping send doesn't storm).
-    await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail });
+    await alertIfDead(detail);
     throw e;
   }
 
