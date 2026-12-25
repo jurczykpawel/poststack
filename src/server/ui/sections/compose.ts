@@ -532,7 +532,7 @@ async function composePage(
               <p class="notice notice-info" role="status" x-show="mediaBusy" x-cloak>Preparing media…</p>
               <template x-if="mediaVideo(mediaUrl.trim())"><video hidden preload="metadata" :src="mediaUrl.trim()" @loadedmetadata="videoSec = $el.duration" @emptied="videoSec = 0"></video></template>
               <p class="notice notice-info" role="status" data-story-split x-show="storySplitNotice()" x-text="storySplitNotice()" x-cloak></p>
-              <p class="notice notice-warn" role="status" x-show="mediaNotice || (type==='carousel' &amp;&amp; allMedia().length&lt;2)" x-text="mediaNotice || &quot;format 'carousel' needs >= 2 media&quot;" x-cloak></p>
+              <p class="notice notice-warn" role="status" x-show="mediaNotice || (type==='carousel' &amp;&amp; allMedia().length&lt;2)" x-text="mediaNotice || &quot;Add at least 2 photos or videos for a carousel.&quot;" x-cloak></p>
             </div>
           </section>
 

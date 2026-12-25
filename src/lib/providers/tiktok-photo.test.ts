@@ -39,7 +39,7 @@ describe("TikTok photo posts", () => {
     expect(caps.map(c => c.format)).toEqual(["video", "image", "carousel"]);
     const req = (n: number) => ({ format: "carousel", media: Array.from({ length: n }, () => ({ mediaId: "m" })) });
     expect(validate(tiktokProvider, req(35)).ok).toBe(true);
-    expect(validate(tiktokProvider, req(36))).toMatchObject({ ok: false, errors: ["format 'carousel' allows <= 35 media"] });
+    expect(validate(tiktokProvider, req(36))).toMatchObject({ ok: false, errors: ["A carousel can have up to 35 photos."] });
     expect(validate(tiktokProvider, req(2), { mediaKinds: ["image", "video"] }).ok).toBe(false);
   });
 

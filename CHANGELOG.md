@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- Compose and the API now say in plain words how many photos or videos a carousel needs.
+
 ## [0.27.26] - 2026-12-25
 
 ### Changed
