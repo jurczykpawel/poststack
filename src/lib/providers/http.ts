@@ -7,6 +7,10 @@ type HttpContext = {
   body?: unknown;
 };
 
+const PLATFORM_NAMES = { meta: "Meta", threads: "Threads", youtube: "YouTube", x: "X", linkedin: "LinkedIn", telegram: "Telegram" };
+/** Ends an outage message only while something will really run the work again. */
+export const RETRY_PROMISE = " We will try again automatically.";
+
 /** Retry-After (RFC 9110) or X's Unix reset timestamp; bounded to 1s–24h. */
 function retryDelay({ headers, provider, body }: HttpContext): number {
   const tg = (body as { parameters?: { retry_after?: unknown } } | undefined)?.parameters?.retry_after;
@@ -39,7 +43,10 @@ export function classifyHttp(
   if (status === 429 || (status === 503 && context.headers?.has("retry-after"))) {
     return new RateLimitedError(`provider rate limit/unavailable: ${detail}`, retryDelay(context), phase);
   }
-  if (status >= 500) return new TransientError(provider === "tiktok" ? detail : `upstream ${status}`, phase);
+  if (status >= 500) {
+    const name = provider === "tiktok" ? undefined : provider ? PLATFORM_NAMES[provider] : "The platform";
+    return new TransientError(name ? `${name} is temporarily unavailable (${status}).${phase === "pre_commit" ? RETRY_PROMISE : ""}` : detail, phase);
+  }
   if (provider === "tiktok" && code === "scope_not_authorized") {
     return new PermissionError("TikTok permission required: video.publish (scope_not_authorized)");
   }
@@ -61,6 +68,7 @@ export function classifyHttp(
 
 /** Standard OAuth2 refresh_token grant. Preserves the old refresh token if none returned (#1383). */
 export async function oauth2Refresh(args: {
+  provider?: HttpContext["provider"];
   tokenUrl: string;
   clientId: string;
   clientIdParam?: "client_id" | "client_key";
@@ -95,7 +103,7 @@ export async function oauth2Refresh(args: {
     expires_in?: number;
     error?: string;
   };
-  if (res.status >= 500) throw classifyHttp(res.status, undefined, "pre_commit", { headers: res.headers, body: json });
+  if (res.status >= 500) throw classifyHttp(res.status, undefined, "pre_commit", { provider: args.provider, headers: res.headers, body: json });
   if (!res.ok || !json.access_token || json.error) {
     // OAuth2 'invalid_grant' = the refresh token is expired/revoked — unrecoverable, needs reconnect.
     // Must be TokenInvalid (-> needs_reauth) not a retryable error, else the worker retries forever.

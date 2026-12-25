@@ -128,3 +128,26 @@ describe("HTTP classification fallback", () => {
     expect(classifyHttp(401, undefined, "pre_commit", { provider: "tiktok", body: { error: { code: "scope_not_authorized" } } })).toBeInstanceOf(PermissionError);
   });
 });
+
+describe("temporary platform outage text", () => {
+  const retry = " We will try again automatically.";
+  it.each([
+    ["youtube", "YouTube"], ["x", "X"], ["linkedin", "LinkedIn"], ["threads", "Threads"], ["telegram", "Telegram"], ["meta", "Meta"],
+  ] as const)("names %s and promises a retry only before commit", (provider, name) => {
+    const text = `${name} is temporarily unavailable (503).`;
+    expect(classifyHttp(503, "raw", "pre_commit", { provider })).toMatchObject({ message: text + retry, kind: "transient", phase: "pre_commit" });
+    expect(classifyHttp(503, "raw", "commit_uncertain", { provider })).toMatchObject({ message: text, kind: "transient", phase: "commit_uncertain" });
+  });
+  it("stays generic without a known platform", () => {
+    expect(classifyHttp(502, undefined, "pre_commit").message).toBe(`The platform is temporarily unavailable (502).${retry}`);
+    expect(classifyHttp(500).message).toBe("The platform is temporarily unavailable (500).");
+  });
+  it("keeps the TikTok description", () => {
+    expect(classifyHttp(503, "TikTok is busy", "pre_commit", { provider: "tiktok" }).message).toBe("TikTok is busy");
+  });
+  it("names the platform when renewing access", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    await expect(oauth2Refresh({ provider: "youtube", tokenUrl: "https://x/token", clientId: "c", clientSecret: "s", refreshToken: "RT" }))
+      .rejects.toThrow(`YouTube is temporarily unavailable (503).${retry}`);
+  });
+});

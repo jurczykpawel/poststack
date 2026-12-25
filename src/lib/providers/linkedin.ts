@@ -44,6 +44,7 @@ export const linkedinProvider: Provider = {
 
   async refreshToken(tokens: TokenSet): Promise<TokenSet> {
     return oauth2Refresh({
+      provider: "linkedin",
       tokenUrl: "https://www.linkedin.com/oauth/v2/accessToken",
       ...await oauthCredentials("linkedin"),
       refreshToken: tokens.refreshToken ?? "",

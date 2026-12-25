@@ -5,6 +5,7 @@ import { authenticateDashboard } from "@/lib/auth";
 import { getInstanceLicense, ProRequiredError } from "@/lib/license/gate";
 import { readPick, listPickOptions, connectPicked, clearPickCookie, type PickOption } from "@/lib/oauth/pick";
 import { ProviderError } from "@/lib/providers/errors";
+import { RETRY_PROMISE } from "@/lib/providers/http";
 import { renderPage } from "../layout";
 import { platformLabel } from "../components/platform";
 import { errorText } from "@/lib/redact";
@@ -48,7 +49,8 @@ async function pickPage(c: Context, notice?: string): Promise<Response> {
     options = await listPickOptions(ctx.platform, ctx.tokens);
   } catch (e) {
     if (!(e instanceof ProviderError)) console.error(`[channel-pick] ${ctx.platform} listing failed:`, errorText(e));
-    error = e instanceof ProviderError ? e.message : "Could not load your accounts from the provider. Try again.";
+    // Nothing re-runs this page, so it must not say that something will.
+    error = e instanceof ProviderError ? e.message.replace(RETRY_PROMISE, "") : "Could not load your accounts from the provider. Try again.";
   }
   const pages = options.filter((o) => o.kind === "page");
   const lic = await getInstanceLicense();

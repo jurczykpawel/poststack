@@ -152,6 +152,15 @@ describe("LinkedIn Company Pages picker (real Postgres)", () => {
     expect(denied.headers.get("location")).toBe("http://localhost:3000/channels?error=scope_unavailable");
   });
 
+  it("reports a LinkedIn outage on the picker without promising a retry", async () => {
+    if (!TEST_DB) return;
+    const cookie = await authorizePages();
+    stubLinkedIn(Response.json({}, { status: 503 }));
+    const body = await (await app.request("/channels/pick/linkedin", { headers: { cookie } })).text();
+    expect(body).toContain("LinkedIn is temporarily unavailable (503).");
+    expect(body).not.toContain("try again automatically");
+  });
+
   it("a plain LinkedIn state never opens the picker (profile connect unchanged)", async () => {
     if (!TEST_DB) return;
     const start = await app.request("/api/oauth/connect/linkedin", { headers: { cookie: session } });

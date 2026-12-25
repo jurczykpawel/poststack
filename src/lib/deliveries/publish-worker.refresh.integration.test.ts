@@ -256,14 +256,24 @@ describe("YouTube pre-publish refresh", () => {
     expect((await delivery(postId)).status).toBe("held");
   });
 
+  it("does not promise a retry after the last attempt", async () => {
+    if (!TEST_DB) return;
+    apps(GOOGLE, DIRECT);
+    stubGoogle(() => new Response("{}", { status: 503 }));
+    const { postId } = await seed();
+    const last = { ...helpers, job: { attempts: 10, max_attempts: 10 } } as unknown as JobHelpers;
+    await expect(processPublish({ postId }, last)).rejects.toThrow("YouTube is temporarily unavailable (503).");
+    expect(await delivery(postId)).toMatchObject({ status: "scheduled", last_error: "YouTube is temporarily unavailable (503)." });
+  });
+
   it("shows why a post is still waiting and clears it once sent", async () => {
     if (!TEST_DB) return;
     apps(GOOGLE, DIRECT);
     stubGoogle(() => new Response("{}", { status: 503 }));
     const { postId } = await seed();
-    await expect(processPublish({ postId }, helpers)).rejects.toThrow("upstream 503");
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow("YouTube is temporarily unavailable (503). We will try again automatically.");
     expect(tokenCalls).toEqual(["panel-id"]);
-    expect(await delivery(postId)).toMatchObject({ status: "scheduled", attempts: 0, last_error: "upstream 503" });
+    expect(await delivery(postId)).toMatchObject({ status: "scheduled", attempts: 0, last_error: "YouTube is temporarily unavailable (503). We will try again automatically." });
     stubGoogle(granted);
     await processPublish({ postId }, helpers);
     expect(await delivery(postId)).toMatchObject({ status: "sent", last_error: null });

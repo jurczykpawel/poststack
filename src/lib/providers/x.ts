@@ -38,6 +38,7 @@ export const xProvider: Provider = {
   async refreshToken(tokens: TokenSet): Promise<TokenSet> {
     // X rotates the refresh token on each use; oauth2Refresh stores the new one.
     return oauth2Refresh({
+      provider: "x",
       tokenUrl: `${API}/oauth2/token`,
       ...await oauthCredentials("x"),
       refreshToken: tokens.refreshToken ?? "",

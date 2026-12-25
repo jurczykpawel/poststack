@@ -75,7 +75,7 @@ export const youtubeProvider: Provider = {
     let refused: unknown;
     for (const app of apps) {
       try {
-        return await oauth2Refresh({ tokenUrl: "https://oauth2.googleapis.com/token", ...app, refreshToken: tokens.refreshToken ?? "" });
+        return await oauth2Refresh({ provider: "youtube", tokenUrl: "https://oauth2.googleapis.com/token", ...app, refreshToken: tokens.refreshToken ?? "" });
       } catch (err) {
         if (err instanceof TokenInvalidError) dead ??= err;
         else if (err instanceof PermanentError && /\b(unauthorized_client|invalid_request)$/.test(err.message)) refused = err;
