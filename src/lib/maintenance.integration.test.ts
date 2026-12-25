@@ -125,6 +125,11 @@ describe("pruneExpired (real Postgres)", () => {
     expect(apvs.map((r) => r.id).sort()).toEqual([APV_PENDING, APV_RECENT].sort());
   });
 
+  const cleanUp = async (now: Date) => {
+    await (await import("./maintenance")).sweepInterruptedSends(now);
+    await pruneExpired(now);
+  };
+
   it("marks an interrupted send unknown while its reply still waits, and keeps that record", async () => {
     if (!TEST_DB) return;
     const [reply] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "pending" }).returning({ id: s.messages.id });
@@ -133,7 +138,7 @@ describe("pruneExpired (real Postgres)", () => {
       { ...row, delivery_key: "dk-interrupted", status: "sending", updated_at: new Date(NOW.getTime() - 5 * 3_600_000) },
       { ...row, delivery_key: "dk-unknown-old", status: "unknown", updated_at: new Date(NOW.getTime() - 91 * DAY) },
     ]);
-    await pruneExpired(NOW);
+    await cleanUp(NOW);
     const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-interrupted", "dk-unknown-old"]));
     expect(rows.map((r) => r.status)).toEqual(["unknown", "unknown"]);
   });
@@ -142,8 +147,8 @@ describe("pruneExpired (real Postgres)", () => {
     if (!TEST_DB) return;
     const [reply] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "held" }).returning({ id: s.messages.id });
     await db.insert(s.outboundDeliveries).values({ delivery_key: "dk-held-cut", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: { heldMessageId: reply!.id }, updated_at: new Date(NOW.getTime() - 5 * 3_600_000) });
-    await pruneExpired(NOW);
-    await pruneExpired(new Date(NOW.getTime() + 8 * DAY));
+    await cleanUp(NOW);
+    await cleanUp(new Date(NOW.getTime() + 8 * DAY));
     expect((await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, "dk-held-cut") }))?.status).toBe("unknown");
     expect((await db.query.messages.findFirst({ where: eq(s.messages.id, reply!.id) }))?.status).toBe("pending");
   });
@@ -192,9 +197,9 @@ describe("pruneExpired (real Postgres)", () => {
     if (!TEST_DB) return;
     await db.insert(s.outboundDeliveries).values([
       { delivery_key: "dk-sending-stuck", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {}, updated_at: new Date(NOW.getTime() - 8 * DAY) },
-      { delivery_key: "dk-sending-fresh", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {}, updated_at: new Date(NOW.getTime() - 3_600_000) },
+      { delivery_key: "dk-sending-fresh", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: {}, updated_at: new Date(NOW.getTime() - 600_000) },
     ]);
-    await pruneExpired(NOW);
+    await cleanUp(NOW);
     const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-sending-stuck", "dk-sending-fresh"]));
     expect(rows.map((r) => `${r.delivery_key} ${r.status}`).sort()).toEqual(["dk-sending-fresh sending", "dk-sending-stuck unknown"]);
   });

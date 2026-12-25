@@ -1,5 +1,5 @@
 import { sweepInsights } from "@/lib/insights/schedule";
-import { pruneExpired } from "@/lib/maintenance";
+import { pruneExpired, sweepInterruptedSends } from "@/lib/maintenance";
 import { pruneOldMessages } from "@/lib/retention";
 import { pruneYouTubeData } from "@/lib/youtube/retention";
 import { scanExpiringTokens } from "@/lib/workers/token-refresh-scan";
@@ -71,9 +71,13 @@ export const cronTaskList = {
   },
   // AUD27 recovery: surface any publish delivery stuck in `sending` past the window as `unknown`
   // (with an event), so a worker crash between publish() and the `sent` commit is never a silent
-  // black-hole. Runs every 5 minutes; the window is 15 min.
+  // black-hole. Runs every 5 minutes; the window is 15 min, also for cut-off replies and comments.
   "stuck-sending-sweep": async () => {
-    await stuckSendingSweep();
+    try {
+      await stuckSendingSweep();
+    } finally {
+      await sweepInterruptedSends();
+    }
   },
   // Daily history compaction: roll up webhook_events + post_reactions + response_metrics older than
   // the retention window into per-day stat rows, then delete the raw rows. No-op when

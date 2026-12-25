@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError } from "@/lib/platforms/errors";
@@ -78,8 +78,9 @@ export interface RunDeliveryArgs {
 /** A delivery in one of these states may be (re)attempted; others are terminal. */
 const REATTEMPTABLE = ["pending", "failed", "held"] as const;
 
-/** graphile-worker treats a job locked this long as abandoned, so a claim that old has no running sender. */
-const ABANDONED_CLAIM_MS = 4 * 3_600_000;
+/** A claim this old has no running sender. A text send takes seconds (email at worst about 10 minutes);
+ *  a story prepares video, so it waits as long as graphile holds a locked job. */
+export const abandonedAfterMs = (taskName: string) => (taskName === "publish-story" ? 4 * 3_600_000 : 15 * 60_000);
 
 /** When a job that found another one sending its delivery looks at the outcome again. */
 const RECHECK_DELAY_MS = 60_000;
@@ -116,8 +117,8 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
     // The entry may have been parked during this very attempt, so the job does not name it yet.
     let entryId = payload.heldMessageId ?? (ledger?.payload as { heldMessageId?: string } | null)?.heldMessageId;
     if (entryId) {
-      // A send that is under way or done decides the entry itself.
-      if (ledger?.status === "sending" || ledger?.status === "sent") return;
+      // A send that is under way, done or unclear decides the entry itself.
+      if (ledger?.status === "sending" || ledger?.status === "sent" || ledger?.status === "unknown") return;
       await tx.update(messages).set(failure).where(and(eq(messages.id, entryId), eq(messages.conversation_id, conversationId)));
       if (ledger) return;
     }
@@ -199,6 +200,26 @@ export async function markEntrySent(
  * A caught transient error records a retryable state and rethrows, so graphile retries cleanly.
  */
 export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult> {
+  let quiet = false;
+  try {
+    return await attemptDelivery(args, () => { quiet = true; });
+  } catch (e) {
+    const job = args.helpers.job;
+    if (!quiet && job?.attempts >= job?.max_attempts) await alertDeadDelivery(args, e).catch(() => {});
+    throw e;
+  }
+}
+
+/** The last try failed, whatever it failed on. An unfinished or unclear send is reported as unclear instead. */
+async function alertDeadDelivery({ deliveryKey, channelId }: RunDeliveryArgs, error: unknown): Promise<void> {
+  // Best effort: the database may be what failed.
+  const ledger = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, deliveryKey), columns: { status: true } }).catch(() => undefined);
+  if (ledger?.status === "sending" || ledger?.status === "unknown") return;
+  const channel = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }).catch(() => undefined);
+  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: publicErrorText(error) });
+}
+
+async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Promise<DeliveryResult> {
   const { deliveryKey, channelId, taskName, payload, helpers, allowWhenPaused, send, onSent, onHeld } = args;
   // The addressed contact (DM / follow-gate carry it; public comments don't). Stamping it on
   // the ledger row gives the FK that makes a contact erasure cascade here.
@@ -257,7 +278,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     }
     if (prior.status === "sending") {
       const claimedBy = (prior.payload as Record<string, unknown> | null)?.claimJobId;
-      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < ABANDONED_CLAIM_MS) {
+      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < abandonedAfterMs(taskName)) {
         return checkBackLater();
       }
       // A previous attempt committed `sending` then died before recording the outcome.
@@ -296,15 +317,21 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     where: eq(channels.id, channelId),
     columns: { platform_id: true, id: true, workspace_id: true, platform: true, token_encrypted: true, status: true, deleted_at: true },
   });
-  const unavailable = `Channel ${channelId} not found or disabled`;
+  const unavailable = "The channel was removed or disabled.";
+  if (!channel || channel.deleted_at || channel.status === "disabled") helpers.logger.info(`delivery ${deliveryKey}: channel ${channelId} not found or disabled`);
+  // The operator took the channel away and no earlier try failed: nothing new to tell them.
+  if ((!channel || channel.deleted_at || channel.status === "disabled") && !prior?.last_error) keepQuiet();
   if (!channel) throw new Error(unavailable);
 
   const finalAttempt = helpers.job?.attempts >= helpers.job?.max_attempts;
-  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt) => {
+  /** False when the send was given up as unclear meanwhile: only a definite refusal may overrule that. */
+  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt): Promise<boolean> => {
     const status = approvalId && !terminal ? "pending" : outcome;
     const scope = and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id));
     if (approvalId && terminal) {
-      await db.transaction(async (tx) => {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select({ status: outboundDeliveries.status }).from(outboundDeliveries).where(scope).for("update");
+        if (row?.status === "unknown" && outcome === "failed") return false;
         const nextPayload = await recordApprovalFailure(tx, {
           approvalId, workspaceId: channel.workspace_id, channelId, payload, reason: detail, dmConversationId: args.dmConversationId,
         });
@@ -313,14 +340,16 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
           delivery_key: deliveryKey, workspace_id: channel.workspace_id, channel_id: channelId,
           contact_id: contactId, task_name: taskName, ...failure,
         }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: failure, setWhere: scope });
+        return true;
       });
-    } else {
-      await db.update(outboundDeliveries).set({ status, last_error: detail }).where(scope);
     }
+    const rows = await db.update(outboundDeliveries).set({ status, last_error: detail })
+      .where(and(scope, outcome === "failed" ? ne(outboundDeliveries.status, "unknown") : undefined)).returning({ id: outboundDeliveries.id });
+    return rows.length > 0;
   };
 
   if (channel.deleted_at || channel.status === "disabled") {
-    if (approvalId && finalAttempt) await recordFailure("Channel disabled or disconnected");
+    if (approvalId && finalAttempt) await recordFailure(unavailable);
     throw new Error(unavailable);
   }
   if (approvalId && contactId && !await isContactSubscribed(db, contactId)) {
@@ -369,8 +398,10 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   } catch (e) {
     if (isAmbiguousSendError(e)) {
       const detail = redactSecrets(publicErrorText(e));
-      await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
+      const marked = await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
         detail, payload.heldMessageId);
+      // The sweep gave this send up first and has reported it.
+      if (!marked) return "skipped_terminal";
       // An approved draft already shows this in its history.
       if (!approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail: `Delivery unknown: ${detail}` });
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);
@@ -407,7 +438,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       // replay reuse this very ledger row, and a deterministic jobKey collapses repeats into one
       // pending retry. Bounded by the ledger attempt count so a permanent throttle still gives up.
       const attempts = (prior?.attempts ?? 0) + 1;
-      await recordFailure(e.message, "failed", attempts >= RATE_LIMIT_MAX_REQUEUE && finalAttempt);
+      if (!await recordFailure(e.message, "failed", attempts >= RATE_LIMIT_MAX_REQUEUE && finalAttempt)) return "skipped_terminal";
       if (attempts < RATE_LIMIT_MAX_REQUEUE) {
         // Wait AT LEAST the provider's Retry-After, plus a random spread so a throttled burst that
         // all got the same value doesn't re-collide the instant the window opens. Floor the
@@ -430,9 +461,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
     const detail = publicErrorText(e);
-    await recordFailure(detail);
-    // Surface the failed delivery (throttled per channel, so a flapping send doesn't storm).
-    await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel.workspace_id, detail });
+    if (!await recordFailure(detail)) return "skipped_terminal";
     throw e;
   }
 
