@@ -99,6 +99,54 @@ describe("dashboard /inbox/:id/reply — surfaces send failures", () => {
   });
 });
 
+describe("dashboard /inbox/:id/reply — keeps the typed text when the composer locks", () => {
+  const locked = (body: string) => body.slice(body.indexOf('class="reply-bar reply-locked"'));
+  async function withoutPro<T>(run: () => Promise<T>): Promise<T> {
+    await db.delete(s.instanceLicense);
+    (await import("@/lib/license/gate")).invalidateLicenseCache();
+    try {
+      return await run();
+    } finally {
+      await licenseInstance();
+    }
+  }
+  const expectKept = (body: string, text: string) => {
+    expect(locked(body)).toMatch(/<textarea[^>]*aria-label="Reply text"[^>]*readonly[^>]*>/);
+    expect(locked(body)).toContain(`>${text}</textarea>`);
+    expect(locked(body)).toMatch(/role="alert">[^<]+</);
+    expect(locked(body)).not.toContain("disabled></textarea>");
+  };
+
+  it("shows the text, the reason and the upgrade button when PRO is gone at send time", async () => {
+    if (!TEST_DB) return;
+    const body = await withoutPro(async () => (await reply("See you on Monday")).text());
+    expectKept(body, "See you on Monday");
+    expect(locked(body)).toContain("Upgrade to reply");
+  });
+
+  it("shows the text and the reason when the reply window has closed", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date(Date.now() - 48 * 60 * 60 * 1000) }).where(eq(s.conversations.id, CONV));
+    const body = await (await reply("See you on Monday")).text();
+    expect(body).toContain("data-window-closed");
+    expectKept(body, "See you on Monday");
+  });
+
+  it("escapes the kept text", async () => {
+    if (!TEST_DB) return;
+    const body = await withoutPro(async () => (await reply('a </textarea><b> "q"\nnext')).text());
+    expectKept(body, "a &lt;/textarea&gt;&lt;b&gt; &quot;q&quot;\nnext");
+  });
+
+  it("shows the empty locked composer when a conversation is opened without PRO", async () => {
+    if (!TEST_DB) return;
+    const body = await withoutPro(async () => (await app.request(`/inbox/${CONV}`, { headers: { cookie, "hx-request": "true" } })).text());
+    expect(locked(body)).toContain('placeholder="Replying by hand is a PRO feature — your rules still auto-reply for free." disabled></textarea>');
+    expect(locked(body)).not.toContain("readonly");
+    expect(locked(body)).not.toContain('role="alert"');
+  });
+});
+
 describe("MQA13-B11: Inbox ignores or 404s malformed ids instead of 500", () => {
   it("non-UUID filters are ignored; non-UUID conversation ids 404", async () => {
     if (!TEST_DB) return;

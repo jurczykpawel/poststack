@@ -741,6 +741,10 @@ export function renderThread(
         </div>
       </div>`
     : html``;
+  // A refused reply stays readable and copyable when the composer locks.
+  const kept = opts.draft
+    ? html`<textarea class="textarea" rows="2" aria-label="Reply text" readonly>${opts.draft}</textarea>${opts.error ? html`<span role="alert">${opts.error}</span>` : ""}`
+    : null;
   return html`<div class="thread-head">
       <button class="btn btn-sm thread-back" data-row-return="${conv.id}" type="button" x-data @click="if (history.state?.htmx) history.back(); else { const u = new URL(location.href); u.searchParams.delete('open'); history.replaceState(null, '', '/inbox' + u.search); $el.closest('#thread').replaceChildren(); }">← Back</button>
       <div class="th-top">
@@ -766,11 +770,11 @@ export function renderThread(
           <button class="btn btn-primary" type="submit"><span class="send-idle">Send</span><span class="send-busy">Sending...</span></button>
         </form>`
         : html`${!replySupported ? html`<p class="notice notice-warn">This channel or comment context does not support replies. Open the platform to respond.</p>` : ""}<div class="reply-bar reply-locked" data-window-closed>
-          <textarea class="textarea" rows="2" placeholder="Reply unavailable" disabled></textarea>
+          ${kept ?? html`<textarea class="textarea" rows="2" placeholder="Reply unavailable" disabled></textarea>`}
           <button class="btn btn-primary" type="button" disabled>Send</button>
         </div>`
       : html`<div class="reply-bar reply-locked">
-          <textarea class="textarea" rows="2" placeholder="Replying by hand is a PRO feature — your rules still auto-reply for free." disabled></textarea>
+          ${kept ?? html`<textarea class="textarea" rows="2" placeholder="Replying by hand is a PRO feature — your rules still auto-reply for free." disabled></textarea>`}
           <a class="btn btn-primary" href="${opts.upgradeUrl ?? "#"}">Upgrade to reply</a>
         </div>`}`;
 }
