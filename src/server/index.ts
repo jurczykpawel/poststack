@@ -6,7 +6,10 @@ import { loggable } from "@/lib/redact";
 
 const port = Number(process.env.PORT) || 3000;
 
-const server = serve({ fetch: buildApp().fetch, port }, (info) => {
+// A large media upload over a slow link takes longer than Node's 5-minute default for receiving a request.
+const serverOptions = { requestTimeout: 60 * 60_000 };
+
+const server = serve({ fetch: buildApp().fetch, port, serverOptions }, (info) => {
   console.log(`[server] ${BRAND.name} listening on http://localhost:${info.port}`);
 });
 
