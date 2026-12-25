@@ -13,6 +13,7 @@ import * as tiktokCreatorInfo from "@/server/handlers/v1/channels/[channelId]/ti
 import * as channelPosts from "@/server/handlers/v1/channels/[channelId]/posts/route";
 import * as channelInsights from "@/server/handlers/v1/channels/[channelId]/insights/route";
 import * as channelInsightsAccount from "@/server/handlers/v1/channels/[channelId]/insights/account/route";
+import * as channelInsightsPosts from "@/server/handlers/v1/channels/[channelId]/insights/posts/route";
 import * as channelInsightsRefresh from "@/server/handlers/v1/channels/[channelId]/insights/refresh/route";
 import * as channelConnectToken from "@/server/handlers/v1/channels/connect-token/route";
 import * as channelTelegram from "@/server/handlers/v1/channels/telegram/route";
@@ -108,6 +109,9 @@ v1.patch("/channels/:channelId/insights", validateIds, (c) =>
 );
 v1.get("/channels/:channelId/insights/account", validateIds, (c) =>
   channelInsightsAccount.GET(c.req.raw, { params: Promise.resolve({ channelId: c.req.param("channelId") }) }),
+);
+v1.get("/channels/:channelId/insights/posts", validateIds, (c) =>
+  channelInsightsPosts.GET(c.req.raw, { params: Promise.resolve({ channelId: c.req.param("channelId") }) }),
 );
 v1.post("/channels/:channelId/insights/refresh", validateIds, (c) =>
   channelInsightsRefresh.POST(c.req.raw, { params: Promise.resolve({ channelId: c.req.param("channelId") }) }),

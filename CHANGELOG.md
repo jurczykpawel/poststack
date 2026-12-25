@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- API: `GET /api/v1/channels/{channelId}/insights/posts` lists the stored results of Instagram posts and Reels, newest first or sorted by one number (PRO, `stats:read`).
+
 ### Fixed
 - Compose and the API now say in plain words how many photos or videos a carousel needs.
 

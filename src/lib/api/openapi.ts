@@ -243,6 +243,20 @@ export const openApiSpec = {
         type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?$", example: "9007199254740993",
         description: "Exact non-negative decimal string, never a JSON number: no exponent, no rounding. \"0\" is an observed zero; null means no data.",
       },
+      InsightPostResult: {
+        type: "object",
+        required: ["id", "kind", "publishedAt", "caption", "permalink", "metrics", "updatedAt", "lastSeenAt"],
+        properties: {
+          id: { type: "string", description: "Post id on the platform." },
+          kind: { type: "string", enum: ["image", "video", "reel", "carousel", "short", "unknown"] },
+          publishedAt: { type: "string", format: "date-time" },
+          caption: { type: ["string", "null"], description: "Beginning of the caption, up to 280 characters." },
+          permalink: { type: ["string", "null"] },
+          metrics: { type: "object", description: "Every post metric of the channel's platform, from its newest stored value.", additionalProperties: { $ref: "#/components/schemas/InsightDecimal" } },
+          updatedAt: { type: ["string", "null"], format: "date-time", description: "Latest read that delivered any of these numbers (a metric the platform skipped keeps its earlier value); null when there are none." },
+          lastSeenAt: { type: "string", format: "date-time", description: "Last collection that listed the post." },
+        },
+      },
       InsightStatus: {
         type: "object",
         description: "Locally stored collection status. Reading it never contacts the provider.",
@@ -1313,6 +1327,36 @@ export const openApiSpec = {
             } },
           },
           "400": { description: "Invalid range, date, metric or query parameter", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          ...insightErrors,
+        },
+      },
+    },
+    "/channels/{channelId}/insights/posts": {
+      get: {
+        ...requiresScope("stats:read"),
+        tags: ["Insights"],
+        summary: "List stored results of single posts",
+        description: "Per-post results, read from local data only; never contacts the provider. Collected for posts up to 90 days old, about once a day and after a refresh. Counters are totals since publishing and can lag up to 48 hours; reach is estimated by the provider. sort=published lists newest first; a metric key lists largest first with posts lacking it last; ties are ordered by id. Sorting by a metric follows the stored values, so a collection run between two pages can move a post: start again from the first page then. Unknown or repeated parameters, and a cursor issued for another sort, answer 400.",
+        parameters: [
+          channelIdParameter,
+          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["published", "views", "reach", "likes", "comments", "saved", "shares", "total_interactions"], default: "published" } },
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50, default: 25 } },
+          { name: "cursor", in: "query", required: false, schema: { type: "string" }, description: "Opaque meta.next_cursor of the previous page, with the same sort." },
+        ],
+        responses: {
+          "200": {
+            description: "One page of posts",
+            content: { "application/json": {
+              schema: { type: "object", required: ["data", "error", "meta"], properties: {
+                data: { type: "array", items: { $ref: "#/components/schemas/InsightPostResult" } }, error: { type: "null" },
+                meta: { type: "object", required: ["sort", "has_more", "next_cursor"], properties: { sort: { type: "string" }, has_more: { type: "boolean" }, next_cursor: { type: ["string", "null"] } } },
+              } },
+              example: { data: [{ id: "17900000000000000", kind: "reel", publishedAt: "2026-11-01T10:00:00.000Z", caption: "New video", permalink: "https://www.instagram.com/reel/example/",
+                metrics: { views: "1504", reach: "900", likes: "31", comments: "0", saved: null, shares: null, total_interactions: "31" }, updatedAt: "2026-11-03T08:12:00.000Z", lastSeenAt: "2026-11-03T08:12:00.000Z" }],
+                error: null, meta: { sort: "published", has_more: false, next_cursor: null } },
+            } },
+          },
+          "400": { description: "Invalid sort, limit, cursor or query parameter", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
           ...insightErrors,
         },
       },

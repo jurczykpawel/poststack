@@ -8,9 +8,10 @@ Insights is a **PRO** feature (the `insights` entitlement in the publishing area
 
 | Covered | Not covered yet |
 | --- | --- |
-| Instagram **account** level, one metric: **Reach** per day | Per-post and Reel insights, Stories |
+| Instagram **account** level, one metric: **Reach** per day | Stories, watch-time metrics |
 | Both Instagram logins (see below) | Audience demographics |
 | Dashboard screen, REST API, local history | Facebook Page insights, YouTube, TikTok, LinkedIn, X |
+| Results of single posts and Reels (REST API only, see below) | A dashboard screen for them |
 
 The Reach request follows the platform's published documentation; confirming it against a real account that has granted the additional permission is still pending, so treat the first numbers on your instance as the check. Connecting Facebook for Instagram does not give you Facebook Page statistics. A metric with the same name on another platform will not necessarily mean the same thing; the catalog the API returns states each metric's definition.
 
@@ -62,10 +63,18 @@ The API can switch collection on or off (`PATCH`), but granting access is always
 - **Comparisons.** A percentage against the previous period appears only when both periods are complete and equal in length, and never when the previous value is 0.
 - **Large numbers** are stored and returned as exact decimal strings; the table does not round them.
 
+## Results of single posts
+
+The same collection also reads recent posts and Reels, published up to **90 days** ago, with their totals since publishing: views, reach, likes, comments, saves, shares and interactions. When the platform refuses the statistics for a page of posts, the basic like and comment counts are stored instead.
+
+- The numbers can lag up to **48 hours**, and `reach` is **estimated** by the platform.
+- A number the platform did not send is `null`, not `0`, and never replaces a value stored earlier.
+
 ## Collection schedule and limits
 
 - A sweep runs every 15 minutes; each channel is collected about once a day, spread by up to an hour.
-- Each run re-reads the last 1, 2, 3 and 7 days to pick up platform corrections. History is backfilled in bounded steps up to 90 days, current days first, with at most 10 platform requests per run.
+- Each run re-reads the last 1, 2, 3 and 7 days to pick up platform corrections. History is backfilled in bounded steps up to 90 days, current days first.
+- One run makes at most 10 platform requests for account statistics, plus at most 4 pages of 25 posts. A page the platform refuses is asked once more without statistics, so one run makes at most 18 requests.
 - At most 120 Insights requests per channel per 24 hours, shared by the schedule, backfill and refresh; at most two at once per instance and one per channel. Publishing and message sending take priority.
 - After a failure the retry waits 1, 5, 15, then 60 minutes (with jitter), then the next cycle. A longer wait requested by the platform is always respected. When the platform reports high usage collection slows down and stops new requests.
 - **Refresh** queues one run, at most once per 15 minutes per channel. It never publishes or sends anything.
@@ -88,6 +97,10 @@ curl -X PATCH -H "Authorization: Bearer sk_live_…" -H "Content-Type: applicati
 curl -H "Authorization: Bearer sk_live_…" \
   "$APP_URL/api/v1/channels/$CH/insights/account?from=2026-11-01&to=2026-11-08&metrics=reach"
 
+# stored post results: newest first, or sort=views|reach|likes|comments|saved|shares|total_interactions
+curl -H "Authorization: Bearer sk_live_…" \
+  "$APP_URL/api/v1/channels/$CH/insights/posts?sort=views&limit=25"
+
 # queue a collection run
 curl -X POST -H "Authorization: Bearer sk_live_…" "$APP_URL/api/v1/channels/$CH/insights/refresh"
 ```
@@ -96,13 +109,15 @@ curl -X POST -H "Authorization: Bearer sk_live_…" "$APP_URL/api/v1/channels/$C
 - Every value is an exact decimal string (`"1504"`), never a JSON number. `"0"` is observed zero; `null` or a missing day is no data.
 - `data.summary` gives per-metric totals only where they are valid. For reach, an exact stored `[from,to)` observation supplies `value`; otherwise it is `null` with `reason: "unique_range_unavailable"`. The worker collects the current 7 and 30 day windows; arbitrary API ranges need an exact stored match.
 - Series rows carry `provisional`, `partial` and `stale` flags, and `meta.coverage` repeats the requested days.
-- Errors: `400` invalid range or metric, `402` PRO required, `404` channel not in this workspace, `422` platform without Insights, `429` for refresh while a cooldown or provider backoff is active (`Retry-After` and `error.details.next_retry_at` say when).
+- `insights/posts`: `limit` 1 to 50 (default 25); pass `meta.next_cursor` back as `cursor` with the same `sort`. `sort=published` (default) lists newest first; a metric lists largest first, posts without it last. Sorting by a metric follows the stored values, so a collection run between two pages can move a post: start again from the first page then. `updatedAt` is the latest read that delivered any of the row's numbers.
+- Errors: `400` invalid range, metric, sort, limit or cursor, `402` PRO required, `404` channel not in this workspace, `422` platform without Insights, `429` for refresh while a cooldown or provider backoff is active (`Retry-After` and `error.details.next_retry_at` say when).
 
 ## What is stored, for how long, and what removes it
 
 Account Insights are stored in your database, per workspace, and nowhere else. They are **not** part of the anonymous usage report (see [PRIVACY](PRIVACY.md)).
 
 - Daily values are kept 400 days; range caches 7 days. Older rows are pruned automatically.
+- For each post: its type, publish time, the beginning of the caption (up to 280 characters), its link and the numbers above. A post no longer listed by the platform is removed after 400 days.
 - Turning Insights **off** stops collection and keeps stored data until it expires.
 - If the licence stops covering Insights, collection stops and the screen and API lock; stored data stays untouched and is shown again when the licence returns.
 - Deleting the channel deletes its Insights data.

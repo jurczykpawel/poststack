@@ -13,7 +13,7 @@ const migrate = (url: string, cwd = process.cwd()) =>
 
 const catalog = `SELECT column_name AS name, udt_name || is_nullable || coalesce(column_default,'') AS definition FROM information_schema.columns WHERE table_name='insight_posts'
   UNION ALL SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='insight_posts'::regclass
-  UNION ALL SELECT indexname, indexdef FROM pg_indexes WHERE tablename='insight_posts' ORDER BY 1,2`;
+  UNION ALL SELECT indexname, indexdef FROM pg_indexes WHERE tablename='insight_posts' OR indexname='insight_observations_post_latest_idx' ORDER BY 1,2`;
 
 it("adds the post list to fresh and upgraded databases and keeps its rows on every rerun", async () => {
   const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
@@ -38,7 +38,7 @@ it("adds the post list to fresh and upgraded databases and keeps its rows on eve
         await migrate(url.toString());
         // A database whose migration journal is already current gets the table from the delta alone.
         if (mode === "delta-only") {
-          await pool.query("DROP TABLE insight_posts; DROP TYPE insight_post_kind");
+          await pool.query("DROP TABLE insight_posts; DROP TYPE insight_post_kind; DROP INDEX insight_observations_post_latest_idx");
           await Promise.all([migrate(url.toString()), migrate(url.toString())]);
         }
         const workspace = randomUUID(), channel = randomUUID();

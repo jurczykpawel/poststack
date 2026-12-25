@@ -5,7 +5,7 @@ import { requireFeature } from "@/lib/license/gate";
 import { getInsightsConnector } from "./catalog";
 import { isDecimal } from "./metric-catalog";
 import * as repository from "./repository";
-import type { ChannelRef, CollectionMode, Decimal, DecimalSigned, InsightAccess, InsightBatch, InsightMetric, InsightObservation, InsightQuery, InsightsConnector, DisplayStatus } from "./types";
+import type { ChannelRef, CollectionMode, Decimal, DecimalSigned, InsightAccess, InsightBatch, InsightMetric, InsightObservation, InsightPost, InsightQuery, InsightsConnector, DisplayStatus } from "./types";
 
 type InsightReason = "none" | "first_sync" | "provider_unavailable" | "rate_limited" | "token_required" | "permission_required" | "channel_paused" | "collection_off" | "worker_delayed";
 export type InsightStatus = InsightAccess & {
@@ -117,6 +117,45 @@ export async function readAccountReport(ref: ChannelRef, days: AccountDays): Pro
   }
   return readAccountInsights(ref, { level: "account", subjectKey, grain: "day", metrics,
     from: providerDayStart(days.from, connector.dayTimeZone), to: providerDayStart(days.to, connector.dayTimeZone) });
+}
+
+export type PostsQuery = { sort?: string; limit?: number; cursor?: string };
+export type PostResult = Omit<InsightPost, "subjectKey"> & { id: string; metrics: Record<string, Decimal | null>; updatedAt: string | null; lastSeenAt: string };
+export type PostReport = { catalog: readonly InsightMetric[]; sort: string; posts: PostResult[]; nextCursor: string | null };
+
+const isoTime = (value: string) => new Date(value).toISOString();
+
+/** The cursor repeats its sort, so it cannot continue a differently ordered list. */
+function decodePostCursor(token: string, sort: string): NonNullable<repository.PostSort["after"]> {
+  let parts: unknown;
+  try { parts = token.length <= 1024 ? JSON.parse(Buffer.from(token, "base64url").toString("utf8")) : null; } catch { parts = null; }
+  const [from, value, subjectKey] = Array.isArray(parts) && parts.length === 3 ? parts as unknown[] : [];
+  const valid = sort === "published"
+    ? typeof value === "string" && /^\d{4}-/.test(value) && Number.isFinite(Date.parse(value)) && isoTime(value) === value
+    : value === null || (typeof value === "string" && value.length <= 512 && isDecimal(value));
+  if (from !== sort || !valid || typeof subjectKey !== "string" || !subjectKey || subjectKey.length > 255 || subjectKey.includes("\0")) throw invalidRange("Invalid cursor");
+  return { value: value as string | null, subjectKey };
+}
+
+/** Stored results of single posts, newest first or largest metric first; shared by REST and the dashboard. */
+export async function readPostReport(ref: ChannelRef, query: PostsQuery = {}): Promise<PostReport> {
+  const { platform, connector } = await requireInsightChannel(ref);
+  if (!connector.posts) throw unsupported();
+  const catalog = connector.posts.catalog();
+  const { sort = "published", limit = 25, cursor } = query;
+  if (sort !== "published" && !catalog.some(m => m.key === sort)) throw invalidRange("sort must be published or a post metric from the channel catalog");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw invalidRange("limit must be between 1 and 50");
+  const metricKey = sort === "published" ? null : sort;
+  const after = cursor === undefined ? null : decodePostCursor(cursor, sort);
+  const rows = await repository.readPosts(ref, platform, catalog, { metricKey, after, limit: limit + 1 });
+  const posts = rows.slice(0, limit).map(row => ({
+    id: row.subject_key, kind: row.kind, publishedAt: isoTime(row.published_at), caption: row.caption, permalink: row.permalink,
+    metrics: Object.fromEntries(catalog.map(m => [m.key, row.metrics?.[m.key] ?? null])),
+    updatedAt: row.updated_at === null ? null : isoTime(row.updated_at), lastSeenAt: isoTime(row.last_seen_at),
+  }));
+  const last = rows.length > limit ? rows[limit - 1] : null;
+  const nextCursor = last && Buffer.from(JSON.stringify([sort, metricKey === null ? isoTime(last.published_at) : last.sort_value, last.subject_key])).toString("base64url");
+  return { catalog, sort, posts, nextCursor };
 }
 
 function validateMap(map: Record<string, string>) {
