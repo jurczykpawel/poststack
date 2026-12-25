@@ -28,7 +28,7 @@ printf '%s\n' "${!body-[]}"
 GH
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" FAKE_LOG="$WORK/gh.log" GATE_REPO=acme/app GH_TOKEN=default-token
-unset GITHUB_ACTIONS GATE_DEFER_LABEL GATE_CRITICAL_LABELS GATE_DEFER_MAX_DAYS
+unset GITHUB_ACTIONS GATE_DEFER_LABEL GATE_CRITICAL_LABELS GATE_DEFER_MAX_DAYS GATE_VERSION GITHUB_REF_TYPE GITHUB_REF_NAME
 set -a # every FAKE_* assignment below must reach the fake gh
 
 failures=0
@@ -37,7 +37,7 @@ reset() {
     unset FAKE_PULLS FAKE_ISSUES FAKE_CODE FAKE_DEPENDABOT FAKE_SECRETS FAKE_ADVISORIES \
         FAKE_FAIL_PULLS FAKE_FAIL_ISSUES FAKE_FAIL_CODE FAKE_FAIL_DEPENDABOT FAKE_FAIL_SECRETS \
         FAKE_FAIL_ADVISORIES GITHUB_ACTIONS GATE_DEFER_LABEL GATE_CRITICAL_LABELS \
-        GATE_DEFER_MAX_DAYS
+        GATE_DEFER_MAX_DAYS GATE_VERSION GITHUB_REF_TYPE GITHUB_REF_NAME
     : > "$FAKE_LOG"
 }
 run() { bash "$GATE" "$@" > "$WORK/out" 2>&1; }
@@ -139,7 +139,7 @@ grep -qF "not checked in GitHub Actions" "$WORK/out" && fail "skip note printed 
 # Deferral label
 reset; FAKE_PULLS="[$(item 10 'Bump tool image' '["dependencies","deferred-next-release"]')]"
 expect "deferred non-critical pull request does not block" 0 "#10 Bump tool image"
-grep -qF "Deferred to the next release" "$WORK/out" || fail "deferred item not reported"
+grep -qF "Waiting for a later release" "$WORK/out" || fail "deferred item not reported"
 
 reset; FAKE_ISSUES="[$(item 11 'Login broken' '["bug","deferred-next-release"]')]"
 expect "deferral label on a bug blocks" 1 "deferred-next-release is not allowed on bug items"
@@ -192,6 +192,46 @@ reset; export GATE_DEFER_MAX_DAYS=soon
 expect "invalid deferral limit fails closed" 1 "GATE_DEFER_MAX_DAYS must be a whole number"
 reset; FAKE_ISSUES='[{"number":28,"title":"Undated","html_url":"u","labels":[{"name":"deferred-next-release"}]}]'
 expect "deferred item without a creation date fails closed" 1 "unexpected response for Open issues"
+
+# Version milestones
+planned() { item "$1" "$2" "$3" ",\"milestone\":{\"title\":\"$4\"}${6:-}" "${5:-$(days_ago 1)}"; }
+reset; export GATE_VERSION=v0.9.0
+FAKE_ISSUES="[$(planned 30 'Later feature' '["enhancement"]' v0.10.0 "$(days_ago 400)")]"
+FAKE_PULLS="[$(planned 31 'Later work' '[]' v1.0.0)]"
+expect "later milestone waits without a label or a time limit" 0 "#30 Later feature — https://github.com/acme/app/30 (planned for v0.10.0)"
+grep -qF "#31 Later work" "$WORK/out" || fail "later pull request not reported"
+for milestone in v0.10.0 v0.9.9 0.10.0; do
+    reset; export GATE_VERSION=v0.10.0
+    FAKE_ISSUES="[$(planned 32 'Planned now' '["deferred-next-release"]' "$milestone")]"
+    expect "milestone $milestone blocks v0.10.0 despite the deferral label" 1 "#32 Planned now — https://github.com/acme/app/32 (planned for $milestone)"
+done
+reset; export GATE_VERSION=v0.9.0
+FAKE_ISSUES="[$(planned 33 'Broken' '["Bug","deferred-next-release"]' v0.10.0)]"
+expect "a bug cannot wait for a later milestone" 1 "bug items cannot wait for v0.10.0"
+FAKE_ISSUES="[$(planned 34 'Typed' '[]' v0.10.0 '' ',"type":{"name":"Bug"}')]"
+expect "issue type Bug cannot wait for a later milestone" 1 "bug items cannot wait for v0.10.0"
+FAKE_ISSUES='[]'; FAKE_PULLS="[$(planned 35 'Hole' '["security"]' v0.10.0)]"
+expect "a security item cannot wait for a later milestone" 1 "security items cannot wait for v0.10.0"
+reset; FAKE_ISSUES="[$(planned 36 'Planned' '["deferred-next-release"]' v0.10.0)]"
+expect "unknown released version blocks milestone items" 1 "set GATE_VERSION"
+reset; export GITHUB_ACTIONS=true GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.9.0
+FAKE_ISSUES="[$(planned 37 'Later' '[]' v0.10.0)]"
+expect "Actions takes the version from the pushed tag" 0 "#37 Later"
+GITHUB_REF_NAME=v0.10.0
+expect "Actions blocks the planned version" 1 "#37 Later"
+reset; export GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main
+FAKE_ISSUES="[$(planned 38 'Later' '[]' v0.10.0)]"
+expect "a branch name is not a version" 1 "set GATE_VERSION"
+reset; export GATE_VERSION=next
+expect "invalid released version fails closed" 1 "must look like v1.2.3"
+reset; export GATE_VERSION=v0.9.0
+FAKE_ISSUES="[$(planned 39 'Someday' '[]' Backlog)]"
+expect "a milestone that is not a version changes nothing" 1 "#39 Someday"
+FAKE_ISSUES="[$(planned 39 'Someday' '["deferred-next-release"]' Backlog)]"
+expect "the deferral label still works with such a milestone" 0 "#39 Someday"
+reset; export GATE_VERSION=v0.9.0
+FAKE_ISSUES="[$(item 40 'No milestone' '[]' ',"milestone":null')]"
+expect "null milestone blocks as before" 1 "#40 No milestone"
 
 # Modes
 reset; FAKE_PULLS="[$(item 16 'Open work' '[]')]"

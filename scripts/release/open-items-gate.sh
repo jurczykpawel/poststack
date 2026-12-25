@@ -15,16 +15,20 @@
 # there with an explicit note and are checked only locally, with gh's own login, by the mandatory
 # "start" run at the beginning of every release cycle (and the manual run before the tag).
 #
-# The only way to let an item wait: a pull request or issue that carries the deferral label and
-# none of the critical labels, until it has been open for GATE_DEFER_MAX_DAYS. An issue type counts
-# as a critical label of the same name; names are compared ignoring case. Security alerts (c-f) can
-# never be deferred, and the deferral label on a critical item keeps the gate red.
+# A pull request or issue may wait in two ways, unless it carries a critical label:
+#   - its milestone is a later version (vX.Y.Z) than the one being released: no time limit;
+#   - it has no version milestone and carries the deferral label: until it has been open for
+#     GATE_DEFER_MAX_DAYS.
+# A milestone of the released or an earlier version always blocks. An issue type counts as a critical
+# label of the same name; names are compared ignoring case. Security alerts (c-f) can never wait.
 #
 # Repository-agnostic; configured only through the environment:
 #   GATE_REPO             owner/name. Default: $GITHUB_REPOSITORY, else the repository of the checkout (gh).
 #   GATE_DEFER_LABEL      deferral label. Default: deferred-next-release.
 #   GATE_CRITICAL_LABELS  comma-separated labels that can never be deferred. Default: bug,security.
 #   GATE_DEFER_MAX_DAYS   days since creation after which a deferred item blocks again. Default: 30.
+#   GATE_VERSION          version being released (vX.Y.Z). Default: the pushed tag in GitHub Actions. When
+#                         unknown, every item with a version milestone blocks.
 #   GH_TOKEN              In GitHub Actions: GITHUB_TOKEN with pull-requests: read, issues: read,
 #                         security-events: read, vulnerability-alerts: read. Locally: gh's own login.
 # Requires: gh (GitHub CLI), jq.
@@ -57,6 +61,13 @@ if ! [[ "$defer_max_days" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
+version="${GATE_VERSION:-}"
+[ -z "$version" ] && [ "${GITHUB_REF_TYPE:-}" = tag ] && version="${GITHUB_REF_NAME:-}"
+if [ -n "$version" ] && ! [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-.*)?$ ]]; then
+    echo "release gate: the released version must look like v1.2.3, got '$version'." >&2
+    exit 1
+fi
+
 err_file=$(mktemp)
 trap 'rm -f "$err_file"' EXIT
 status=0
@@ -65,13 +76,21 @@ deferred=""
 # shellcheck disable=SC2016 # jq variables, not shell ones
 # Pull requests and issues: "B<TAB>line" blocks, "D<TAB>line" is deferred.
 items_filter='
+  def semver: (. // "" | capture("^v?(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)(-.*)?$") | .v | split(".") | map(tonumber)) // null;
+  ($version | semver) as $release |
   ($critical_csv | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $critical
   | .[] | select(.pull_request | not)
   | [.labels[]?.name | ascii_downcase] as $labels
   | ($labels + [.type.name? // empty | ascii_downcase] | unique) as $kinds
   | ($kinds - ($kinds - $critical)) as $hit
+  | (.milestone.title? | semver) as $planned
   | "#\(.number) \(.title) — \(.html_url)" as $line
-  | if ($labels | index($defer | ascii_downcase)) == null then "B\t\($line)"
+  | if $planned != null then
+      if $release == null then "B\t\($line) (milestone \(.milestone.title): set GATE_VERSION to the version being released)"
+      elif $planned <= $release then "B\t\($line) (planned for \(.milestone.title))"
+      elif ($hit | length) > 0 then "B\t\($line) (\($hit | join("/")) items cannot wait for \(.milestone.title))"
+      else "D\t\($line) (planned for \(.milestone.title))" end
+    elif ($labels | index($defer | ascii_downcase)) == null then "B\t\($line)"
     elif ($hit | length) > 0 then "B\t\($line) (\($defer) is not allowed on \($hit | join("/")) items)"
     elif now - (.created_at | fromdateiso8601) > $max_days * 86400 then
       "B\t\($line) (deferral expired: open for more than \($max_days) days)"
@@ -102,7 +121,7 @@ check() {
         status=1
         return
     fi
-    if ! out=$(jq -r --arg defer "$defer_label" --arg critical_csv "$critical_labels" \
+    if ! out=$(jq -r --arg defer "$defer_label" --arg critical_csv "$critical_labels" --arg version "$version" \
         --argjson max_days "$defer_max_days" "$3" <<< "$json" 2>"$err_file"); then
         echo "release gate: unexpected response for $1: $(tr '\n' ' ' < "$err_file")" >&2
         status=1
@@ -145,14 +164,15 @@ else
 fi
 
 if [ -n "$deferred" ]; then
-    printf 'Deferred to the next release with label %s (not blocking):\n%s' "$defer_label" "$deferred"
+    printf 'Waiting for a later release (not blocking):\n%s' "$deferred"
 fi
 
 if [ "$status" -ne 0 ]; then
+    may_wait="Only a non-critical pull request or issue may wait: with the milestone of a later version, or with label $defer_label for at most $defer_max_days days since it was opened."
     if [ "$mode" = start ]; then
-        msg="Release cycle cannot start: merge, fix or close everything listed above in $repo before the full test gate, so it lands in the candidate. Only a non-critical pull request or issue may wait, with label $defer_label, for at most $defer_max_days days since it was opened."
+        msg="Release cycle cannot start: merge, fix or close everything listed above in $repo before the full test gate, so it lands in the candidate. $may_wait"
     else
-        msg="Release blocked: handle everything listed above in $repo (merge, fix or close; only a non-critical pull request or issue may wait, with label $defer_label, for at most $defer_max_days days since it was opened), then release again."
+        msg="Release blocked: handle everything listed above in $repo (merge, fix or close), then release again. $may_wait"
     fi
     if $in_actions; then echo "::error::$msg" >&2; else echo "$msg" >&2; fi
     exit 1

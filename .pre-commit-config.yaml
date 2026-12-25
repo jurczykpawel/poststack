@@ -24,7 +24,7 @@ repos:
       # AGENTS.md also runs the script by hand.
       - id: release-open-items-gate
         name: Release gate (open PRs, issues, security alerts)
-        entry: bash -c 'case "${PRE_COMMIT_REMOTE_BRANCH:-}" in refs/tags/v*) exec bash scripts/release/open-items-gate.sh release ;; esac'
+        entry: bash -c 'case "${PRE_COMMIT_REMOTE_BRANCH:-}" in refs/tags/v*) GATE_VERSION="${PRE_COMMIT_REMOTE_BRANCH#refs/tags/}" exec bash scripts/release/open-items-gate.sh release ;; esac'
         language: system
         pass_filenames: false
         always_run: true
