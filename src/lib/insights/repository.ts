@@ -163,16 +163,18 @@ export async function upsertInsightBatch(ref: ChannelRef, revision: string, batc
 export async function pruneInsights(workspaceId: string, now: Date, limit = 1000): Promise<number> {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 10000) throw new Error("Invalid insights retention request");
   const cutoff = (days: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - days * 86400000).toISOString().slice(0, 10);
-  const result = await db.execute(sql`DELETE FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND id IN (
+  // The batch is picked once: an IN/USING subquery may be re-run by the plan and exceed the limit.
+  const result = await db.execute(sql`DELETE FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND id = ANY(ARRAY(
     SELECT id FROM ${insightObservations} WHERE workspace_id = ${workspaceId} AND (
       (grain IN ('day','snapshot') AND snapshot_day < ${cutoff(400)}::date) OR
       (grain = 'range' AND fetched_at < ${new Date(now.getTime() - 7 * 86400000)}) OR
       (grain = 'audience_window' AND snapshot_day < ${cutoff(90)}::date)
     ) ORDER BY snapshot_day, id LIMIT ${limit} FOR UPDATE SKIP LOCKED
-  ) RETURNING id`);
-  const posts = await db.execute(sql`DELETE FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND (channel_id, subject_key) IN (
+  )) RETURNING id`);
+  const posts = await db.execute(sql`WITH batch AS MATERIALIZED (
     SELECT channel_id, subject_key FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND last_seen_at < ${cutoff(400)}::date
     ORDER BY last_seen_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
-  ) RETURNING subject_key`);
+  ) DELETE FROM ${insightPosts} p USING batch WHERE p.workspace_id = ${workspaceId} AND p.channel_id = batch.channel_id AND p.subject_key = batch.subject_key
+  RETURNING p.subject_key`);
   return result.rows.length + posts.rows.length;
 }
