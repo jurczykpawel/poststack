@@ -72,7 +72,7 @@ The same collection also reads recent posts and Reels, published up to **90 days
 
 ## Collection schedule and limits
 
-- A sweep runs every 15 minutes; each channel is collected about once a day, spread by up to an hour.
+- A sweep runs every 15 minutes; each channel is collected about once a day, shortly after the platform's day changes (Pacific midnight for Instagram): the run is due 5 to 35 minutes into the new day and starts with the next sweep.
 - Each run re-reads the last 1, 2, 3 and 7 days to pick up platform corrections. History is backfilled in bounded steps up to 90 days, current days first.
 - One run makes at most 10 platform requests for account statistics, plus at most 4 pages of 25 posts. A page the platform refuses is asked once more without statistics, so one run makes at most 18 requests.
 - At most 120 Insights requests per channel per 24 hours, shared by the schedule, backfill and refresh; at most two at once per instance and one per channel. Publishing and message sending take priority.

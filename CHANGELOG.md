@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Compose and the API now say in plain words how many photos or videos a carousel needs.
+- Insights now collects each day's numbers shortly after the platform's day changes, so the 7 and 30 day Reach totals are no longer missing for most of the day.
 
 ## [0.27.26] - 2026-12-25
 
