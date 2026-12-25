@@ -13,6 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - API: deleting a scheduled post now also cancels its publication, and a post that is being published cannot be deleted until it finishes.
 - YouTube: a video due when the channel's access was about to expire now goes out on time, and if access cannot be renewed the post shows why.
 - Insights: while the first collection waits after a request limit or an unanswered request, the page now says why and when the next attempt will be, instead of promising a few minutes.
+- Inbox: if your PRO license or the reply window runs out while you are typing, clicking "Send" now keeps your text on screen so you can copy it.
 
 ## [0.28.0] - 2026-12-25
 

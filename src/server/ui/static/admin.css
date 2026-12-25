@@ -1574,6 +1574,8 @@ a.msg-chip.msg-media:hover { border-color: var(--accent); }
 .reply-bar .send-busy, .reply-bar.htmx-request .send-idle { display: none; }
 .reply-bar.htmx-request .send-busy { display: inline; }
 .reply-locked .textarea { opacity: .6; }
+.reply-locked:has(> [readonly]) { flex-wrap: wrap; }
+.reply-locked > .textarea[readonly] { flex-basis: 100%; }
 
 /* ── Form controls + notices + list (replies wing; missing after shell port) ─────────────────── */
 .textarea, .input, textarea.textarea, select.input {
