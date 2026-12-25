@@ -137,7 +137,7 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
 }
 
 /** End a claimed send as unclear; its parked entry no longer waits for the channel. False when not `sending`. */
-function markUnknown(where: SQL, detail: string, entryId: unknown): Promise<boolean> {
+export function markUnknown(where: SQL, detail: string, entryId: unknown): Promise<boolean> {
   return db.transaction(async (tx) => {
     const rows = await tx.update(outboundDeliveries).set({ status: "unknown", last_error: detail })
       .where(and(where, eq(outboundDeliveries.status, "sending"))).returning({ id: outboundDeliveries.id });
@@ -265,7 +265,9 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       // real recipient. Record the ambiguity and stop (at-most-once across the boundary).
       const detail = "interrupted after dispatch";
       const marked = await markUnknown(eq(outboundDeliveries.id, prior.id), detail, (prior.payload as Record<string, unknown> | null)?.heldMessageId);
-      if (marked && !approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: prior.workspace_id, detail: `Delivery unknown: ${detail}` });
+      // Another job marked it and reports it.
+      if (!marked) return "skipped_terminal";
+      if (!approvalId) await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: prior.workspace_id, detail: `Delivery unknown: ${detail}` });
       helpers.logger.info(`delivery ${deliveryKey} interrupted mid-send — marked unknown, not re-sending`);
       return "skipped_unknown";
     }

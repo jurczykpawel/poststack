@@ -2689,6 +2689,129 @@ describe("unclear send outcome", () => {
     expect(events.map((e) => e.payload)).toMatchObject([{ firstComment: { status: "failed", reason: expect.stringContaining("Delivery unknown, check the post: ") } }]);
   });
 
+  it("tells the integrator once when two jobs find the same abandoned first comment", async () => {
+    if (!TEST_DB) return;
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+    const key = `first-comment:${delivery!.id}`;
+    await interrupted(key);
+    await db.update(s.outboundDeliveries).set({ payload: { claimJobId: "gone" }, updated_at: new Date(Date.now() - 5 * 3_600_000) }).where(eq(s.outboundDeliveries.delivery_key, key));
+    const run = (id: string) => w.processOutgoingFirstComment({ channelId: CH, postId: "P", text: "hi", idempotencyKey: key }, { logger: { info: () => {} }, job: { id } } as never);
+    // Both jobs read the claim before either of them marks it.
+    const find = db.query.outboundDeliveries.findFirst.bind(db.query.outboundDeliveries);
+    let reads = 0, release!: () => void;
+    const both = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(db.query.outboundDeliveries, "findFirst").mockImplementation((async (query: Parameters<typeof find>[0]) => {
+      const found = await find(query);
+      if (++reads === 2) release();
+      if (reads <= 2) await both;
+      return found;
+    }) as never);
+    try {
+      await Promise.all([run("j1"), run("j2")]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(provider.commentOnPost).not.toHaveBeenCalled();
+    expect(alerts).toHaveLength(1);
+    expect(await db.$count(s.events, and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")))).toBe(1);
+  });
+
+  const abandoned = () => new Date(Date.now() - 5 * 3_600_000);
+  const cleanUp = async () => (await import("@/lib/maintenance")).pruneExpired();
+  const entryOf = async () => (await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true } }));
+
+  it.each(["pending", "held"] as const)("cleanup raises one alert for an interrupted %s reply, and the retry sends nothing", async (status) => {
+    if (!TEST_DB) return;
+    const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status }).returning();
+    const job = { ...dm, isManual: status === "pending", heldMessageId: entry!.id, idempotencyKey: "swept" };
+    await db.insert(s.outboundDeliveries).values({ delivery_key: "swept", workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: job, updated_at: abandoned() });
+    await cleanUp();
+    // On the last try no job is left: the cleanup alone has to report it.
+    expect(alerts).toHaveLength(1);
+    await w.processOutgoingMessage(job as never, helpers);
+    await cleanUp();
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+    expect((await row("swept"))?.status).toBe("unknown");
+    expect(await entryOf()).toEqual([{ status: "pending" }]);
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "Delivery unknown: interrupted after dispatch"]]);
+  });
+
+  it("cleanup raises no alert for an interrupted approved draft", async () => {
+    if (!TEST_DB) return;
+    const key = "approval:eeeeeeee-0000-4000-8000-0000000000a2";
+    const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+    await db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: { heldMessageId: entry!.id }, updated_at: abandoned() });
+    await cleanUp();
+    expect([(await row(key))?.status, alerts]).toEqual(["unknown", []]);
+  });
+
+  it("cleanup goes on when an alert cannot be sent", async () => {
+    if (!TEST_DB) return;
+    const spy = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockRejectedValue(new Error("no alert"));
+    try {
+      for (const key of ["swept-a", "swept-b"]) {
+        const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+        await db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: { heldMessageId: entry!.id }, updated_at: abandoned() });
+      }
+      await cleanUp();
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect([(await row("swept-a"))?.status, (await row("swept-b"))?.status]).toEqual(["unknown", "unknown"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("cleanup leaves a message that waits for its channel, which goes out after reconnecting", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+    await w.processOutgoingMessage({ ...dm, isManual: true, heldMessageId: entry!.id, idempotencyKey: "waiting" } as never, helpers);
+    await db.update(s.outboundDeliveries).set({ updated_at: abandoned() }).where(eq(s.outboundDeliveries.delivery_key, "waiting"));
+    await cleanUp();
+    expect([(await row("waiting"))?.status, await entryOf()]).toEqual(["held", [{ status: "held" }]]);
+    await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    await w.processOutgoingMessage((await row("waiting"))!.payload as never, helpers);
+    expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+    expect(await entryOf()).toEqual([{ status: "sent" }]);
+  });
+
+  const cutOff = async (key: string, taskName: "outgoing-message" | "outgoing-first-comment", payload: Record<string, unknown>) => db.insert(s.outboundDeliveries)
+    .values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: taskName, status: "sending", payload, updated_at: abandoned() });
+
+  it("cleanup marks an interrupted rule message that no job will pick up, and keeps its record", async () => {
+    if (!TEST_DB) return;
+    await cutOff("lost-dm", "outgoing-message", { ...dm, idempotencyKey: "lost-dm", claimJobId: "999999999" });
+    const { pruneExpired } = await import("@/lib/maintenance");
+    await pruneExpired();
+    await pruneExpired(new Date(Date.now() + 8 * 86_400_000));
+    expect((await row("lost-dm"))?.status).toBe("unknown");
+    expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "Delivery unknown: interrupted after dispatch"]]);
+    expect(provider.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("cleanup tells the integrator once that an interrupted first comment is unclear", async () => {
+    if (!TEST_DB) return;
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "image", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "facebook", delivery_id: delivery!.id, status: "published" }).returning();
+    const key = `first-comment:${delivery!.id}`;
+    await cutOff(key, "outgoing-first-comment", { channelId: CH, postId: "P", text: "hi", idempotencyKey: key });
+    await cleanUp();
+    await cleanUp();
+    const events = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
+    expect(events.map((e) => e.payload)).toMatchObject([{ providerHandle: "P", firstComment: { status: "failed", reason: "Delivery unknown, check the post: interrupted after dispatch" } }]);
+    expect(alerts).toHaveLength(1);
+    expect(provider.commentOnPost).not.toHaveBeenCalled();
+  });
+
+  it.each(["the claiming job", "another job with the same key"])("cleanup leaves an interrupted send to %s while it can still run", async (which) => {
+    if (!TEST_DB) return;
+    const { rows } = await db.execute<{ id: string }>(sql`select id from graphile_worker.add_job('outgoing-message', ${JSON.stringify(which === "the claiming job" ? {} : { idempotencyKey: "queued" })}::json, max_attempts => 3)`);
+    await cutOff("queued", "outgoing-message", which === "the claiming job" ? { claimJobId: String(rows[0]!.id) } : {});
+    await cleanUp();
+    expect([(await row("queued"))?.status, alerts]).toEqual(["sending", []]);
+  });
+
   it.each(["a timeout", "an interruption"])("stops counting a held message as held after %s", async (how) => {
     if (!TEST_DB) return;
     await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
