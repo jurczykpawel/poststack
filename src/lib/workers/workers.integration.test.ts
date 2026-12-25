@@ -2599,11 +2599,52 @@ describe("alert triggers (real Postgres)", () => {
       }
     });
 
-  it.each(["disabled-from-start", APPROVED])("raises no alert for a channel the operator had already disabled (%s)", async (key) => {
+  it.each([["disabled", "gone-early"], ["disabled", APPROVED], ["removed", "gone-early"], ["removed", APPROVED]])("raises no alert for a channel the operator had already %s (%s)", async (how, key) => {
     if (!TEST_DB) return;
-    await db.update(s.channels).set({ status: "disabled" }).where(eq(s.channels.id, CH));
+    await takeAway(how);
     for (const n of [1, 2, 3]) await expect(w.processOutgoingMessage(reply(key), tryNo(n))).rejects.toThrow("removed or disabled");
     expect(alerts).toEqual([]);
+  });
+
+  // As thrown by Bun's fetch when nothing accepts the connection.
+  const refused = () => Object.assign(new TypeError("ECONNREFUSED: Unable to connect. Is the computer able to access the url?"), { code: "ECONNREFUSED" });
+  const takeAway = (how: string) => db.update(s.channels).set(how === "removed" ? { deleted_at: new Date() } : { status: "disabled" }).where(eq(s.channels.id, CH));
+  /** A person's reply, or an approved draft with the approval it came from. */
+  const person = async (key: string) => {
+    if (key === APPROVED) await db.insert(s.pendingApprovals).values({
+      id: APPROVED.slice("approval:".length), workspace_id: WS, channel_id: CH, contact_id: CONTACT, conversation_id: CONV,
+      recipient_platform_id: PSID, proposed_content: { text: "hi" }, status: "approved",
+    }).onConflictDoNothing();
+    return { ...(reply(key) as object), isManual: key !== APPROVED } as never;
+  };
+  const outcome = async (key: string) => ({
+    entries: (await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true, failure_reason: true } }))
+      .map((m) => [m.status, m.failure_reason]),
+    ledger: await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key), columns: { status: true, last_error: true } }),
+    alerts: alerts.map((a) => [a.type, a.detail]),
+  });
+  const failedWith = (reason: string) => ({
+    entries: [["failed", reason]], ledger: { status: "failed", last_error: reason }, alerts: [["delivery_failed", reason]],
+  });
+
+  it.each(["removed", "disabled"].flatMap((how) => [[how, "a reply", "cut-then-gone"], [how, "an approved draft", APPROVED]]))(
+    "gives the channel as the reason when it is %s before the last try of %s", async (how, _what, key) => {
+      if (!TEST_DB) return;
+      provider.sendMessage.mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused());
+      for (const n of [1, 2]) await expect(w.processOutgoingMessage(await person(key), tryNo(n))).rejects.toThrow("ECONNREFUSED");
+      await takeAway(how);
+      await expect(w.processOutgoingMessage(await person(key), tryNo(3))).rejects.toThrow("removed or disabled");
+      expect(await outcome(key)).toEqual(failedWith("The channel was removed or disabled."));
+    });
+
+  it("leaves an unclear send unclear when the channel is removed afterwards", async () => {
+    if (!TEST_DB) return;
+    provider.sendMessage.mockRejectedValueOnce(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+    await w.processOutgoingMessage(await person("unclear-then-gone"), tryNo(1));
+    await takeAway("removed");
+    await w.processOutgoingMessage(await person("unclear-then-gone"), tryNo(3));
+    expect((await outcome("unclear-then-gone")).ledger).toEqual({ status: "unknown", last_error: "socket hang up" });
+    expect(alerts.map((a) => a.detail)).toEqual(["Delivery unknown: socket hang up"]);
   });
 
   it("keeps the send's own error when the alert itself fails", async () => {

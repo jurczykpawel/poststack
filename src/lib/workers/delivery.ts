@@ -349,7 +349,12 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
   };
 
   if (channel.deleted_at || channel.status === "disabled") {
-    if (approvalId && finalAttempt) await recordFailure(unavailable);
+    // The last try names the channel, not what an earlier try ran into.
+    if (finalAttempt) {
+      if (approvalId) await recordFailure(unavailable);
+      else await db.update(outboundDeliveries).set({ last_error: unavailable })
+        .where(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id), ne(outboundDeliveries.status, "unknown")));
+    }
     throw new Error(unavailable);
   }
   if (approvalId && contactId && !await isContactSubscribed(db, contactId)) {

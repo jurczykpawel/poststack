@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- A reply that fails because its channel was removed or disabled between retries now gives that as the reason.
+
 ## [0.27.25] - 2026-12-25
 
 ### Fixed
