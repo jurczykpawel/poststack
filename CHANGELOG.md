@@ -10,6 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- Compose and the API now say in plain words how many photos or videos a carousel needs.
 - Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
 
 ## [0.27.26] - 2026-12-25
