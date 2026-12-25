@@ -130,3 +130,51 @@ export async function seedInsights(options: "ready" | "missing_permission" | See
     },
   };
 }
+
+/** A YouTube channel with one read of its totals and two videos; the second one hides its likes. */
+export async function seedYouTube(state: "ready" | "needs_reauth" = "ready"): Promise<InsightsFixture> {
+  const db = new Client({ connectionString: E2E_DATABASE_URL });
+  await db.connect();
+  const { rows: [ws] } = await db.query<{ workspace_id: string }>("SELECT workspace_id FROM channels WHERE platform_id = 'fb_e2e_1'");
+  const platformId = `yt_insights_e2e_${randomBytes(4).toString("hex")}`;
+  const { rows: [channel] } = await db.query<{ id: string }>(
+    `INSERT INTO channels (workspace_id, platform, platform_id, display_name, username, token_encrypted, webhook_secret, status, connection_mode)
+     VALUES ($1, 'youtube', $2, 'Studio Channel', 'studio_channel', $3, $4, 'active', 'oauth') RETURNING id`,
+    [ws.workspace_id, platformId, encryptTokens({ access_token: "e2e-youtube-access", refresh_token: "e2e-youtube-refresh" }), randomBytes(16).toString("hex")],
+  );
+  const fetched = new Date();
+  await db.query(
+    `INSERT INTO insight_connections (workspace_id, channel_id, platform, collection_mode, access_state, transport, credential_revision, reason, last_success_at, access_checked_at)
+     VALUES ($1, $2, 'youtube', 'on', $3, 'youtube', $4, $5, $6, $6)`,
+    [ws.workspace_id, channel.id, state, revision("youtube", "e2e-youtube-refresh"), state === "ready" ? "none" : "token_required", fetched],
+  );
+  const today = fetched.toISOString().slice(0, 10);
+  const add = (level: "account" | "post", subject: string, metric: string, value: string) => db.query(
+    `INSERT INTO insight_observations (workspace_id, channel_id, platform, metric_key, level, subject_key, grain, period, metric_type,
+       window_start, window_end, boundary_basis, snapshot_day, fetched_at, scalar, response_state, transport, api_version, definition_version, coverage_basis, query_key)
+     VALUES ($1, $2, 'youtube', $3, $4, $5, 'snapshot', 'lifetime', $6, $7, $8, 'read_day_utc', $9, $10, $11, 'available', 'youtube', 'v3', $12, 'lifetime total at the time of the read', $13)`,
+    [ws.workspace_id, channel.id, metric, level, subject, level === "post" ? "media_lifetime" : "profile_field", new Date(`${today}T00:00:00Z`), new Date(Date.parse(`${today}T00:00:00Z`) + DAY), today, fetched, value,
+      level === "post" ? "youtube-video-v1" : "youtube-channel-v1", createHash("sha256").update(`e2e-yt-${subject}-${metric}`).digest("hex")],
+  );
+  await add("account", platformId, "subscribers", "12300");
+  await add("account", platformId, "views", "458912");
+  const videos = [["video-open", "How we built the studio", "1520", "87", "14"], ["video-hidden", "A week behind the scenes, with a title long enough to wrap onto a second line", "990", null, "3"]] as const;
+  for (const [i, [id, title, views, likes, comments]] of videos.entries()) {
+    await db.query(
+      `INSERT INTO insight_posts (workspace_id, channel_id, platform, subject_key, kind, published_at, caption, permalink, last_seen_at)
+       VALUES ($1, $2, 'youtube', $3, 'video', $4, $5, $6, $7)`,
+      [ws.workspace_id, channel.id, id, new Date(fetched.getTime() - (i + 1) * DAY), title, `https://www.youtube.com/watch?v=${id}`, fetched],
+    );
+    await add("post", id, "views", views);
+    if (likes) await add("post", id, "likes", likes);
+    await add("post", id, "comments", comments);
+  }
+  return {
+    channelId: channel.id,
+    cleanup: async () => {
+      await db.query("DELETE FROM graphile_worker._private_jobs WHERE payload->>'channelId' = $1", [channel.id]);
+      await db.query("DELETE FROM channels WHERE id = $1", [channel.id]);
+      await db.end();
+    },
+  };
+}

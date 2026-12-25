@@ -252,7 +252,7 @@ export const openApiSpec = {
           publishedAt: { type: "string", format: "date-time" },
           caption: { type: ["string", "null"], description: "Beginning of the caption, up to 280 characters." },
           permalink: { type: ["string", "null"] },
-          metrics: { type: "object", description: "Every post metric of the channel's platform, from its newest stored value.", additionalProperties: { $ref: "#/components/schemas/InsightDecimal" } },
+          metrics: { type: "object", description: "Every post metric of the channel's platform, from its newest stored value (YouTube: only while the newest read of the video carries it).", additionalProperties: { $ref: "#/components/schemas/InsightDecimal" } },
           updatedAt: { type: ["string", "null"], format: "date-time", description: "Latest read that delivered any of these numbers (a metric the platform skipped keeps its earlier value); null when there are none." },
           lastSeenAt: { type: "string", format: "date-time", description: "Last collection that listed the post." },
         },

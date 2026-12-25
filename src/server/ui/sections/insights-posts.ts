@@ -35,7 +35,7 @@ export function postsList(report: PostReport, platform: string): Html {
 }
 
 /** The "Posts" tab: freshness caption, sort, list and paging. `source` names who may still revise the numbers. */
-export function postsView(report: PostReport, q: InsightsQuery, platform: string, source: string, sortForm: (control: Html) => Html): Html {
+export function postsView(report: PostReport, q: InsightsQuery, platform: string, source: string | null, sortForm: (control: Html) => Html): Html {
   const updated = report.posts.map((p) => p.updatedAt ?? p.lastSeenAt).sort().at(-1);
   const options = [{ key: "published", label: "Newest" }, ...report.catalog];
   const paging = [
@@ -46,6 +46,6 @@ export function postsView(report: PostReport, q: InsightsQuery, platform: string
     <select class="input" name="sort" aria-label="Sort by">${options.map((o) => html`<option value="${o.key}" ${o.key === report.sort ? "selected" : ""}>${o.label}</option>`)}</select>
     </label><noscript><button type="submit" class="btn btn-secondary">Show</button></noscript>`);
   if (!report.posts.length) return html`<section class="ins-state" role="status"><h2>${t("insights.posts.empty.title")}</h2><p>${t("insights.posts.empty.body")}</p></section>${paging}`;
-  return html`<p class="ins-sub">Totals since publishing · updated ${localTime(new Date(updated!))}. ${t("insights.posts.delay", { source })}</p>
+  return html`<p class="ins-sub">Totals since publishing · updated ${localTime(new Date(updated!))}.${source ? ` ${t("insights.posts.delay", { source })}` : ""}</p>
     ${sort}${postsList(report, platform)}<nav class="ins-pages" aria-label="Pages">${paging}</nav>`;
 }

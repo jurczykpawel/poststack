@@ -44,7 +44,7 @@ Collected for a connected YouTube channel, through the YouTube Data API v3, as o
 - A report shows the newest stored reading, from any day (the dates of a request do not limit it), and `comparisonPercent` is always `null`. A number the newest reading of the channel or video does not carry is `null`, not an earlier value.
 - Quota: each list request costs 1 unit of the Google project's daily quota (10,000 by default), shared by every instance using that project. A run takes up to 9 units per channel. When the quota is exhausted, collection resumes after midnight Pacific time.
 - **Removal.** YouTube data of a channel (numbers and videos) is deleted when the last successful read is older than 30 days, and when it is older than 6 days while the channel needs a new sign-in or has been removed. This also applies while collection is off or the licence does not cover Insights. A single video that has not been seen for 30 days (deleted, made private, or outside the newest videos that are read) is removed with its numbers. After reconnecting, collection starts again.
-- The dashboard screen does not present YouTube numbers yet.
+- On the dashboard, **Insights** shows **Subscribers** and **Views** as cards with the latest reading, without a chart, a comparison or a 7/30 day range. The **Posts** tab lists the videos with title, views, likes, comments and a link to YouTube. When access is missing, the button leads to connecting the channel again.
 
 ## Turn it on
 
