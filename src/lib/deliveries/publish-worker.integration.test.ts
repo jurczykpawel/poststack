@@ -1495,3 +1495,149 @@ describe("problem alert for a failed post", () => {
     expect(await failedEvents()).toHaveLength(1);
   });
 });
+
+describe("deleting a post stops its delivery", () => {
+  const delivery = async (id: string) => (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, id) }))!;
+  const setup = async (status: "scheduled" | "held" | "failed" | "unknown" | "sending" | "processing" | "sent" = "scheduled") => {
+    const { postId: deliveryId } = await scenario();
+    await db.update(schema.deliveries).set({ status }).where(eq(schema.deliveries.id, deliveryId));
+    return { deliveryId, postId: await linkEditorial(deliveryId) };
+  };
+  const remove = async (postId: string, ws = WS) => (await import("@/lib/content/service")).deletePost(postId, ws);
+  const spyPublish = async () => vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "h" });
+  const postRow = (id: string) => db.query.posts.findFirst({ where: eq(schema.posts.id, id) });
+
+  it("a deleted scheduled post is never sent", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const publish = await spyPublish();
+    expect(await remove(postId)).toBe(true);
+    await processPublish({ postId: deliveryId }, helpers);
+    expect(publish).not.toHaveBeenCalled();
+    expect((await delivery(deliveryId)).status).toBe("canceled");
+    publish.mockRestore();
+  });
+
+  it.each(["held", "failed", "unknown"] as const)("cancels a %s delivery and frees its file", async (from) => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup(from);
+    const mediaId = ((await delivery(deliveryId)).payload as { media: { mediaId: string }[] }).media[0]!.mediaId;
+    expect(await remove(postId)).toBe(true);
+    expect((await delivery(deliveryId)).status).toBe("canceled");
+    const { deleteMedia } = await import("@/lib/media/service");
+    await deleteMedia(mediaId, { storage: { delete: async () => {}, publicUrl: (k: string) => k } as never }, WS);
+  });
+
+  it.each(["sending", "processing"] as const)("refuses while the delivery is %s and changes nothing", async (from) => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup(from);
+    const before = [await postRow(postId), await delivery(deliveryId)];
+    await expect(remove(postId)).rejects.toMatchObject({ status: 409, message: "This post is being published. Try again when it finishes." });
+    expect([await postRow(postId), await delivery(deliveryId)]).toEqual(before);
+  });
+
+  it("leaves a sent delivery as it is", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup("sent");
+    const before = await delivery(deliveryId);
+    expect(await remove(postId)).toBe(true);
+    expect(await delivery(deliveryId)).toEqual(before);
+  });
+
+  it("keeps a delivery another post still uses, and cancels it with the last one", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const other = await linkEditorial(deliveryId);
+    expect(await remove(postId)).toBe(true);
+    expect((await delivery(deliveryId)).status).toBe("scheduled");
+    expect(await remove(other)).toBe(true);
+    expect((await delivery(deliveryId)).status).toBe("canceled");
+  });
+
+  it("cancels when both posts of a delivery are deleted at once", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const other = await linkEditorial(deliveryId);
+    expect(await Promise.all([remove(postId), remove(other)])).toEqual([true, true]);
+    expect((await delivery(deliveryId)).status).toBe("canceled");
+  });
+
+  it("another workspace gets nothing and changes nothing", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const foreign = await seedWorkspace(db, schema, { slug: `pub-foreign-${Date.now()}` });
+    expect(await remove(postId, foreign)).toBe(false);
+    expect(await postRow(postId)).toBeDefined();
+    expect((await delivery(deliveryId)).status).toBe("scheduled");
+    await db.delete(schema.workspaces).where(eq(schema.workspaces.id, foreign));
+  });
+
+  it("a refusal for pending rule approvals also keeps the delivery", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const [rule] = await db.insert(schema.autoReplyRules).values({
+      workspace_id: WS, name: "needs approval", trigger_type: "comment_keyword", is_active: true,
+      trigger_config: {}, response_type: "text", response_config: { text: "x" },
+    }).returning();
+    await db.update(schema.posts).set({ auto_reply: { ruleId: rule!.id, status: "active" } }).where(eq(schema.posts.id, postId));
+    const channelId = (await delivery(deliveryId)).channel_id;
+    const [contact] = await db.insert(schema.contacts).values({ workspace_id: WS }).returning();
+    const [conversation] = await db.insert(schema.conversations).values({ workspace_id: WS, channel_id: channelId, contact_id: contact!.id, platform: "tiktok" }).returning();
+    await db.insert(schema.pendingApprovals).values({ workspace_id: WS, rule_id: rule!.id, conversation_id: conversation!.id, contact_id: contact!.id, channel_id: channelId, recipient_platform_id: "r1", proposed_content: "Thanks!" });
+    try {
+      await expect(remove(postId)).rejects.toMatchObject({ status: 409 });
+      expect(await postRow(postId)).toBeDefined();
+      expect((await delivery(deliveryId)).status).toBe("scheduled");
+    } finally {
+      await db.delete(schema.pendingApprovals).where(eq(schema.pendingApprovals.workspace_id, WS));
+      await db.delete(schema.conversations).where(eq(schema.conversations.workspace_id, WS));
+      await db.delete(schema.contacts).where(eq(schema.contacts.workspace_id, WS));
+    }
+  });
+
+  it("a delete that holds the delivery while the worker claims it leaves nothing to send", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    const publish = await spyPublish();
+    const waiting = async (n: number) => vi.waitFor(async () => {
+      const r = await db.execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      expect((r.rows[0] as { n: number }).n).toBeGreaterThanOrEqual(n);
+    }, { timeout: 3000 });
+    let deleting!: Promise<boolean>;
+    let sending!: Promise<void>;
+    // Hold the delivery row so both queue on it, the delete first.
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.deliveries).where(eq(schema.deliveries.id, deliveryId)).for("update");
+      deleting = remove(postId);
+      await waiting(1).catch(() => {});
+      sending = processPublish({ postId: deliveryId }, helpers);
+      await waiting(2).catch(() => {});
+    });
+    expect(await deleting).toBe(true);
+    await sending;
+    expect(publish).not.toHaveBeenCalled();
+    expect((await delivery(deliveryId)).status).toBe("canceled");
+    publish.mockRestore();
+  });
+
+  it("refuses a delete that arrives after the worker took the delivery", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await setup();
+    let taken!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((r) => { taken = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const publish = await spyPublish();
+    publish.mockImplementation(async () => { taken(); await gate; return { providerHandle: "h" }; });
+    const sending = processPublish({ postId: deliveryId }, helpers);
+    try {
+      await entered;
+      await expect(remove(postId)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      release();
+      await sending;
+      publish.mockRestore();
+    }
+    expect((await delivery(deliveryId)).status).toBe("sent");
+  });
+});

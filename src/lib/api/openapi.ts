@@ -685,7 +685,8 @@ export const openApiSpec = {
         ...requiresScope("posts:write"),
         tags: ["Publishing"],
         summary: "Delete a post",
-        responses: { "204": { description: "Deleted" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
+        description: "Also cancels the post's scheduled, held, failed or unknown delivery, unless another post uses it; the canceled delivery stays in history.",
+        responses: { "204": { description: "Deleted" }, "409": { description: "The post is being published, or its auto-reply rule has replies awaiting approval" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
       },
     },
     "/deliveries/{deliveryId}/cancel": {

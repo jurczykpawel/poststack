@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, ilike, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
-import { assertDeliveryChannel, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
+import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
 import { lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
 import { validate } from "@/lib/providers/validate";
@@ -338,11 +338,32 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
   });
 }
 
+/** Locks the post and cancels its delivery, unless another post still uses that delivery. */
+async function stopPostDelivery(id: string, workspaceId: string, tx: DbTx): Promise<void> {
+  const own = and(eq(posts.id, id), eq(posts.workspace_id, workspaceId));
+  const [seen] = await tx.select({ deliveryId: posts.delivery_id }).from(posts).where(own);
+  if (!seen) return;
+  // Same lock order as cancelDelivery: every post of the delivery by id, then the delivery.
+  const locked = await tx.select({ id: posts.id, deliveryId: posts.delivery_id }).from(posts)
+    .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
+    .orderBy(posts.id).for("update");
+  const deliveryId = locked.find((p) => p.id === id)?.deliveryId;
+  if (!deliveryId) return;
+  const linked = await tx.select({ id: posts.id }).from(posts)
+    .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, deliveryId)));
+  if (linked.length > 1) return;
+  const [delivery] = await tx.select({ status: deliveries.status }).from(deliveries)
+    .where(and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId))).for("update");
+  if (delivery?.status === "sending" || delivery?.status === "processing") throw new ApiError("conflict", "This post is being published. Try again when it finishes.", 409);
+  await cancelPendingDelivery(deliveryId, workspaceId, tx);
+}
+
 export async function deletePost(id: string, workspaceId: string): Promise<boolean> {
   // The post's auto-reply blob carries the id of the `comment_keyword` rule provisioned from it
   // (autoreply/provision.ts). Delete that rule with the post so it stops answering comments and
   // does not linger in the rules list. Workspace-scoped on both deletes.
   return db.transaction(async (tx) => {
+    await stopPostDelivery(id, workspaceId, tx);
     const rows = await tx.delete(posts).where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning({ autoReply: posts.auto_reply });
     if (rows.length === 0) return false;
     const ruleId = (rows[0].autoReply as { ruleId?: unknown } | null)?.ruleId;
