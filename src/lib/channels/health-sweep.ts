@@ -6,7 +6,7 @@ import { inspectMetaToken, MetaTokenError } from "@/lib/platforms/meta-token";
 import { markChannelNeedsReauth, markChannelHealthy } from "./health";
 import { recordGrantedScopes } from "./granted-scopes";
 import { sanitizeForLog } from "@/lib/api/safe-log";
-import { threadsProvider } from "@/lib/providers/threads";
+import { getProviderForPlatform } from "@/lib/providers";
 import { TokenInvalidError } from "@/lib/providers/errors";
 import { toTokenSet } from "@/lib/providers/token-codec";
 import { errorText } from "@/lib/redact";
@@ -14,11 +14,11 @@ import { errorText } from "@/lib/redact";
 /** Health-checked platforms (debug_token-backed). Non-Meta channels (e.g. Telegram) are skipped. */
 const META_PLATFORMS = ["facebook", "instagram"] as const;
 
-/** True only when Threads confirms the stored token is dead; transient/other errors are inconclusive. */
-export async function threadsTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean> {
+/** True only when the provider confirms the stored token is dead; transient/other errors are inconclusive. */
+export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-    await threadsProvider.healthCheck(toTokenSet(blob));
+    await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
     return false;
   } catch (err) {
     return err instanceof TokenInvalidError;
@@ -71,14 +71,14 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
       }
     }
   }
-  const threads = await db.query.channels.findMany({
-    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads"])),
+  const activeChannels = await db.query.channels.findMany({
+    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin"])),
     columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true },
   });
-  for (const channel of threads) {
+  for (const channel of activeChannels) {
     checked++;
-    if (await threadsTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, "Threads access token expired — reconnect required").catch(() => {});
+    if (await providerTokenDead(channel)) {
+      await markChannelNeedsReauth(channel.id, `${getProviderForPlatform(channel.platform).label} access token expired — reconnect required`).catch(() => {});
       flagged++;
     }
   }
