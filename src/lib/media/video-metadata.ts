@@ -13,15 +13,20 @@ export async function videoMetadata(bytes: Uint8Array | string): Promise<{ durat
     const file = typeof bytes === "string" ? bytes : join(directory, "video");
     if (typeof bytes !== "string") await writeFile(file, bytes);
     const { stdout } = await run("ffprobe", [
-      "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=duration:stream=width,height",
+      "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=duration:stream=width,height:stream_tags=rotate:stream_side_data=rotation",
       "-of", "json", "-select_streams", "v:0", file,
     ], { timeout: 10_000, maxBuffer: 16 * 1024 });
     const metadata = JSON.parse(stdout);
     const seconds = Number(metadata.format?.duration);
     const stream = metadata.streams?.[0];
+    // A quarter turn is stored as metadata only: report the size the video is displayed at.
+    const tags = stream?.tags;
+    const rotation = stream?.side_data_list?.find((data: { rotation?: number }) => data.rotation !== undefined)?.rotation
+      ?? tags?.rotate ?? tags?.ROTATE ?? 0;
+    const turned = Math.abs(Number(rotation)) % 180 === 90;
     return {
       durationSec: Number.isFinite(seconds) && seconds > 0 && seconds <= 2147483647 ? Math.ceil(seconds) : undefined,
-      width: stream?.width, height: stream?.height,
+      width: turned ? stream?.height : stream?.width, height: turned ? stream?.width : stream?.height,
     };
   } catch {
     return {};
