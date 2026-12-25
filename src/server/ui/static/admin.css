@@ -1569,6 +1569,8 @@ a.msg-chip.msg-media:hover { border-color: var(--accent); }
 
 .reply-bar { max-width: none; display: flex; gap: 10px; align-items: flex-end; padding: 12px 14px; border-top: 1px solid var(--border); }
 .reply-bar .textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 140px; }
+.reply-bar .send-busy, .reply-bar.htmx-request .send-idle { display: none; }
+.reply-bar.htmx-request .send-busy { display: inline; }
 .reply-locked .textarea { opacity: .6; }
 
 /* ── Form controls + notices + list (replies wing; missing after shell port) ─────────────────── */

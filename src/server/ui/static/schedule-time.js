@@ -96,5 +96,8 @@ window.psReschedule = function () {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
   document.addEventListener("htmx:historyRestore", start);
-  document.addEventListener("htmx:load", function (event) { localize(event.target); });
+  // afterSwap runs in the same task as the swap, before the server's UTC text can be painted.
+  ["htmx:afterSwap", "htmx:oobAfterSwap", "htmx:load"].forEach(function (name) {
+    document.addEventListener(name, function (event) { localize(event.target); });
+  });
 })();
