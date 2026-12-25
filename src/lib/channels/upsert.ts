@@ -238,7 +238,7 @@ export async function upsertChannels(
     ).catch(() => {});
   }
 
-  if (platform === "instagram") for (const result of results) {
+  if (platform === "instagram" || platform === "youtube") for (const result of results) {
     await scheduleInsightCredentialCheck({ workspaceId, channelId: result.channelId });
   }
 
@@ -368,7 +368,7 @@ async function augmentMessagingTokens(
     ).catch(() => {});
   }
 
-  if (platform === "instagram") for (const result of results) {
+  if (platform === "instagram" || platform === "youtube") for (const result of results) {
     await scheduleInsightCredentialCheck({ workspaceId, channelId: result.channelId });
   }
 

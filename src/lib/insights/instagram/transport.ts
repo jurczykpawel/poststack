@@ -1,5 +1,6 @@
 import { GRAPH_API_BASE, IG_GRAPH_BASE, META_API_VERSION, IG_GRAPH_API_VERSION } from "@/lib/platforms/constants";
 import type { InsightAccess, InsightBatch, InsightCredential, InsightFailure, InsightPostPage, InsightQuery, InsightsConnector } from "../types";
+import { guardedGet } from "../http";
 import { instagramCatalog, instagramPostCatalog, instagramRecipes } from "./catalog";
 import { parseInsightJson } from "./json";
 import { object, parseInstagramInsights } from "./parser";
@@ -65,29 +66,6 @@ function validateQuery(credential: InsightCredential, query: InsightQuery): void
   }
 }
 
-async function readBody(response: Response, signal: AbortSignal, maxBytes: number): Promise<string> {
-  if (Number(response.headers.get("content-length")) > maxBytes) { await response.body?.cancel(); throw new Error("Insights response too large"); }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Missing insights body");
-  let size = 0;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text = "";
-  const abort = () => { void reader.cancel().catch(() => undefined); };
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    while (true) {
-      signal.throwIfAborted();
-      const chunk = await reader.read();
-      signal.throwIfAborted();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > maxBytes) { await reader.cancel(); throw new Error("Insights response too large"); }
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    return text + decoder.decode();
-  } finally { signal.removeEventListener("abort", abort); reader.releaseLock(); }
-}
-
 function withUsage(failure: InsightFailure, usage: InsightBatch["usage"]): InsightFailure {
   const percent=usage.percent ?? 0;
   return {...failure,retryAfterSeconds:Math.max(failure.retryAfterSeconds ?? 0,usage.regainAfterSeconds ?? 0,percent>=90?3600:percent>=80?900:0)||null};
@@ -98,29 +76,27 @@ async function get<T>(credential: InsightCredential, path: string, params: Recor
   const base = credential.transport === "facebook" ? GRAPH_API_BASE : IG_GRAPH_BASE;
   const url = new URL(`${base}/${encodeURIComponent(credential.accountKey)}/${path}`);
   url.search = new URLSearchParams(params).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
   let responseUsage: InsightBatch["usage"] = {percent:null,regainAfterSeconds:null};
   try {
-    const response = await fetch(url, { method: "GET", redirect: "error", signal: controller.signal, headers: { Authorization: `Bearer ${credential.token}` } });
-    const usage = readUsage(response.headers);
-    responseUsage = usage;
-    const text = await readBody(response, controller.signal, maxBytes);
-    let body: Record<string, unknown>;
-    try { body = object(parseInsightJson(text, maxBytes)); }
-    catch {
-      if (!response.ok) throw withUsage(classifyInsightError(response.status, {}, response.headers.get("retry-after")),usage);
-      throw new Error("Invalid insights response");
-    }
-    if (!response.ok || body.error) {
-      const failure = classifyInsightError(response.status, body.error ? object(body.error) : {}, response.headers.get("retry-after"));
-      throw withUsage(failure,usage);
-    }
-    return { ...parse(body), usage };
+    return await guardedGet(url, credential.token, async (response, read) => {
+      const usage = readUsage(response.headers);
+      responseUsage = usage;
+      const text = await read(maxBytes);
+      let body: Record<string, unknown>;
+      try { body = object(parseInsightJson(text, maxBytes)); }
+      catch {
+        if (!response.ok) throw withUsage(classifyInsightError(response.status, {}, response.headers.get("retry-after")),usage);
+        throw new Error("Invalid insights response");
+      }
+      if (!response.ok || body.error) {
+        const failure = classifyInsightError(response.status, body.error ? object(body.error) : {}, response.headers.get("retry-after"));
+        throw withUsage(failure,usage);
+      }
+      return { ...parse(body), usage };
+    });
   } catch (error) {
-    if (error && typeof error === "object" && "kind" in error) throw withUsage(error as InsightFailure,responseUsage);
-    throw withUsage({ kind: controller.signal.aborted || error instanceof TypeError ? "transient" : "unknown", retryAfterSeconds: null },responseUsage);
-  } finally { clearTimeout(timer); }
+    throw withUsage(error as InsightFailure,responseUsage);
+  }
 }
 
 const apiVersion = (transport: string) => transport === "facebook" ? META_API_VERSION : IG_GRAPH_API_VERSION;

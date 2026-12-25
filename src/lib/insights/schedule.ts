@@ -29,7 +29,7 @@ export function insightLane(workspaceId: string, budgetKey: string): string {
 }
 /** Unidentified app-user credentials share a conservative workspace pool. */
 export function sharedBudgetKey(key: string): string {
-  return key.startsWith("meta-source:") ? key : "meta:unidentified-user";
+  return key.startsWith("meta-source:") || key.startsWith("youtube:") ? key : "meta:unidentified-user";
 }
 export function readSyncCursor(checkpoint: InsightCheckpoint): {before?: string; revision?: string; unsupported: string[]} {
   const raw=checkpoint.cursor;
@@ -46,6 +46,11 @@ export function attemptRevision(connection: {checkpoint: InsightCheckpoint; cred
 }
 export function syncCheckpoint(checkpoint: InsightCheckpoint, before: string | undefined, revision: string, unsupported: string[]): InsightCheckpoint {
   return {...checkpoint,cursor:JSON.stringify({before,revision,unsupported})};
+}
+/** One account read for the current totals, filed under the UTC day. */
+export function snapshotQuery(now: Date, subjectKey: string, metrics: readonly string[]): InsightQuery {
+  const from=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  return {level:"account",subjectKey,metrics,grain:"snapshot",from:new Date(from).toISOString(),to:new Date(from+DAY).toISOString()};
 }
 export function collectionQueries(now: Date, subjectKey: string, metrics: readonly string[], checkpoint: InsightCheckpoint, ranges?: { timeZone?: string; rangeMetrics: readonly string[] }): InsightQuery[] {
   const end = Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());

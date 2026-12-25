@@ -48,6 +48,11 @@ export const en = {
   "insights.noComparison": "No comparison: incomplete data",
   "insights.incomplete": "Incomplete data for this period",
   "insights.inactive": "Not collected for this channel yet: {metrics}.",
+  "insights.posts.noCaption": "No caption",
+  "insights.posts.open": "Open on {platform}",
+  "insights.posts.delay": "{source} may update these numbers for up to 48 hours.",
+  "insights.posts.empty.title": "No posts yet",
+  "insights.posts.empty.body": "Posts from the last 90 days appear after the next collection.",
   "insights.dayNote": "Dates follow Instagram's Pacific reporting day, the day the value covers. The Instagram app may show the same day one day later, with slightly different values.",
 
   // API docs

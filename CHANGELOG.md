@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 - API: `GET /api/v1/channels/{channelId}/insights/posts` lists the stored results of Instagram posts and Reels, newest first or sorted by one number (PRO, `stats:read`).
+- Insights: a "Posts" tab lists Instagram posts and Reels with their numbers since publishing, sortable by any of them, with a link to each post (PRO).
 
 ### Changed
 - YouTube: square and vertical videos up to 3 minutes can now be published as Shorts.
@@ -24,6 +25,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Insights now collects each day's numbers shortly after the platform's day changes, so the 7 and 30 day Reach totals are no longer missing for most of the day.
 - Deleting a contact now also removes its queued echo, receipt and post-reaction jobs, and records the contact id in its stored form.
 - Deleting a contact now also removes that person's name and id from post reactions, while the reaction totals stay the same.
+- Insights: while the newest Reach total has not arrived yet, the card shows the last full period of the same length with its dates instead of a dash.
 
 ## [0.27.26] - 2026-12-25
 

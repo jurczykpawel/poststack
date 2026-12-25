@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { channels, accountSources } from "@/db/schema";
 import { db } from "@/lib/db";
-import { decryptTokens, requireEncryptionKey } from "@/lib/crypto";
+import { decryptTokens, requireEncryptionKey, type TokenData } from "@/lib/crypto";
 import type { ChannelRef, InsightCredential } from "./types";
 
 /** Token-specific revision; changes to the other login's token do not inherit evidence. */
@@ -10,13 +10,27 @@ export function insightCredentialRevision(transport: string, token: string): str
   return createHmac("sha256", requireEncryptionKey()).update(JSON.stringify(["insights-v1", transport, token])).digest("hex");
 }
 
+/** The revision follows the refresh token: a new sign-in changes it, the hourly access token does not. */
+function youtubeCredential(ch: typeof channels.$inferSelect, blob: TokenData): InsightCredential | null {
+  const { access_token: token, refresh_token: refresh } = blob;
+  if (typeof token !== "string" || /[\r\n]/.test(token) || typeof refresh !== "string" || !refresh) return null;
+  let fresh: Promise<string> | undefined;
+  return {
+    transport: "youtube", token, accountKey: ch.platform_id, revision: insightCredentialRevision("youtube", refresh),
+    // The quota belongs to the Google project, apart from every Meta limit.
+    budgetKey: "youtube:project",
+    fresh: () => fresh ??= import("@/lib/youtube/poll").then(({ freshYouTubeAccessToken }) => freshYouTubeAccessToken(ch)),
+  };
+}
+
 /** Pass the open transaction as `executor` when called inside one, so no second pooled connection is taken. */
 export async function resolveInsightCredential(ref: ChannelRef, transport: string | null, executor: Pick<typeof db, "query"> = db): Promise<InsightCredential | null> {
-  if (transport !== null && transport !== "facebook" && transport !== "instagram_business") return null;
-  const ch = await executor.query.channels.findFirst({ where: and(eq(channels.workspace_id, ref.workspaceId), eq(channels.id, ref.channelId), eq(channels.platform, "instagram"), isNull(channels.deleted_at)) });
-  if (!ch || ch.workspace_id !== ref.workspaceId || ch.platform !== "instagram") return null;
+  if (transport !== null && !["facebook", "instagram_business", "youtube"].includes(transport)) return null;
+  const ch = await executor.query.channels.findFirst({ where: and(eq(channels.workspace_id, ref.workspaceId), eq(channels.id, ref.channelId), inArray(channels.platform, ["instagram", "youtube"]), isNull(channels.deleted_at)) });
+  if (!ch || ch.workspace_id !== ref.workspaceId || (transport !== null && (transport === "youtube") !== (ch.platform === "youtube"))) return null;
   try {
     const blob = decryptTokens(ch.token_encrypted, [`ws:${ref.workspaceId}`, "channels.token_encrypted", ch.platform, ch.platform_id]);
+    if (ch.platform === "youtube") return youtubeCredential(ch, blob);
     const candidates: InsightCredential[] = [];
     const add = (login: string, token: unknown) => {
       if (typeof token !== "string" || !token || /[\r\n]/.test(token)) return;

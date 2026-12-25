@@ -1,3 +1,4 @@
+import { youtubeInsightsConnector } from "@/lib/insights/youtube/transport";
 import { oauthCredentials } from "./oauth-credentials";
 import { sourceSize } from "./range-source";
 import { uploadYouTube } from "./youtube-upload";
@@ -39,6 +40,7 @@ export const youtubeProvider: Provider = {
   capabilities: () => CAPS,
   connectionModes: () => ["oauth"],
   requiresTokenRefresh: () => true,
+  insights: (platform) => platform === "youtube" ? youtubeInsightsConnector : undefined,
 
   async oauthConfig() {
     const { clientId, clientSecret } = await oauthCredentials("youtube");
