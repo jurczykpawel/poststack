@@ -2,7 +2,7 @@ import type { JobHelpers } from "graphile-worker";
 import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
-import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError } from "@/lib/platforms/errors";
+import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError, noteSendError, deliveryErrorText } from "@/lib/platforms/errors";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { addJob } from "@/lib/queue/client";
@@ -92,7 +92,7 @@ async function deliveryFailureReason(deliveryKey: string, thrown?: unknown): Pro
     where: eq(outboundDeliveries.delivery_key, deliveryKey),
     columns: { last_error: true },
   });
-  const detail = ledger?.last_error ?? (thrown ? publicErrorText(thrown) : null);
+  const detail = ledger?.last_error ?? (thrown ? deliveryErrorText(thrown) : null);
   return detail ? truncateCodePoints(redactSecrets(detail), 500) : null;
 }
 
@@ -216,7 +216,7 @@ async function alertDeadDelivery({ deliveryKey, channelId }: RunDeliveryArgs, er
   const ledger = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, deliveryKey), columns: { status: true } }).catch(() => undefined);
   if (ledger?.status === "sending" || ledger?.status === "unknown") return;
   const channel = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }).catch(() => undefined);
-  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: publicErrorText(error) });
+  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: deliveryErrorText(error) });
 }
 
 async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Promise<DeliveryResult> {
@@ -349,7 +349,12 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
   };
 
   if (channel.deleted_at || channel.status === "disabled") {
-    if (approvalId && finalAttempt) await recordFailure(unavailable);
+    // The last try names the channel, not what an earlier try ran into.
+    if (finalAttempt) {
+      if (approvalId) await recordFailure(unavailable);
+      else await db.update(outboundDeliveries).set({ last_error: unavailable })
+        .where(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id), ne(outboundDeliveries.status, "unknown")));
+    }
     throw new Error(unavailable);
   }
   if (approvalId && contactId && !await isContactSubscribed(db, contactId)) {
@@ -396,6 +401,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
     const res = await send(channel);
     platformMessageId = res.platformMessageId ?? null;
   } catch (e) {
+    noteSendError(e);
     if (isAmbiguousSendError(e)) {
       const detail = redactSecrets(publicErrorText(e));
       const marked = await markUnknown(and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id))!,
@@ -460,7 +466,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
     }
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
-    const detail = publicErrorText(e);
+    const detail = deliveryErrorText(e);
     if (!await recordFailure(detail)) return "skipped_terminal";
     throw e;
   }

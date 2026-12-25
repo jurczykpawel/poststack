@@ -7,7 +7,8 @@ import type { MessageContent } from "@/lib/platforms/base";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { addJobTx } from "@/lib/queue/client";
 import type { TaskPayloadMap } from "@/lib/queue/types";
-import { redactSecrets, publicErrorText } from "@/lib/redact";
+import { redactSecrets } from "@/lib/redact";
+import { deliveryErrorText } from "@/lib/platforms/errors";
 import { truncateCodePoints } from "@/lib/text";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -66,7 +67,7 @@ export async function recordPendingApprovalFailure(approvalId: string, deliveryK
     const [row] = await tx.select().from(outboundDeliveries).where(and(eq(outboundDeliveries.delivery_key, deliveryKey),
       eq(outboundDeliveries.channel_id, channelId), eq(outboundDeliveries.status, "pending"))).for("update");
     if (!row) return;
-    const reason = truncateCodePoints(redactSecrets(publicErrorText(error)), 500);
+    const reason = truncateCodePoints(redactSecrets(deliveryErrorText(error)), 500);
     const stored = row.payload as Record<string, unknown>;
     const payload = await recordApprovalFailure(tx, { approvalId, channelId, workspaceId: row.workspace_id,
       payload: { ...stored, heldMessageId: stored.heldMessageId ?? stored.failedMessageId }, reason });

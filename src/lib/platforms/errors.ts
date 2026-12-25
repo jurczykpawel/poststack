@@ -1,3 +1,6 @@
+import { CONNECT_ERRORS } from "@/lib/net/safe-fetch";
+import { publicErrorText, DB_ERROR_TEXT } from "@/lib/redact";
+
 /**
  * A platform access token is invalid, expired, or revoked. Distinct from a
  * transient failure: the channel needs re-authentication, not a retry.
@@ -233,10 +236,28 @@ export const beforeSend = <T>(step: Promise<T>): Promise<T> => step.catch((error
   throw error;
 });
 
+const hasCode = (error: Error, codes: ReadonlySet<string>) => [error, error.cause].some(
+  (cause) => !!cause && typeof cause === "object" && "code" in cause && codes.has(String(cause.code)));
+
+/** The host name did not resolve, so there was nothing to connect to. */
+const UNRESOLVED = new Set(["ENOTFOUND", "EAI_AGAIN"]);
+const BROKEN_OFF = new Set(["ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+/** Sends that found no connection. Noted at the send, so a database or queue error is never taken for one. */
+const unreachable = new WeakSet<object>();
+
+export function noteSendError(error: unknown): void {
+  if (error instanceof Error && (hasCode(error, CONNECT_ERRORS) || hasCode(error, UNRESOLVED))) unreachable.add(error);
+}
+
+/** The reason a person reads for a failed delivery; the server log keeps the error itself. */
+export function deliveryErrorText(error: unknown): string {
+  const text = publicErrorText(error);
+  return text !== DB_ERROR_TEXT && unreachable.has(error as object) ? "Could not connect to the platform." : text;
+}
+
 /** The request may have reached the platform, so repeating it could deliver the same thing twice. */
 export function isAmbiguousSendError(error: unknown): error is Error {
   if (!(error instanceof Error) || "beforeSend" in error) return false;
   if (error.name === "TimeoutError" || error.name === "AbortError") return true;
-  return [error, error.cause].some((cause) => !!cause && typeof cause === "object" && "code" in cause &&
-    ["ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"].includes(String(cause.code)));
+  return hasCode(error, BROKEN_OFF);
 }
