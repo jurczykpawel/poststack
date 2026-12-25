@@ -1,4 +1,5 @@
 import { classifyHttp } from "./http";
+import { beforeSend } from "@/lib/platforms/errors";
 import { instagramInsightsConnector } from "@/lib/insights/instagram/transport";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
 import type { TokenSet } from "./types";
@@ -524,14 +525,14 @@ export const metaProvider: Provider = {
 
     if (isFacebook && args.mediaKind === "video") {
       const edge = `${GRAPH}/${accountId}/video_stories`;
-      const start = await fetch(`${edge}?upload_phase=start&access_token=${encodeURIComponent(tokens.accessToken)}`, { method: "POST" });
+      const start = await beforeSend(fetch(`${edge}?upload_phase=start&access_token=${encodeURIComponent(tokens.accessToken)}`, { method: "POST" }));
       const init = await start.json().catch(() => ({})) as { video_id?: string; upload_url?: string; error?: { code?: number; message?: string } };
       if (!start.ok || !init.video_id || !init.upload_url) throw classifyMetaError(start.status, init.error, "pre_commit", start);
       assertAllowedHost(init.upload_url, META_HOSTS);
-      const upload = await fetch(init.upload_url, { method: "POST", redirect: "error", headers: { authorization: `OAuth ${tokens.accessToken}`, file_url: mediaUrl } });
+      const upload = await beforeSend(fetch(init.upload_url, { method: "POST", redirect: "error", headers: { authorization: `OAuth ${tokens.accessToken}`, file_url: mediaUrl } }));
       const uploaded = await upload.json().catch(() => ({})) as { success?: boolean; error?: { code?: number; message?: string } };
       if (!upload.ok || uploaded.success === false) throw classifyMetaError(upload.status, uploaded.error, "pre_commit", upload);
-      await pollFacebookVideo(init.video_id, tokens.accessToken, true);
+      await beforeSend(pollFacebookVideo(init.video_id, tokens.accessToken, true));
       const finish = await fetch(`${edge}?upload_phase=finish&video_state=PUBLISHED&video_id=${encodeURIComponent(init.video_id)}&access_token=${encodeURIComponent(tokens.accessToken)}`, { method: "POST" });
       const result = await finish.json().catch(() => ({})) as { success?: boolean; post_id?: unknown; error?: { code?: number; message?: string } };
       if (!finish.ok || result.success !== true) throw classifyMetaError(finish.status, result.error, "commit_uncertain", finish);
@@ -540,10 +541,10 @@ export const metaProvider: Provider = {
     if (isFacebook) {
       // FB Page Story (photo): upload an UNPUBLISHED photo, then promote it to a photo story. The
       // story image must NOT already be in a published post — our card is a fresh, separate file.
-      const photoRes = await fetch(`${GRAPH}/${accountId}/photos`, {
+      const photoRes = await beforeSend(fetch(`${GRAPH}/${accountId}/photos`, {
         method: "POST",
         body: new URLSearchParams({ url: mediaUrl, published: "false", access_token: tokens.accessToken }),
-      });
+      }));
       const photoJson = (await photoRes.json().catch(() => ({}))) as {
         id?: unknown;
         error?: { code?: number; message?: string };
@@ -572,10 +573,10 @@ export const metaProvider: Provider = {
     // for an IG-Login-only channel; graph.facebook.com + FB page token otherwise (unchanged).
     const { base: igBase, token: igRawToken } = igPublishTransport(tokens);
     const igToken = encodeURIComponent(igRawToken);
-    const create = await fetch(`${igBase}/${accountId}/media`, {
+    const create = await beforeSend(fetch(`${igBase}/${accountId}/media`, {
       method: "POST",
       body: new URLSearchParams({ media_type: "STORIES", [args.mediaKind === "video" ? "video_url" : "image_url"]: mediaUrl, access_token: igRawToken }),
-    });
+    }));
     const created = (await create.json().catch(() => ({}))) as {
       id?: unknown;
       error?: { code?: number; message?: string };
@@ -583,7 +584,7 @@ export const metaProvider: Provider = {
     const containerId = asString(created.id);
     if (!create.ok || !containerId) throw classifyMetaError(create.status, created.error, "pre_commit", create);
 
-    await pollContainerFinished(containerId, igToken, igBase);
+    await beforeSend(pollContainerFinished(containerId, igToken, igBase));
 
     const pub = await fetch(`${igBase}/${accountId}/media_publish`, {
       method: "POST",

@@ -1,7 +1,7 @@
 import type { JobHelpers } from "graphile-worker";
 import type { OutgoingMessageJob } from "@/lib/queue/types";
 import { truncateCodePoints } from "@/lib/text";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, type AnyColumn } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { messages, conversations, contacts } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
@@ -154,8 +154,12 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
       return { platformMessageId: sent.platformMessageId };
     },
     onSent: async (tx, platformMessageId) => {
+      // A stored copy of this reply has moved last_message_at already; then only a customer message counts.
+      let newerSince: AnyColumn = conversations.last_message_at;
       if (heldMessageId) {
-        await markEntrySent(tx, heldMessageId, conversationId, platformMessageId);
+        const { copyWasStored } = await markEntrySent(tx, heldMessageId, conversationId, platformMessageId,
+          { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null });
+        if (copyWasStored) newerSince = conversations.last_inbound_at;
       } else {
         await tx.insert(messages).values({
           conversation_id: conversationId,
@@ -173,7 +177,7 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
       await tx
         .update(conversations)
         .set({
-          ...(payload.manualReplyAt ? { needs_manual_reply: sql`CASE WHEN date_trunc('milliseconds', ${conversations.last_message_at}) > ${payload.manualReplyAt}::timestamptz THEN ${conversations.needs_manual_reply} ELSE false END` } : {}),
+          ...(payload.manualReplyAt ? { needs_manual_reply: sql`CASE WHEN date_trunc('milliseconds', ${newerSince}) > ${payload.manualReplyAt}::timestamptz THEN ${conversations.needs_manual_reply} ELSE false END` } : {}),
           last_message_at: new Date(),
           last_message_preview: content.text ? truncateCodePoints(content.text, 255) : null,
           ...(armCapture ? { awaiting_capture: armCapture } : {}),

@@ -279,16 +279,26 @@ it.each([
   expect((await post(`/approvals/${id}/retry`)).headers.get("HX-Trigger")).toBeNull();
 });
 
-it("keeps Graphile's existing timeout retries and terminal Inbox failure for manual replies", async () => {
+it("sends a manual reply once after a timeout and keeps it out of the retries", async () => {
   const { processOutgoingMessage } = await import("@/lib/workers/outgoing-message-worker");
   const payload = {
     channelId: CH, conversationId: CONV_DM, contactId: CONTACT, recipientPlatformId: "PSID-F",
     content: { text: "Manual reply" }, isManual: true,
   };
   send.mockRejectedValue(new DOMException("Send timed out", "TimeoutError"));
-  for (const n of [1, 2, 3]) await expect(processOutgoingMessage(payload, attempt(n))).rejects.toThrow("Send timed out");
-  expect(send).toHaveBeenCalledTimes(3);
-  expect(await (await get(`/inbox/${CONV_DM}`)).text()).toContain("Not delivered — Send timed out");
+  for (const n of [1, 2]) await processOutgoingMessage(payload, attempt(n));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("shows an unclear manual reply as Delivery unknown in the conversation", async () => {
+  const { processOutgoingMessage } = await import("@/lib/workers/outgoing-message-worker");
+  const [entry] = await db.insert(s.messages).values({ conversation_id: CONV_DM, direction: "outbound", text: "Manual reply", status: "pending" }).returning();
+  send.mockRejectedValue(new DOMException("Send timed out", "TimeoutError"));
+  await processOutgoingMessage({
+    channelId: CH, conversationId: CONV_DM, contactId: CONTACT, recipientPlatformId: "PSID-F",
+    content: { text: "Manual reply" }, isManual: true, heldMessageId: entry!.id,
+  }, attempt(1));
+  expect(await (await get(`/inbox/${CONV_DM}`)).text()).toContain("Delivery unknown");
 });
 
 it("shows an unknown private reply when only its public counterpart can be retried", async () => {

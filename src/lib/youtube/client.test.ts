@@ -164,3 +164,15 @@ describe("getMyChannel", () => {
     expect(r?.handle).toBe("@techskills");
   });
 });
+
+describe("YouTube reply — token refresh before the send", () => {
+  it("does not report a refresh timeout as a timeout of the reply", async () => {
+    const { YouTubeProvider } = await import("@/lib/platforms/youtube");
+    const provider = new YouTubeProvider();
+    vi.spyOn(provider, "refreshToken").mockRejectedValue(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    const error = await provider.sendComment({ access_token: "old", expires_at: 1 }, "c1", "hi").catch((e) => e);
+    const { isAmbiguousSendError } = await import("@/lib/platforms/errors");
+    expect(error.message).toContain("timed out");
+    expect(isAmbiguousSendError(error)).toBe(false);
+  });
+});

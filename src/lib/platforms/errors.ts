@@ -226,3 +226,17 @@ export async function assertMetaOk(res: Response, context: string): Promise<void
   }
   throw new Error(`${context} failed: ${body}`);
 }
+
+/** A failure of a step that runs before the send request: the send itself can safely be tried again. */
+export const beforeSend = <T>(step: Promise<T>): Promise<T> => step.catch((error: unknown) => {
+  if (error instanceof Error) Object.assign(error, { beforeSend: true });
+  throw error;
+});
+
+/** The request may have reached the platform, so repeating it could deliver the same thing twice. */
+export function isAmbiguousSendError(error: unknown): error is Error {
+  if (!(error instanceof Error) || "beforeSend" in error) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  return [error, error.cause].some((cause) => !!cause && typeof cause === "object" && "code" in cause &&
+    ["ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"].includes(String(cause.code)));
+}
