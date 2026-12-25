@@ -504,7 +504,7 @@ async function composePage(
             <div class="panel-head"><h3>Media</h3><span class="panel-count" x-text="allMedia().length + ' / ' + (selectedPlatforms().some(p => p.photoMax) ? mediaLimit() : 10)" aria-live="polite"></span></div>
             <div class="compose-body">
               <div class="media-row">
-                <div class="media-thumb">
+                <div x-show="type !== 'text'" class="media-thumb">
                   <template x-if="previewImg()"><img :src="previewImg()" alt="" onerror="this.style.display='none'" /></template>
                   <template x-if="!previewImg()">${icon("image", "ico", 22)}</template>
                 </div>
@@ -513,9 +513,9 @@ async function composePage(
                     <label class="fld" x-show="allMedia().length&lt;2"><span>Type</span><select x-model="type" x-ref="contentType" x-effect="type; $nextTick(() => $refs.contentType.dispatchEvent(new Event('change', {bubbles:true})))" aria-label="Content type">${typeOpts}</select></label>
                     <div class="fld" x-show="allMedia().length>1" x-cloak><span>Type</span><strong x-text="'Carousel (2–' + mediaLimit() + ' media)'"></strong></div>
                     <label class="fld" x-show="type === 'article'"><span>Article URL</span><input type="url" x-model="articleUrl" :required="type === 'article' &amp;&amp; publishMode !== 'draft'" placeholder="https://example.com/article" /></label>
-                    <label class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="!['article','text'].includes(type) &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
+                    <label x-show="type !== 'text'" class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" :disabled="type === 'text'" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="!['article','text'].includes(type) &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
                   </div>
-                  <label class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" placeholder="https://cdn…/cover.png" /></label>
+                  <label x-show="type !== 'text'" class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" :disabled="type === 'text'" placeholder="https://cdn…/cover.png" /></label>
                 </div>
               </div>
               <div class="carousel-slides" role="list" aria-label="Media order" @keydown.escape.window="slideMenu=-1">
@@ -534,8 +534,8 @@ async function composePage(
                   </div>
                 </template>
               </div>
-              <button type="button" class="btn btn-sm" :disabled="allMedia().length>=mediaLimit() || mediaBusy" @click="addOpen=!addOpen">Add media</button>
-              <div x-show="addOpen" x-cloak class="compose-media-add">
+              <button type="button" x-show="type !== 'text'" class="btn btn-sm" :disabled="allMedia().length>=mediaLimit() || mediaBusy" @click="addOpen=!addOpen">Add media</button>
+              <div x-show="type !== 'text' &amp;&amp; addOpen" x-cloak class="compose-media-add">
                 <label class="fld"><span>Additional media URL</span><input type="url" x-model="additionalUrl" /></label>
                 <button type="button" class="btn btn-sm" :disabled="!additionalUrl.trim() || mediaBusy" @click="addMedia(additionalUrl)">Add URL</button>
                 <label class="fld"><span>Upload media</span><input type="file" :accept="fbVideoBlocked() ? 'image/*' : 'image/*,video/*'" :disabled="mediaBusy" @change="uploadMedia($event.target.files[0]); $event.target.value=''" /></label>

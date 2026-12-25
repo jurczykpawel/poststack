@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 // The import chain reaches db.ts and env.ts, which need these at load time.
@@ -38,4 +39,10 @@ describe("Compose text-only posts", () => {
     const result = composeSchema.safeParse({ brand: "b", title: "t", contentType: "text", mediaUrl: "https://cdn.example/a.jpg", posts: [] });
     expect(result.error?.issues.map((i) => i.message)).toEqual(["Remove the media or change the content type"]);
   });
+});
+
+it("wraps unbroken words in the shared channel preview", () => {
+  const css = readFileSync(new URL("../static/admin.css", import.meta.url), "utf8");
+  const caption = css.match(/\.pv-cap\s*\{([^}]+)\}/)?.[1];
+  expect(caption).toMatch(/overflow-wrap:\s*anywhere/);
 });

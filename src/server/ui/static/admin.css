@@ -1058,7 +1058,7 @@ select.ps-native-hidden { display: none !important; }
 .pv-hd { font-size: 10px; color: var(--text-3); font-family: var(--font-mono); }
 .pv-media { aspect-ratio: 4/5; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 .pv-media img, .pv-media video { width: 100%; height: 100%; object-fit: cover; }
-.pv-cap { margin: 0; padding: 11px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-1); white-space: pre-wrap; max-height: 200px; overflow: auto; }
+.pv-cap { margin: 0; padding: 11px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-1); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
 .pv-foot { display: flex; align-items: center; gap: 14px; padding: 0 12px 11px; color: var(--text-3); }
 .pv-foot .ico { width: 17px; height: 17px; }
 .pv-foot .ct { margin-left: auto; }
