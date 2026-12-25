@@ -6,6 +6,7 @@ import { listContent, createContent } from "@/lib/content/service";
 import { contentCreateBody } from "@/lib/content/schemas";
 import { assertKnownBrand } from "@/lib/brands/service";
 import { readIdempotencyKey, requestFingerprint } from "@/lib/api/idempotency-key";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -29,7 +30,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateWithScope(request, "content:write");
   if (!auth) return ApiErrors.unauthorized();
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = contentCreateBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   await assertKnownBrand(auth.workspaceId, parsed.data.profile);

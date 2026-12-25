@@ -7,6 +7,7 @@ import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { created, ApiErrors } from "@/lib/api/response";
 import { z } from "zod";
 import { connectTikTokToken } from "@/lib/providers/tiktok";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
   const auth = await authenticateWithScope(request, "channels:write");
   if (!auth) return ApiErrors.unauthorized();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

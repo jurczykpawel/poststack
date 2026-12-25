@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { apiKeys } from "@/db/schema";
 import { ok, created, ApiErrors } from "@/lib/api/response";
 import { rateLimit } from "@/lib/api/rate-limit";
-import { parseJsonBody } from "@/lib/api/body-limit";
+import { parseJsonBody, invalidJson } from "@/lib/api/body-limit";
 import { proGate } from "@/lib/api/pro-gate";
 import { z } from "zod";
 import { API_SCOPES, isInstanceScope } from "@/lib/auth/scopes";
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
     return ApiErrors.tooManyRequests("Too many API key creations. Try again later.");
   }
 
-  const body = await parseJsonBody(request, 4_096);
+  const body = await parseJsonBody(request, 4_096, invalidJson);
   if (body === null) {
     return ApiErrors.badRequest("Invalid or oversized request body");
   }

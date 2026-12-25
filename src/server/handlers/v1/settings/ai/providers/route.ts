@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Hono } from "hono";
 import { authenticateInstanceScope } from "@/lib/auth/instance-operator";
 import { ok, err, ApiErrors } from "@/lib/api/response";
-import { parseJsonBody } from "@/lib/api/body-limit";
+import { parseJsonBody, invalidJson } from "@/lib/api/body-limit";
 import { rateLimit } from "@/lib/api/rate-limit";
 import { providerInput, listProviders, saveProvider, removeProvider, reorderProviders, probeProvider, providerModels, migrateInstanceProviders, replaceProviders } from "@/lib/ai/provider-store";
 import { AiError } from "@/lib/ai/models";
@@ -22,7 +22,7 @@ export async function providerOperation(request: Request, action: "list" | "save
   if (["save", "replace", "test", "models"].includes(action) && !(await rateLimit(`rl:ai-providers:${auth.workspaceId}`, 30, 60)).allowed) return ApiErrors.tooManyRequests();
   if (action === "remove") await removeProvider(scope, id!);
   else {
-    const body = action === "test" && id && !request.body ? {} : await parseJsonBody(request, 65_536);
+    const body = action === "test" && id && !request.body ? {} : await parseJsonBody(request, 65_536, invalidJson);
     if (action === "replace") {
       const parsed = z.object({ providers: z.array(entryInput).max(1000) }).strict().safeParse(body);
       if (!parsed.success) return ApiErrors.validationError(parsed.error);

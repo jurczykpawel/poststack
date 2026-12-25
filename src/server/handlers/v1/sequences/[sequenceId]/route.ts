@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { sequences, sequenceEnrollments } from "@/db/schema";
 import { ok, noContent, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { sequencePatchBody, sequenceFieldHints } from "@/lib/sequences/schema";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -41,7 +42,7 @@ export async function PATCH(
   });
   if (!existing) return ApiErrors.notFound();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = sequencePatchBody.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(strictBodyDetails(parsed.error, sequenceFieldHints));

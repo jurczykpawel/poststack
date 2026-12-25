@@ -4,6 +4,7 @@ import { proGate } from "@/lib/api/pro-gate";
 import { getEndpoint, updateEndpoint, deleteEndpoint } from "@/lib/webhooks/endpoints";
 import { serializeEndpoint } from "../serialize";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -40,7 +41,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
   if (gate) return gate;
 
   const { webhookId } = await ctx.params;
-  const body = await request.json().catch(() => null);
+  const body = await readJsonBody(request, null);
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
 

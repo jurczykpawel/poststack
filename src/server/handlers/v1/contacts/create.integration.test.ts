@@ -178,4 +178,27 @@ describe.skipIf(!TEST_DB)("POST /api/v1/contacts", () => {
     const noIdentity = await post({ channel_id: CH, display_name: "No identity" });
     expect((await noIdentity.json()).error.details).toEqual([{ path: "platform_sender_id", message: "platform_sender_id or platform_username is required" }]);
   });
+
+  it("refuses an unknown field, names it, points custom_fields to metadata and stores nothing", async () => {
+    const single = await post({ channel_id: CH, platform_username: "a", foo: 1, custom_fields: { city: "x" } });
+    expect(single.status).toBe(422);
+    expect((await single.json()).error.details).toEqual([
+      { path: "foo", message: 'Unknown field "foo". Remove it; /api/docs lists the accepted fields.' },
+      { path: "custom_fields", message: expect.stringContaining('"metadata"') },
+    ]);
+    const batch = await post([{ channel_id: CH, platform_username: "ok" }, { channel_id: CH, platform_username: "b", emial: "b@example.com" }]);
+    expect(batch.status).toBe(422);
+    expect((await batch.json()).error.details).toEqual([{ path: "1.emial", message: expect.stringContaining('"emial"') }]);
+    expect(await db.$count(s.contacts, eq(s.contacts.workspace_id, WS))).toBe(0);
+  });
+
+  it("accepts every documented field", async () => {
+    const { openApiSpec } = await import("@/lib/api/openapi");
+    const row = {
+      channel_id: CH, platform_sender_id: "42", platform_username: "all", display_name: "All", email: "all@example.com",
+      phone: "+48501761834", is_subscribed: false, metadata: { custom_fields: "free" }, tags: ["vip"],
+    };
+    expect(Object.keys(openApiSpec.components.schemas.ContactImport.properties).sort()).toEqual(Object.keys(row).sort());
+    expect((await post(row)).status).toBe(201);
+  });
 });

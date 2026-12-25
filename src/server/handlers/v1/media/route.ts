@@ -9,6 +9,7 @@ import { getStorage } from "@/lib/storage";
 import { enqueueIngest } from "@/lib/media/async-ingest";
 import { setTimeout as delay } from "node:timers/promises";
 import { LIMITS } from "@/lib/api/limits";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -39,7 +40,7 @@ export async function POST(request: Request): Promise<Response> {
   if (/^(image\/|video\/|application\/octet-stream)/i.test(request.headers.get("content-type") ?? "")) {
     return created(camelizeKeys(await uploadMedia(request, auth.workspaceId)));
   }
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = registerBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
   const { url, sha256, mime, kind, size, durationSec, width, height } = parsed.data;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authenticateInstanceScope } from "@/lib/auth/instance-operator";
 import { ok, ApiErrors } from "@/lib/api/response";
-import { parseJsonBody } from "@/lib/api/body-limit";
+import { parseJsonBody, invalidJson } from "@/lib/api/body-limit";
 import { configStatus, setConfigs } from "@/lib/settings/config";
 import { PUBLISHING_OAUTH_KEYS } from "@/lib/settings/publishing-oauth";
 
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 
 export async function PUT(request: Request) {
   if (!(await authenticateInstanceScope(request, "instance_config:write"))) return ApiErrors.unauthorized();
-  const parsed = input.safeParse(await parseJsonBody(request, 65_536));
+  const parsed = input.safeParse(await parseJsonBody(request, 65_536, invalidJson));
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
   const entries = PUBLISHING_OAUTH_KEYS.flatMap((key) => parsed.data[key] ? [[key, parsed.data[key]] as const] : []);
   await setConfigs(entries);

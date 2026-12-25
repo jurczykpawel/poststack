@@ -5,6 +5,7 @@ import { getContent, patchContent, deleteContent } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { contentPatchBody } from "@/lib/content/schemas";
 import { assertKnownBrand } from "@/lib/brands/service";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,7 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const auth = await authenticateWithScope(request, "content:write");
   if (!auth) return ApiErrors.unauthorized();
   const { contentId } = await ctx.params;
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = contentPatchBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
   await assertKnownBrand(auth.workspaceId, parsed.data.profile);

@@ -8,6 +8,7 @@ import { resumeDueEnrollments } from "@/lib/sequences/resume";
 import { emailMeta } from "@/lib/conversations/email-meta";
 import { updateConversation } from "@/lib/conversations/update";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -76,7 +77,7 @@ export async function PATCH(
   });
   if (!existing) return ApiErrors.notFound();
 
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);

@@ -5,6 +5,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { actorFromAuth } from "@/lib/audit";
 import { publishTimestamp } from "@/lib/content/schemas";
 import { publishPost } from "@/lib/content/publish";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,7 @@ export async function POST(request: Request, ctx: Ctx): Promise<Response> {
   const auth = await authenticateWithScope(request, "posts:write");
   if (!auth) return ApiErrors.unauthorized();
   const { postId } = await ctx.params;
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = publishBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {
     scheduledAt: 'To schedule, send "when" with an ISO 8601 date and time; without "when" the post is published now.',

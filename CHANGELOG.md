@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- API: `POST /api/v1/contacts` now refuses unknown fields with 422 naming each one, instead of ignoring them.
+
 ### Fixed
 - Settings → License and PRO features no longer hang when the license server does not answer.
 - The bundled nginx now accepts media uploads up to 4 GiB; existing installations need the new `docker/nginx.conf`.
@@ -16,6 +19,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A reply that fails because its channel was removed or disabled between retries now gives that as the reason.
 - A reply that cannot reach the platform now says "Could not connect to the platform." instead of a technical network error.
 - Deleting a contact now removes exactly that contact's queued jobs.
+- API: a request body that is not valid JSON is now reported as such.
 
 ## [0.27.25] - 2026-12-25
 

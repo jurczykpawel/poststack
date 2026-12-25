@@ -5,6 +5,7 @@ import { tags } from "@/db/schema";
 import { ok, noContent, ApiErrors } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
 
@@ -23,7 +24,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   if (gate) return gate;
 
   const { tagId } = await params;
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
 

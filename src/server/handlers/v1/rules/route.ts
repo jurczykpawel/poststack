@@ -9,6 +9,7 @@ import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
 import { readIdempotencyKey, requestFingerprint, assertSameRequest } from "@/lib/api/idempotency-key";
 import { z } from "zod";
+import { readJsonBody } from "@/lib/api/body-limit";
 
 // The Idempotency-Key a rule was created with is internal bookkeeping, not part of the rule.
 const { idempotency_key: _idempotencyKey, idempotency_hash: _idempotencyHash, ...ruleResponseColumns } = getTableColumns(autoReplyRules);
@@ -246,7 +247,7 @@ export async function POST(request: Request) {
   if (!auth) return ApiErrors.unauthorized();
 
   const idempotencyKey = readIdempotencyKey(request);
-  const body = await request.json().catch(() => ({}));
+  const body = await readJsonBody(request, {});
   const requestHash = idempotencyKey ? requestFingerprint(body) : undefined;
   const replay = async () => {
     if (!idempotencyKey) return undefined;

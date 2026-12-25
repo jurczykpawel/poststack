@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authenticateInstanceScope } from "@/lib/auth/instance-operator";
 import { ok, err, ApiErrors } from "@/lib/api/response";
-import { parseJsonBody } from "@/lib/api/body-limit";
+import { parseJsonBody, invalidJson } from "@/lib/api/body-limit";
 import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { AI_PROVIDER_IDS } from "@/lib/ai/providers";
 import { aiSettingsView, saveAiSettings, clearAiSettings } from "@/lib/ai/settings";
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const auth = await authenticateInstanceScope(request, "instance_ai:write");
   if (!auth) return ApiErrors.unauthorized();
-  const body = await parseJsonBody(request, 4_096);
+  const body = await parseJsonBody(request, 4_096, invalidJson);
   const parsed = putSchema.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(parsed.error);
   const result = await saveAiSettings(parsed.data);
