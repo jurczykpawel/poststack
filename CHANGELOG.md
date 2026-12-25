@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-25
+
 ### Fixed
 - API: deleting a scheduled post now also cancels its publication, and a post that is being published cannot be deleted until it finishes.
 - YouTube: a video due when the channel's access was about to expire now goes out on time, and if access cannot be renewed the post shows why.
