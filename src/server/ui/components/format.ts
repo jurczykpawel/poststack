@@ -5,6 +5,11 @@ export function fmtCount(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+/** "1 post", "2 posts", "1 reply", "0 replies". */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 /** Compact signed relative time: "in 5d" / "in 3h" / "12d ago" / "2m ago". */
 export function relTime(at: Date): string {
   const ms = at.getTime() - Date.now();

@@ -1584,3 +1584,50 @@ describe("rule form submitted twice", () => {
   });
 });
 
+
+describe("Overview Failed and Held tiles", () => {
+  async function seed(posts: ("failed" | "held" | "unknown")[], replies: ("failed" | "held")[]) {
+    const at = new Date();
+    if (posts.length) await db.insert(s.deliveries).values(posts.map((status) => ({ workspace_id: WS, channel_id: CH, format: "text", status, payload: {}, scheduled_at: at, run_at: at })));
+    if (replies.length) await db.insert(s.outboundDeliveries).values(replies.map((status, i) => ({ delivery_key: `tile-${status}-${i}`, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status, payload: {} })));
+    return (await app.request("/overview", { headers: { cookie } })).text();
+  }
+
+  it("uses the singular for one post and one reply", async () => {
+    if (!TEST_DB) return;
+    const body = await seed(["failed", "held", "unknown"], ["failed", "held"]);
+    expect(body).toContain(">1 post · 1 reply<");
+    expect(body).toContain(">1 post · 1 reply · 1 post unknown<");
+  });
+
+  it("uses the plural for zero and for several", async () => {
+    if (!TEST_DB) return;
+    const body = await seed(["failed", "failed", "held", "held", "unknown", "unknown"], []);
+    expect(body).toContain(">2 posts · 0 replies<");
+    expect(body).toContain(">2 posts · 0 replies · 2 posts unknown<");
+  });
+});
+
+describe("Needs reply follows the open conversation", () => {
+  const slot = (kind: "badge" | "flag") => `hx-swap-oob="innerHTML:[data-reply-${kind}='${CONV}']"`;
+  const text = async (path: string) => (await app.request(path, { headers: { cookie } })).text();
+
+  it("the thread refresh carries the current state of the header badge and the list flag", async () => {
+    if (!TEST_DB) return;
+    for (const needs of [true, false]) {
+      await db.update(s.conversations).set({ needs_manual_reply: needs }).where(eq(s.conversations.id, CONV));
+      const poll = await text(`/inbox/${CONV}/messages`);
+      expect(poll).toContain(slot("badge"));
+      expect(poll).toContain(slot("flag"));
+      expect(poll.match(/Needs reply/g)?.length ?? 0).toBe(needs ? 2 : 0);
+    }
+  });
+
+  it("the thread and the list row render the places it swaps into", async () => {
+    if (!TEST_DB) return;
+    const thread = await (await app.request(`/inbox/${CONV}`, { headers: { cookie, "hx-request": "true" } })).text();
+    expect(thread).toContain(`data-reply-badge="${CONV}"`);
+    expect(thread).toContain(`data-reply-flag="${CONV}"`);
+    expect(await text("/inbox/list")).toContain(`data-reply-flag="${CONV}"`);
+  });
+});

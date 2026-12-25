@@ -114,7 +114,12 @@ function card(title: string, body: ReturnType<typeof html>) {
     <h1 style="display:flex;align-items:center;gap:.75rem">${brandLogo()}${BRAND.name}</h1>${body}</div></div>`);
 }
 
-const errorPage = (message: string) => card("Cannot connect app", html`<p class="auth-error" role="alert">${message}</p>`);
+const errorPage = (message: string, back?: string) => card("Cannot connect app", html`<p class="auth-error" role="alert">${message}</p>
+  ${back ? html`<a class="btn btn-primary" href="${back}">Return to the app</a>` : ""}`);
+
+/** Shown only for a validated request, so the way back leads to a registered address. */
+const noAccessPage = (c: Context, req: AuthorizeRequest) => c.html(errorPage("Connecting apps needs API access, a PRO feature of this instance.",
+  redirectWith(req.redirectUri, { error: "access_denied", state: req.state })), 403);
 
 /** After the form POST the browser leaves via a refresh (the page's form-action policy only allows this origin). */
 const continuePage = (c: Context, url: string) => c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8" />
@@ -165,10 +170,10 @@ oauthRoutes.get("/oauth/authorize", async (c) => {
     return c.redirect(`/login?next=${encodeURIComponent(here.pathname + here.search)}`);
   }
   if (!(await consentBudget(session.userId))) return c.json({ error: "slow_down" }, 429);
-  if (!(await hasFeature("api_access"))) return c.html(errorPage("Connecting apps needs API access, a PRO feature of this instance."), 403);
   const parsed = await parseAuthorizeRequest(pickParams(c.req.query()));
   if ("fatal" in parsed) return c.html(errorPage(parsed.fatal), 400);
   if ("redirect" in parsed) return c.redirect(parsed.redirect);
+  if (!(await hasFeature("api_access"))) return noAccessPage(c, parsed.ok);
   return c.html(consentPage(parsed.ok, await memberWorkspaces(session.userId), session.workspaceId, consentCsrf(session.sessionId)));
 });
 
@@ -177,11 +182,11 @@ oauthRoutes.post("/oauth/authorize", requireSameOrigin, async (c) => {
   const session = await authenticateSession(c.req.raw);
   if (!session || !sameToken(f.csrf, consentCsrf(session.sessionId))) return c.html(errorPage("Your session changed. Start the connection again from the app."), 403);
   if (!(await consentBudget(session.userId))) return c.json({ error: "slow_down" }, 429);
-  if (!(await hasFeature("api_access"))) return c.html(errorPage("Connecting apps needs API access, a PRO feature of this instance."), 403);
   const parsed = await parseAuthorizeRequest(pickParams(f));
   if ("fatal" in parsed) return c.html(errorPage(parsed.fatal), 400);
   if ("redirect" in parsed) return continuePage(c, parsed.redirect);
   const req = parsed.ok;
+  if (!(await hasFeature("api_access"))) return noAccessPage(c, req);
   if (f.decision !== "approve") return continuePage(c, redirectWith(req.redirectUri, { error: "access_denied", state: req.state }));
   const workspace = (await memberWorkspaces(session.userId)).find((w) => w.id === f.workspace_id);
   if (!workspace || (f.access !== "read" && f.access !== "write")) return c.html(errorPage("Choose a workspace and an access level."), 400);

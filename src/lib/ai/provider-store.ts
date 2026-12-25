@@ -7,8 +7,9 @@ import { decryptString, encryptString } from "../crypto";
 import { ApiError } from "../api/response";
 import { configField } from "../settings/registry";
 import { invalidateConfigCache } from "../settings/config";
-import { AI_PROVIDER_IDS, baseUrlError, modelIdError, resolveBaseUrl, type ProviderCall } from "./providers";
-import { listModels, testConnection } from "./models";
+import { AI_PROVIDER_IDS, baseUrlError, hostOf, modelIdError, resolveBaseUrl, type ProviderCall } from "./providers";
+import { listModels, testConnection, AiError } from "./models";
+import { aiErrorMessage } from "./settings";
 
 export const providerInput = z.object({
   provider: z.enum(AI_PROVIDER_IDS).optional(),
@@ -70,18 +71,29 @@ export async function removeProvider(scope: ProviderScope, id: string) {
     await renumber(tx, scope, (await selection(tx, scope)).map(r => r.id));
   });
 }
+/** A connection test whose failure says the cause in words. */
+async function checkConnection(access: ProviderCall) {
+  const result = await testConnection(access);
+  if (!result.ok) result.error.message = aiErrorMessage(result.error.code, hostOf(access.baseUrl), result.error.http_status);
+  return result;
+}
 export async function probeProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
-  const result = await testConnection(await providerAccess(scope, input, id));
+  const access = await providerAccess(scope, input, id);
+  const result = await checkConnection(access);
   if (id) await db.update(aiProviders).set({ last_test_status: result.ok ? "ok" : result.error.code === "no_models_endpoint" ? "bad_response" : result.error.code, last_test_at: new Date() }).where(and(where(scope), eq(aiProviders.id, id)));
   return result;
 }
 export async function providerModels(scope: ProviderScope, input: ProviderInput, id?: string, options: { refresh?: boolean; all?: boolean } = {}) {
-  return listModels(await providerAccess(scope, { ...input, model: input.model ?? "model-list" }, id), options);
+  const access = await providerAccess(scope, { ...input, model: input.model ?? "model-list" }, id);
+  return listModels(access, options).catch((e) => {
+    if (e instanceof AiError) e.message = aiErrorMessage(e.code, hostOf(access.baseUrl), e.httpStatus);
+    throw e;
+  });
 }
 async function prepareProvider(scope: ProviderScope, input: ProviderInput, id?: string) {
   const access = await providerAccess(scope, input, id);
-  const result = await testConnection(access);
-  if (!result.ok) throw Object.assign(new ApiError(result.error.code, "Connection test failed. Check the provider, key and model.", 422), { httpStatus: result.error.http_status });
+  const result = await checkConnection(access);
+  if (!result.ok) throw Object.assign(new ApiError(result.error.code, result.error.message!, 422), { httpStatus: result.error.http_status });
   const rowId = id ?? randomUUID();
   const api_key_encrypted = encryptString(access.apiKey);
   return { id: rowId, provider: access.provider, base_url: access.baseUrl, model: access.model, api_key_encrypted, api_key_hint: access.apiKey.length > 4 ? access.apiKey.slice(-4) : "", last_test_status: "ok" as const, last_test_at: new Date(), last_success_at: null, updated_at: new Date() };
