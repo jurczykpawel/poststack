@@ -2765,7 +2765,8 @@ describe("unclear send outcome", () => {
   });
 
   const abandoned = () => new Date(Date.now() - 5 * 3_600_000);
-  const cleanUp = async () => (await import("@/lib/maintenance")).pruneExpired();
+  const cron = async (task: "stuck-sending-sweep" | "prune-expired") => (await import("./cron")).cronTaskList[task]();
+  const cleanUp = async () => { await cron("stuck-sending-sweep"); await cron("prune-expired"); };
   const entryOf = async () => (await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true } }));
 
   it.each(["pending", "held"] as const)("cleanup raises one alert for an interrupted %s reply, and the retry sends nothing", async (status) => {
@@ -2830,7 +2831,7 @@ describe("unclear send outcome", () => {
     if (!TEST_DB) return;
     await cutOff("lost-dm", "outgoing-message", { ...dm, idempotencyKey: "lost-dm", claimJobId: "999999999" });
     const { pruneExpired } = await import("@/lib/maintenance");
-    await pruneExpired();
+    await cleanUp();
     await pruneExpired(new Date(Date.now() + 8 * 86_400_000));
     expect((await row("lost-dm"))?.status).toBe("unknown");
     expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "Delivery unknown: interrupted after dispatch"]]);
@@ -2857,6 +2858,100 @@ describe("unclear send outcome", () => {
     await cutOff("queued", "outgoing-message", which === "the claiming job" ? { claimJobId: String(rows[0]!.id) } : {});
     await cleanUp();
     expect([(await row("queued"))?.status, alerts]).toEqual(["sending", []]);
+  });
+
+  describe("a send whose worker was killed", () => {
+    const min = (n: number) => new Date(Date.now() - n * 60_000);
+    const TEXT_TASKS = ["outgoing-message", "outgoing-comment", "outgoing-first-comment", "outgoing-private-reply"] as const;
+    const entries = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { status: true } });
+    /** The claim a killed worker leaves behind: its job stays locked. */
+    const killed = async (key: string, taskName: (typeof TEXT_TASKS)[number] | "publish-story", age: number, payload: Record<string, unknown> = {}) => {
+      const { rows } = await db.execute<{ id: string }>(sql`select id from graphile_worker.add_job(${taskName}, ${JSON.stringify({ idempotencyKey: key })}::json, max_attempts => 3)`);
+      const jobId = String(rows[0]!.id);
+      await db.execute(sql`update graphile_worker._private_jobs set attempts = 1, locked_at = now() - make_interval(mins => ${age}), locked_by = 'dead' where id = ${jobId}`);
+      await db.insert(s.outboundDeliveries).values({ delivery_key: key, workspace_id: WS, channel_id: CH, task_name: taskName, status: "sending", payload: { ...payload, claimJobId: jobId }, updated_at: min(age) });
+      return jobId;
+    };
+    afterEach(async () => { if (TEST_DB) await db.execute(sql`truncate table graphile_worker._private_jobs cascade`); });
+
+    it.each(TEXT_TASKS)("marks %s unclear after a quarter of an hour, with one alert from two sweeps", async (task) => {
+      if (!TEST_DB) return;
+      const spy = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert");
+      try {
+        await killed("dead", task, 16);
+        await Promise.all([cron("stuck-sending-sweep"), cron("stuck-sending-sweep")]);
+        expect((await row("dead"))?.status).toBe("unknown");
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each([["outgoing-message", 14], ["publish-story", 16]] as const)("leaves %s alone after %i minutes", async (task, age) => {
+      if (!TEST_DB) return;
+      await killed("young", task, age);
+      await cron("stuck-sending-sweep");
+      expect([(await row("young"))?.status, alerts]).toEqual(["sending", []]);
+    });
+
+    it("shows the reply as unclear and sends nothing when the job comes back", async () => {
+      if (!TEST_DB) return;
+      const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+      const job = { ...dm, isManual: true, heldMessageId: entry!.id, idempotencyKey: "back" };
+      const jobId = await killed("back", "outgoing-message", 16, job);
+      await cron("stuck-sending-sweep");
+      await w.processOutgoingMessage(job as never, { logger: { info: () => {} }, job: { id: jobId, attempts: 2, max_attempts: 3 } } as never);
+      expect(provider.sendMessage).not.toHaveBeenCalled();
+      expect([(await row("back"))?.status, await entries(), alerts.length]).toEqual(["unknown", [{ status: "pending" }], 1]);
+    });
+
+    it.each(["approval:eeeeeeee-0000-4000-8000-0000000000a4"])("raises no alert for an approved draft (%s)", async (key) => {
+      if (!TEST_DB) return;
+      await killed(key, "outgoing-message", 16);
+      await cron("stuck-sending-sweep");
+      expect([(await row(key))?.status, alerts]).toEqual(["unknown", []]);
+    });
+
+    it.each([[16, "unknown"], [14, "sending"]] as const)("lets another job with the same key decide after %i minutes (%s)", async (age, status) => {
+      if (!TEST_DB) return;
+      await killed("twin", "outgoing-message", age);
+      await w.processOutgoingMessage({ ...dm, idempotencyKey: "twin" } as never, helpers);
+      expect([(await row("twin"))?.status, provider.sendMessage.mock.calls.length]).toEqual([status, 0]);
+    });
+
+    /** A send that is still alive when the sweep gives up on it, then ends with `outcome`. */
+    const outlived = async (key: string, outcome: () => Promise<{ platformMessageId: string }>, attempts = 1) => {
+      const [entry] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "hi", status: "pending" }).returning();
+      const job = { ...dm, isManual: true, heldMessageId: entry!.id, idempotencyKey: key };
+      provider.sendMessage.mockImplementationOnce(async () => {
+        await db.update(s.outboundDeliveries).set({ updated_at: min(16) }).where(eq(s.outboundDeliveries.delivery_key, key));
+        await cron("stuck-sending-sweep");
+        expect((await row(key))?.status).toBe("unknown");
+        return outcome();
+      });
+      const run = () => w.processOutgoingMessage(job as never, { logger: { info: () => {} }, job: { id: "live", attempts, max_attempts: 3 } } as never);
+      await run();
+      await run();
+      expect(provider.sendMessage).toHaveBeenCalledTimes(1);
+      expect(await jobCount("outgoing-message")).toBe(0);
+    };
+
+    it("records a send that succeeds after all, with one entry", async () => {
+      if (!TEST_DB) return;
+      await outlived("late", async () => ({ platformMessageId: "PMID-late" }));
+      expect([(await row("late"))?.status, await entries()]).toEqual(["sent", [{ status: "sent" }]]);
+    });
+
+    it.each([
+      ["a transient error", 1, "late-error", () => new Error("boom")],
+      ["a transient error on the last try", 3, "late-last", () => new Error("boom")],
+      ["a platform limit", 1, "late-limit", () => new RateLimitError("rate limited", 1_000)],
+      ["a transient error of an approved draft", 3, "approval:eeeeeeee-0000-4000-8000-0000000000a5", () => new Error("boom")],
+    ] as const)("stays unclear and is not repeated after %s", async (_what, attempts, key, error) => {
+      if (!TEST_DB) return;
+      await outlived(key, async () => { throw error(); }, attempts);
+      expect([(await row(key))?.status, await entries()]).toEqual(["unknown", [{ status: "pending" }]]);
+    });
   });
 
   it.each(["a timeout", "an interruption"])("stops counting a held message as held after %s", async (how) => {

@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError } from "@/lib/platforms/errors";
@@ -78,8 +78,9 @@ export interface RunDeliveryArgs {
 /** A delivery in one of these states may be (re)attempted; others are terminal. */
 const REATTEMPTABLE = ["pending", "failed", "held"] as const;
 
-/** graphile-worker treats a job locked this long as abandoned, so a claim that old has no running sender. */
-const ABANDONED_CLAIM_MS = 4 * 3_600_000;
+/** A claim this old has no running sender. A text send takes seconds (email at worst about 10 minutes);
+ *  a story prepares video, so it waits as long as graphile holds a locked job. */
+export const abandonedAfterMs = (taskName: string) => (taskName === "publish-story" ? 4 * 3_600_000 : 15 * 60_000);
 
 /** When a job that found another one sending its delivery looks at the outcome again. */
 const RECHECK_DELAY_MS = 60_000;
@@ -116,8 +117,8 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
     // The entry may have been parked during this very attempt, so the job does not name it yet.
     let entryId = payload.heldMessageId ?? (ledger?.payload as { heldMessageId?: string } | null)?.heldMessageId;
     if (entryId) {
-      // A send that is under way or done decides the entry itself.
-      if (ledger?.status === "sending" || ledger?.status === "sent") return;
+      // A send that is under way, done or unclear decides the entry itself.
+      if (ledger?.status === "sending" || ledger?.status === "sent" || ledger?.status === "unknown") return;
       await tx.update(messages).set(failure).where(and(eq(messages.id, entryId), eq(messages.conversation_id, conversationId)));
       if (ledger) return;
     }
@@ -257,7 +258,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     }
     if (prior.status === "sending") {
       const claimedBy = (prior.payload as Record<string, unknown> | null)?.claimJobId;
-      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < ABANDONED_CLAIM_MS) {
+      if (claimedBy && claimedBy !== helpers.job?.id && Date.now() - prior.updated_at.getTime() < abandonedAfterMs(taskName)) {
         return checkBackLater();
       }
       // A previous attempt committed `sending` then died before recording the outcome.
@@ -301,11 +302,14 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   if (!channel) throw new Error(unavailable);
 
   const finalAttempt = helpers.job?.attempts >= helpers.job?.max_attempts;
-  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt) => {
+  /** False when the send was given up as unclear meanwhile: only a definite refusal may overrule that. */
+  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt): Promise<boolean> => {
     const status = approvalId && !terminal ? "pending" : outcome;
     const scope = and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id));
     if (approvalId && terminal) {
-      await db.transaction(async (tx) => {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.select({ status: outboundDeliveries.status }).from(outboundDeliveries).where(scope).for("update");
+        if (row?.status === "unknown" && outcome === "failed") return false;
         const nextPayload = await recordApprovalFailure(tx, {
           approvalId, workspaceId: channel.workspace_id, channelId, payload, reason: detail, dmConversationId: args.dmConversationId,
         });
@@ -314,10 +318,12 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
           delivery_key: deliveryKey, workspace_id: channel.workspace_id, channel_id: channelId,
           contact_id: contactId, task_name: taskName, ...failure,
         }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: failure, setWhere: scope });
+        return true;
       });
-    } else {
-      await db.update(outboundDeliveries).set({ status, last_error: detail }).where(scope);
     }
+    const rows = await db.update(outboundDeliveries).set({ status, last_error: detail })
+      .where(and(scope, outcome === "failed" ? ne(outboundDeliveries.status, "unknown") : undefined)).returning({ id: outboundDeliveries.id });
+    return rows.length > 0;
   };
 
   /** A send that still has a retry is not the operator's problem yet. */
@@ -413,7 +419,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
       // replay reuse this very ledger row, and a deterministic jobKey collapses repeats into one
       // pending retry. Bounded by the ledger attempt count so a permanent throttle still gives up.
       const attempts = (prior?.attempts ?? 0) + 1;
-      await recordFailure(e.message, "failed", attempts >= RATE_LIMIT_MAX_REQUEUE && finalAttempt);
+      if (!await recordFailure(e.message, "failed", attempts >= RATE_LIMIT_MAX_REQUEUE && finalAttempt)) return "skipped_terminal";
       if (attempts < RATE_LIMIT_MAX_REQUEUE) {
         // Wait AT LEAST the provider's Retry-After, plus a random spread so a throttled burst that
         // all got the same value doesn't re-collide the instant the window opens. Floor the
@@ -437,7 +443,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     // Transient: we caught it, so the provider (most likely) did not accept the send.
     // Rethrow so graphile retries. Approvals stay pending until the final attempt fails.
     const detail = publicErrorText(e);
-    await recordFailure(detail);
+    if (!await recordFailure(detail)) return "skipped_terminal";
     await alertIfDead(detail);
     throw e;
   }

@@ -1,7 +1,7 @@
 import { pruneInsights } from "@/lib/insights/repository";
 import { and, eq, lt, ne, inArray, isNull, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { markUnknown } from "@/lib/workers/delivery";
+import { abandonedAfterMs, markUnknown } from "@/lib/workers/delivery";
 import { approvalIdFromDelivery } from "@/lib/approvals/delivery";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { emitPostEvent } from "@/lib/deliveries/post-events";
@@ -34,6 +34,37 @@ export const TERMINAL_DELIVERY_STATUSES = ["sent", "failed", "expired", "unknown
  *  they are ownerless. */
 const ORPHAN_WEBHOOK_EVENT_TTL_MS = 60 * 86_400_000;
 
+const entryWaits = (status: SQL) => sql`exists (select 1 from ${messages} where ${messages.id}::text = ${outboundDeliveries.payload}->>'heldMessageId' and ${status})`;
+
+/** Mark sends whose sender is gone as unclear and report them. Run every few minutes. */
+export async function sweepInterruptedSends(now: Date = new Date()): Promise<void> {
+  // A send interrupted on its last try has no job left to notice it, so it is marked here, as is one whose
+  // reply still waits. A killed worker leaves its job locked, so only a recent lock counts as running.
+  const stale = (story: boolean) => {
+    const ms = abandonedAfterMs(story ? "publish-story" : "outgoing-message");
+    const recentLock = sql`j.locked_at > now() - make_interval(secs => ${ms / 1000})`;
+    const canRun = story ? sql`j.attempts < j.max_attempts` : sql`(j.attempts < j.max_attempts and j.locked_at is null)`;
+    const noJob = sql`not exists (select 1 from graphile_worker._private_jobs j where (${canRun} or ${recentLock})
+      and (j.id::text = ${outboundDeliveries.payload}->>'claimJobId' or j.payload->>'idempotencyKey' = ${outboundDeliveries.delivery_key}))`;
+    // A resumed send that was cut off still shows as held.
+    return and((story ? eq : ne)(outboundDeliveries.task_name, "publish-story"), lt(outboundDeliveries.updated_at, new Date(now.getTime() - ms)),
+      or(entryWaits(eq(messages.status, "pending")), entryWaits(eq(messages.status, "held")), noJob));
+  };
+  const interrupted = and(eq(outboundDeliveries.status, "sending"), or(stale(false), stale(true)))!;
+  for (const row of await db.select().from(outboundDeliveries).where(interrupted)) {
+    const detail = "interrupted after dispatch";
+    const marked = await markUnknown(and(eq(outboundDeliveries.id, row.id), interrupted)!, detail, (row.payload as { heldMessageId?: string }).heldMessageId);
+    if (marked && !approvalIdFromDelivery(row.delivery_key)) {
+      await dispatchAlert({ type: "delivery_failed", channelId: row.channel_id, workspaceId: row.workspace_id, detail: `Delivery unknown: ${detail}` }).catch(() => {});
+    }
+    if (marked && row.delivery_key.startsWith("first-comment:")) {
+      await emitPostEvent(row.workspace_id, "post.first_comment", row.delivery_key.slice("first-comment:".length), {
+        providerHandle: (row.payload as { postId?: string }).postId, firstComment: { status: "failed", commentId: null, reason: `Delivery unknown, check the post: ${detail}` },
+      }).catch(() => {});
+    }
+  }
+}
+
 /**
  * Delete time-expired ephemeral rows so the tables don't grow unbounded.
  * Run periodically (graphile-worker cron `prune-expired`). Covers the tables
@@ -65,27 +96,7 @@ export async function pruneExpired(now: Date = new Date()): Promise<void> {
   // $onUpdate(() => new Date()), and the one path that INSERTs a fresh terminal row (follow-gate)
   // writes updated_at explicitly too, so the DB-clock insert DEFAULT never reaches a terminal
   // row. Use the plain Date (— a UTC cutoff here over-retained off-pin).
-  // A send interrupted on its last try has no job left to notice it, so it is marked here (graphile gives a
-  // locked job up after 4 h), as is one whose reply still waits. That record stays while the reply waits on it.
-  const entryWaits = (status: SQL) => sql`exists (select 1 from ${messages} where ${messages.id}::text = ${outboundDeliveries.payload}->>'heldMessageId' and ${status})`;
   const replyWaits = entryWaits(eq(messages.status, "pending"));
-  const noJob = sql`not exists (select 1 from graphile_worker._private_jobs j where (j.attempts < j.max_attempts or j.locked_at > now() - interval '4 hours')
-    and (j.id::text = ${outboundDeliveries.payload}->>'claimJobId' or j.payload->>'idempotencyKey' = ${outboundDeliveries.delivery_key}))`;
-  // A resumed send that was cut off still shows as held.
-  const interrupted = and(eq(outboundDeliveries.status, "sending"), lt(outboundDeliveries.updated_at, new Date(now.getTime() - 4 * 3_600_000)),
-    or(replyWaits, entryWaits(eq(messages.status, "held")), noJob))!;
-  for (const row of await db.select().from(outboundDeliveries).where(interrupted)) {
-    const detail = "interrupted after dispatch";
-    const marked = await markUnknown(and(eq(outboundDeliveries.id, row.id), interrupted)!, detail, (row.payload as { heldMessageId?: string }).heldMessageId);
-    if (marked && !approvalIdFromDelivery(row.delivery_key)) {
-      await dispatchAlert({ type: "delivery_failed", channelId: row.channel_id, workspaceId: row.workspace_id, detail: `Delivery unknown: ${detail}` }).catch(() => {});
-    }
-    if (marked && row.delivery_key.startsWith("first-comment:")) {
-      await emitPostEvent(row.workspace_id, "post.first_comment", row.delivery_key.slice("first-comment:".length), {
-        providerHandle: (row.payload as { postId?: string }).postId, firstComment: { status: "failed", commentId: null, reason: `Delivery unknown, check the post: ${detail}` },
-      }).catch(() => {});
-    }
-  }
   // A reply still pending after a day with no job left to run it and no undecided send never went out.
   const entryId = sql`${messages.id}::text`;
   await db.update(messages).set({ status: "failed", failure_reason: "The reply was not sent because sending stopped unexpectedly. Send it again." })
