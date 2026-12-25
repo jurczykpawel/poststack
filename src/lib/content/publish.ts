@@ -43,13 +43,18 @@ export function prependDisclosureNote(caption: string | undefined, note: string 
 }
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
-const IMAGE_RE = /\.(png|jpe?g|gif|webp|avif)(\?|$)/i;
+const IMAGE_RE = /\.(png|jpe?g|webp|avif)(\?|$)/i;
+const GIF_RE = /\.gif(\?|$)/i;
 
-/** Refuses a content type that contradicts the single file: its library kind, else its extension. */
-function assertTypeFitsFile(contentType: string | null | undefined, libraryKind: string | undefined, url: string): void {
+/**
+ * Refuses a content type that contradicts the single file (its library kind, else its extension), only
+ * where the platform would fail on it: YouTube picks the format of a video itself, and a GIF is left alone.
+ */
+function assertTypeFitsFile(platform: string, contentType: string | null | undefined, file: { kind: string; mime: string | null } | undefined, url: string): void {
+  if (file?.mime === "image/gif" || GIF_RE.test(url)) return;
   const type = (contentType ?? "").trim().toLowerCase();
-  const kind = libraryKind || (VIDEO_RE.test(url) ? "video" : IMAGE_RE.test(url) ? "image" : undefined);
-  if (kind === "video" && type !== "carousel" && IMAGE_TYPES.has(type)) throw new ApiError("invalid_request", 'This is a video. Set contentType to "video" or "reel".', 422);
+  const kind = file?.kind || (VIDEO_RE.test(url) ? "video" : IMAGE_RE.test(url) ? "image" : undefined);
+  if (kind === "video" && platform !== "youtube" && type !== "carousel" && IMAGE_TYPES.has(type)) throw new ApiError("invalid_request", 'This is a video. Set contentType to "video" or "reel".', 422);
   if (kind === "image" && VIDEO_TYPES.has(type)) throw new ApiError("invalid_request", 'This is an image. Set contentType to "image".', 422);
 }
 
@@ -343,7 +348,7 @@ export async function preparePublishRequest(
     const media = [];
     for (const url of publishUrls) media.push(await deps.registerMedia(url, workspaceId));
     // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
-    if (!format && media.length === 1) assertTypeFitsFile(content?.content_type, (await getMedia(media[0]!.id, workspaceId))?.kind, publishUrls[0]!);
+    if (!format && media.length === 1) assertTypeFitsFile(post.platform, content?.content_type, await getMedia(media[0]!.id, workspaceId), publishUrls[0]!);
     const resolved = resolveFormat(post.platform, content?.content_type, publishUrls[0]);
     request = {
       format: format ?? (carousel ? "carousel" : resolved.format),

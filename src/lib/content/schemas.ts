@@ -33,7 +33,7 @@ const SUPPORTED_TYPES = [...VIDEO_TYPES, ...IMAGE_TYPES, "story", "article", "te
 const supportedTypes = `Supported content types: ${SUPPORTED_TYPES.join(", ")}.`;
 const contentType = z.string().max(LIMITS.line)
   .refine((value) => ["", ...SUPPORTED_TYPES].includes(value.trim().toLowerCase()), `Unknown content type. ${supportedTypes}`)
-  .meta({ description: `${supportedTypes} Case-insensitive. Publishing a single file is refused (422) when the type contradicts it, e.g. a video sent as post.` });
+  .meta({ description: `${supportedTypes} Case-insensitive. Publishing a single file is refused (422) when the type contradicts it, e.g. a video sent as post (YouTube accepts that and picks the format; GIFs are not checked).` });
 
 // Other open-set string fields stay free text (doctrine §1) — validated structurally, not as closed enums,
 // so values imported from NocoDB are never rejected. Inbound JSON is camelCase.
