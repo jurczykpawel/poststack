@@ -42,7 +42,7 @@ Collected for a connected YouTube channel, through the YouTube Data API v3, as o
 - The API does not say which videos are Shorts, so all are listed as videos. Only videos published in the last 90 days are read, newest first, at most 200.
 - No differences, percentages or sums are computed from these numbers, and there are no results for a period.
 - Quota: each list request costs 1 unit of the Google project's daily quota (10,000 by default), shared by every instance using that project. A run takes up to 9 units per channel. When the quota is exhausted, collection resumes after midnight Pacific time.
-- **Removal.** YouTube data of a channel (numbers and videos) is deleted when the last successful read is older than 30 days, and when it is older than 6 days while the channel needs a new sign-in or has been removed. This also applies while collection is off or the licence does not cover Insights. After reconnecting, collection starts again.
+- **Removal.** YouTube data of a channel (numbers and videos) is deleted when the last successful read is older than 30 days, and when it is older than 6 days while the channel needs a new sign-in or has been removed. This also applies while collection is off or the licence does not cover Insights. A single video that has not been seen for 30 days (deleted, made private, or outside the newest videos that are read) is removed with its numbers. After reconnecting, collection starts again.
 - The dashboard screen does not present YouTube numbers yet.
 
 ## Turn it on

@@ -181,7 +181,8 @@ export async function pruneInsights(workspaceId: string, now: Date, limit = 1000
 
 /**
  * YouTube channel data leaves 30 days after the last successful read, and after 6 days when access
- * needs a new sign-in or the channel is removed (the daily run makes that at most 7).
+ * needs a new sign-in or the channel is removed (the daily run makes that at most 7). A single
+ * video leaves 30 days after it was last seen.
  */
 async function pruneYouTubeInsights(workspaceId: string, now: Date): Promise<number> {
   // An hour of slack: a run starting seconds earlier than the read must not wait another day.
@@ -193,5 +194,13 @@ async function pruneYouTubeInsights(workspaceId: string, now: Date): Promise<num
   for (const table of [insightObservations, insightPosts]) {
     removed += (await db.execute(sql`DELETE FROM ${table} WHERE workspace_id = ${workspaceId} AND channel_id IN (${lapsed})`)).rowCount ?? 0;
   }
-  return removed;
+  // A video the channel no longer lists leaves with its readings, although the channel is still read.
+  const unseen = await db.execute(sql`WITH gone AS (
+    DELETE FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND platform = 'youtube' AND last_seen_at < ${readBefore(30)}
+    RETURNING channel_id, subject_key
+  ), readings AS (
+    DELETE FROM ${insightObservations} o USING gone WHERE o.workspace_id = ${workspaceId} AND o.channel_id = gone.channel_id
+      AND o.level = 'post' AND o.subject_key = gone.subject_key RETURNING 1
+  ) SELECT 1 FROM gone UNION ALL SELECT 1 FROM readings`);
+  return removed + unseen.rows.length;
 }
