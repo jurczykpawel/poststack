@@ -332,7 +332,13 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
     channel.token_expires_at &&
     channel.token_expires_at.getTime() < Date.now() + FRESH_BUFFER_MS
   ) {
-    await processTokenRefresh({ channelId: channel.id }, helpers);
+    try {
+      await processTokenRefresh({ channelId: channel.id }, helpers);
+    } catch (err) {
+      await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
+        .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, post.status)));
+      throw err;
+    }
     const fresh = await db.query.channels.findFirst({
       where: and(eq(channels.id, channel.id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
     });

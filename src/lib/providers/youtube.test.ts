@@ -34,7 +34,7 @@ const YT_ID = ytRec.providerHandle;
 import { isProvider } from "./index";
 import { TokenInvalidError } from "./errors";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const tokens = { accessToken: "AT", refreshToken: "RT" };
 
 describe("youtube provider", () => {
@@ -45,6 +45,8 @@ describe("youtube provider", () => {
   });
 
   it("refreshToken exchanges via Google token endpoint", async () => {
+    vi.stubEnv("GOOGLE_CLIENT_ID", "cid");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "secret");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify({ access_token: "new", expires_in: 3600 }), { status: 200 })),

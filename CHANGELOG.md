@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- YouTube: a video due when the channel's access was about to expire now goes out on time, and if access cannot be renewed the post shows why.
+
 ## [0.28.0] - 2026-12-25
 
 ### Added
