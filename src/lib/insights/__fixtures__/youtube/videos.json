@@ -1,0 +1,10 @@
+{
+  "kind": "youtube#videoListResponse",
+  "etag": "etag0",
+  "items": [
+    { "kind": "youtube#video", "id": "video-public", "snippet": { "publishedAt": "2026-12-20T10:00:00Z", "channelId": "UCchannel0", "title": "Public video" }, "status": { "privacyStatus": "public" }, "statistics": { "viewCount": "150", "likeCount": "12", "commentCount": "0" } },
+    { "kind": "youtube#video", "id": "video-unlisted", "snippet": { "publishedAt": "2026-12-19T10:00:00.000Z", "channelId": "UCchannel0", "title": "Unlisted video" }, "status": { "privacyStatus": "unlisted" }, "statistics": { "viewCount": "7" } },
+    { "kind": "youtube#video", "id": "video-private", "snippet": { "publishedAt": "2026-12-18T12:00:00Z", "channelId": "UCchannel0", "title": "Private video title" }, "status": { "privacyStatus": "private" }, "statistics": { "viewCount": "1" } }
+  ],
+  "pageInfo": { "totalResults": 3, "resultsPerPage": 3 }
+}

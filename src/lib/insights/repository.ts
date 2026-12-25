@@ -21,7 +21,7 @@ export async function loadInsightContext(ref: ChannelRef): Promise<{ channel: Pi
   const [channel] = await db.select({ platform: channels.platform, platform_id: channels.platform_id, status: channels.status })
     .from(channels).where(and(eq(channels.workspace_id, ref.workspaceId), eq(channels.id, ref.channelId), sql`${channels.deleted_at} IS NULL`));
   if (!channel) throw channelNotFound();
-  if (channel.platform === "instagram") await reconcileInsightCredentials(ref);
+  if (channel.platform === "instagram" || channel.platform === "youtube") await reconcileInsightCredentials(ref);
   const [connection] = await db.select().from(insightConnections).where(and(eq(insightConnections.workspace_id, ref.workspaceId), eq(insightConnections.channel_id, ref.channelId)));
   return { channel, connection: connection ?? null };
 }
@@ -122,7 +122,7 @@ export async function upsertInsightBatch(ref: ChannelRef, revision: string, batc
       claimToken === undefined ? isNull(insightConnections.claim_token) : and(eq(insightConnections.claim_token, claimToken), sql`${insightConnections.claim_until} > now()`),
     )).for("update");
     if (!connection || connection.collection_mode !== "on" || connection.credential_revision !== revision || !connection.transport) return 0;
-    if (channel.platform === "instagram") {
+    if (channel.platform === "instagram" || channel.platform === "youtube") {
       const credential = await resolveInsightCredential(ref, connection.transport, tx);
       if (!credential || credential.revision !== revision) return 0;
     }
@@ -176,5 +176,22 @@ export async function pruneInsights(workspaceId: string, now: Date, limit = 1000
     ORDER BY last_seen_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
   ) DELETE FROM ${insightPosts} p USING batch WHERE p.workspace_id = ${workspaceId} AND p.channel_id = batch.channel_id AND p.subject_key = batch.subject_key
   RETURNING p.subject_key`);
-  return result.rows.length + posts.rows.length;
+  return result.rows.length + posts.rows.length + await pruneYouTubeInsights(workspaceId, now);
+}
+
+/**
+ * YouTube channel data leaves 30 days after the last successful read, and after 6 days when access
+ * needs a new sign-in or the channel is removed (the daily run makes that at most 7).
+ */
+async function pruneYouTubeInsights(workspaceId: string, now: Date): Promise<number> {
+  // An hour of slack: a run starting seconds earlier than the read must not wait another day.
+  const readBefore = (days: number) => new Date(now.getTime() - days * 86400000 + 3600000);
+  const lapsed = sql`SELECT i.channel_id FROM ${insightConnections} i JOIN ${channels} c ON c.workspace_id = i.workspace_id AND c.id = i.channel_id
+    WHERE i.workspace_id = ${workspaceId} AND i.platform = 'youtube' AND (i.last_success_at < ${readBefore(30)}
+      OR ((i.access_state = 'needs_reauth' OR c.status = 'needs_reauth' OR c.deleted_at IS NOT NULL) AND i.last_success_at < ${readBefore(6)}))`;
+  let removed = 0;
+  for (const table of [insightObservations, insightPosts]) {
+    removed += (await db.execute(sql`DELETE FROM ${table} WHERE workspace_id = ${workspaceId} AND channel_id IN (${lapsed})`)).rowCount ?? 0;
+  }
+  return removed;
 }

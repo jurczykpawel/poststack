@@ -14,7 +14,7 @@ const fake = vi.hoisted(() => {
 vi.mock("@/lib/insights/catalog", async (original) => {
   const actual = await original<typeof import("@/lib/insights/catalog")>();
   const connector: InsightsConnector = { source: "test_video", catalog: () => fake.catalog, access: fake.access, fetch: fake.fetch, consentTransport: fake.consentTransport };
-  return { ...actual, getInsightsConnector: (platform: Parameters<typeof actual.getInsightsConnector>[0]) => platform === "youtube" ? connector : actual.getInsightsConnector(platform) };
+  return { ...actual, getInsightsConnector: (platform: Parameters<typeof actual.getInsightsConnector>[0]) => platform === "tiktok" ? connector : actual.getInsightsConnector(platform) };
 });
 
 const WS = randomUUID(), OTHER_WS = randomUUID(), USER = randomUUID();
@@ -62,7 +62,7 @@ async function seed() {
     observation({ grain: "range", metricType: "total_value", windowEnd: "2026-10-05T07:00:00Z", providerDay: null }),
   ] });
   await service.storeInsightBatch({ workspaceId: WS, channelId: YT }, "test-revision", { usage, observations: [observation({
-    platform: "youtube", metricKey: "watch_time", subjectKey: "yt-account", windowStart: "2026-10-03T00:00:00Z", windowEnd: "2026-10-04T00:00:00Z",
+    platform: "tiktok", metricKey: "watch_time", subjectKey: "yt-account", windowStart: "2026-10-03T00:00:00Z", windowEnd: "2026-10-04T00:00:00Z",
     transport: "test", apiVersion: "test-v1", definitionVersion: "test-watch-time-v1",
   })] });
 }
@@ -89,7 +89,7 @@ beforeAll(async () => {
   const tokens = encryptTokens({ access_token: "test-page-token", user_access_token: "test-user-token" });
   await db.insert(s.channels).values([
     { id: IG, workspace_id: WS, platform: "instagram", platform_id: "ig-account", token_encrypted: tokens, webhook_secret: "unused" },
-    { id: YT, workspace_id: WS, platform: "youtube", platform_id: "yt-account", token_encrypted: tokens, webhook_secret: "unused" },
+    { id: YT, workspace_id: WS, platform: "tiktok", platform_id: "yt-account", token_encrypted: tokens, webhook_secret: "unused" },
     { id: TG, workspace_id: WS, platform: "telegram", platform_id: "tg-account", token_encrypted: tokens, webhook_secret: "unused" },
     { id: FOREIGN, workspace_id: OTHER_WS, platform: "instagram", platform_id: "foreign-account", token_encrypted: tokens, webhook_secret: "unused" },
   ]);
@@ -147,7 +147,7 @@ describe("insights REST status and account report", () => {
 
   it("serves a different platform's catalog through the same handlers", async () => {
     const status = await (await get(base(YT))).json();
-    expect(status.data).toMatchObject({ platform: "youtube", source: "test_video" });
+    expect(status.data).toMatchObject({ platform: "tiktok", source: "test_video" });
     const json = await (await get(`${base(YT)}/account?from=2026-10-03&to=2026-10-04`)).json();
     expect(json.data.summary).toEqual([expect.objectContaining({ metricKey: "watch_time", value: "0", complete: true })]);
     expect(json.data.catalog.map((m: InsightMetric) => m.key)).toEqual(["watch_time"]);

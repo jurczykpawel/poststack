@@ -14,7 +14,7 @@ const fake = vi.hoisted(() => {
 vi.mock("@/lib/insights/catalog", async (original) => {
   const actual = await original<typeof import("@/lib/insights/catalog")>();
   const connector: InsightsConnector = { source: "test_video", catalog: () => fake.catalog, access: fake.access, fetch: fake.fetch, consentTransport: fake.consentTransport };
-  return { ...actual, getInsightsConnector: (platform: Parameters<typeof actual.getInsightsConnector>[0]) => platform === "youtube" ? connector : actual.getInsightsConnector(platform) };
+  return { ...actual, getInsightsConnector: (platform: Parameters<typeof actual.getInsightsConnector>[0]) => platform === "tiktok" ? connector : actual.getInsightsConnector(platform) };
 });
 
 const WS = randomUUID(), OTHER_WS = randomUUID(), BARE_WS = randomUUID(), USER = randomUUID(), BARE_USER = randomUUID();
@@ -96,7 +96,7 @@ beforeAll(async () => {
   // One insert shares created_at; IG is made older so "first channel" does not depend on random ids.
   await db.insert(s.channels).values([
     { id: IG, workspace_id: WS, platform: "instagram", platform_id: "ig-account", display_name: "IG Account", brand_key: "alpha", token_encrypted: tokens, webhook_secret: "unused", created_at: new Date(Date.now() - 60000) },
-    { id: YT, workspace_id: WS, platform: "youtube", platform_id: "yt-account", display_name: "Video Account", brand_key: "beta", token_encrypted: tokens, webhook_secret: "unused" },
+    { id: YT, workspace_id: WS, platform: "tiktok", platform_id: "yt-account", display_name: "Video Account", brand_key: "beta", token_encrypted: tokens, webhook_secret: "unused" },
     { id: TG, workspace_id: WS, platform: "telegram", platform_id: "tg-account", display_name: "Chat Account", token_encrypted: tokens, webhook_secret: "unused" },
     { id: FOREIGN, workspace_id: OTHER_WS, platform: "instagram", platform_id: "foreign-account", display_name: "Foreign Account", token_encrypted: tokens, webhook_secret: "unused" },
     { id: BARE_TG, workspace_id: BARE_WS, platform: "telegram", platform_id: "bare-tg", display_name: "Bare Chat", token_encrypted: tokens, webhook_secret: "unused" },
@@ -169,7 +169,7 @@ describe("insights cards and chart", () => {
   it("renders another platform's catalog, including a stored true zero, without Instagram copy", async () => {
     await connect(YT, "test", "test-revision");
     await service.storeInsightBatch({ workspaceId: WS, channelId: YT }, "test-revision", { usage, observations: [-7, -6, -5, -4, -3, -2, -1].map((offset) =>
-      observation(day(offset, "UTC"), "0", { platform: "youtube", metricKey: "watch_time", subjectKey: "yt-account", transport: "test", apiVersion: "test-v1", definitionVersion: "test-watch-time-v1" }, "UTC")) });
+      observation(day(offset, "UTC"), "0", { platform: "tiktok", metricKey: "watch_time", subjectKey: "yt-account", transport: "test", apiVersion: "test-v1", definitionVersion: "test-watch-time-v1" }, "UTC")) });
     const { text } = await page(`/insights?brand=beta&channel=${YT}`);
     expect(text).toContain("Watch time");
     expect(text).toMatch(/class="ins-card-v">0 ms</);

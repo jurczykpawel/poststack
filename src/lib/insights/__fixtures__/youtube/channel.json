@@ -1,0 +1,14 @@
+{
+  "kind": "youtube#channelListResponse",
+  "etag": "etag0",
+  "pageInfo": { "totalResults": 1, "resultsPerPage": 5 },
+  "items": [
+    {
+      "kind": "youtube#channel",
+      "etag": "etag1",
+      "id": "UCchannel0",
+      "contentDetails": { "relatedPlaylists": { "likes": "", "uploads": "UUchannel0" } },
+      "statistics": { "viewCount": "90123456789012345678", "subscriberCount": "12300", "hiddenSubscriberCount": false, "videoCount": "3" }
+    }
+  ]
+}

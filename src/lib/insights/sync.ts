@@ -8,7 +8,7 @@ import { resolveInsightCredential } from "./credentials";
 import { getInsightsConnector } from "./catalog";
 import { loadInsightContext } from "./repository";
 import { storeInsightBatch } from "./service";
-import { collectionQueries, dailyDue, DAY, retryDue, sharedBudgetKey, usageDue, readSyncCursor, syncCheckpoint, attemptRevision } from "./schedule";
+import { collectionQueries, snapshotQuery, dailyDue, DAY, retryDue, sharedBudgetKey, usageDue, readSyncCursor, syncCheckpoint, attemptRevision } from "./schedule";
 import type { ChannelRef, InsightCredential, InsightFailure, InsightPostPage, InsightQuery } from "./types";
 
 const scope=(ref:ChannelRef)=>and(eq(insightConnections.workspace_id,ref.workspaceId),eq(insightConnections.channel_id,ref.channelId));
@@ -88,20 +88,25 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
   };
   // Post pages have their own bound, so history keeps its ten requests. False ends the job.
   let postsRead=false;
+  let postsCursor:string|null=null;
+  const reservePage=async()=>{
+    for(let n=0;n<(connector.posts?.requests ?? 1);n++) if(!await reserve(ref,credential,claim)) return false;
+    return true;
+  };
   const collectPosts=async():Promise<boolean>=>{
     postsRead=true;
     if(!connector.posts) return true;
     const oldest=now.getTime()-90*DAY;
-    let cursor:string|null=null;
+    let cursor=postsCursor;
     try {
       for(let page=0;page<4;page++) {
         let batch:InsightPostPage;
-        if(!await reserve(ref,credential,claim)) return false;
+        if(!await reservePage()) return false;
         try { batch=await connector.posts.fetch(credential,cursor,true); }
         catch(error) {
           const {kind,retryAfterSeconds}=error as InsightFailure;
           if((kind!=="unsupported_metric" && kind!=="unknown") || retryAfterSeconds) throw error;
-          if(!await reserve(ref,credential,claim)) return false;
+          if(!await reservePage()) return false;
           batch=await connector.posts.fetch(credential,cursor,false);
         }
         if(!await eligible(ref,credential)) return false;
@@ -112,7 +117,7 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
         if(usage) { await deferGroup(ref,credential,claim,usage,batch.usage.percent); return false; }
         const last=batch.posts.at(-1);
         cursor=batch.cursor;
-        if(!cursor || !last || Date.parse(last.publishedAt)<oldest) break;
+        if(!cursor || (last ? Date.parse(last.publishedAt)<oldest : !connector.posts.sparse)) break;
       }
     } catch(error) {
       const {kind,retryAfterSeconds}=(error ?? {}) as Partial<InsightFailure>;
@@ -127,8 +132,12 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
   try {
     const saved=readSyncCursor(claimed[0].checkpoint);
     const unsupported=saved.revision===credential.revision ? saved.unsupported : [];
-    const metrics=connector.catalog().filter(m=>m.level==="account" && m.grain==="day").map(m=>m.key);
-    const queries=collectionQueries(now,credential.accountKey,metrics.filter(m=>!unsupported.includes(m)),claimed[0].checkpoint,{timeZone:connector.dayTimeZone,rangeMetrics:(connector.rangeMetrics ?? []).filter(m=>!unsupported.includes(m))})
+    const account=connector.catalog().filter(m=>m.level==="account");
+    // A provider without daily series only tells the current totals.
+    const grain=account.some(m=>m.grain==="day") ? "day" : "snapshot";
+    const metrics=account.filter(m=>m.grain===grain).map(m=>m.key);
+    const wanted=metrics.filter(m=>!unsupported.includes(m));
+    const queries=(grain==="snapshot" ? [snapshotQuery(now,credential.accountKey,wanted)] : collectionQueries(now,credential.accountKey,wanted,claimed[0].checkpoint,{timeZone:connector.dayTimeZone,rangeMetrics:(connector.rangeMetrics ?? []).filter(m=>!unsupported.includes(m))}))
       .map((query,index)=>{
         const history=index>=4 && query.grain==="day";
         return {query,history,advance:history ? query.from : undefined};
@@ -161,12 +170,13 @@ export async function processInsightsSync(payload:InsightsSyncJob):Promise<void>
         continue;
       }
       if(!await eligible(ref,credential)) return;
+      postsCursor=batch.postsCursor ?? postsCursor;
       const checkpoint=syncCheckpoint(claimed[0].checkpoint,advance ?? readSyncCursor(claimed[0].checkpoint).before,credential.revision,unsupported);
       const checkedAt=new Date();
       // A successful Insights probe confirms access for this login and credential only.
       const grants={version:1 as const,names:[...(connector.requiredPermissions?.(credential.transport) ?? [])],checkedAt:checkedAt.toISOString(),revision:credential.revision};
       await storeInsightBatch(ref,credential.revision,batch,claim,{checkpoint,access_state:"ready",access_checked_at:checkedAt,failure_count:0,reason:"none",next_due_at:i===queries.length-1?dailyDue(now,connector.dayTimeZone):new Date(Date.now()+900000),
-        ...(credential.transport==="instagram_business"?{ig_grants:grants}:{fb_grants:grants}),
+        ...(credential.transport==="instagram_business"?{ig_grants:grants}:credential.transport==="facebook"?{fb_grants:grants}:{}),
       });
       claimed[0].checkpoint=checkpoint;
       claimed[0].access_state="ready";claimed[0].failure_count=0;

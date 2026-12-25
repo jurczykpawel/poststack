@@ -1,7 +1,7 @@
-import { beforeAll, beforeEach, afterAll, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-vi.mock("@/lib/license/gate",()=>({requireFeature:vi.fn()}));
+vi.mock("@/lib/license/gate",()=>({requireFeature:vi.fn(),hasFeature:vi.fn(async()=>true)}));
 let db:typeof import("@/lib/db").db;
 let s:typeof import("@/db/schema");
 let sync:typeof import("./sync");
@@ -19,6 +19,8 @@ beforeAll(async()=>{
   process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
   process.env.ENCRYPTION_KEY="test-insights-encryption-passphrase-32characters";
   process.env.JWT_SECRET="test-jwt-secret-at-least-32-characters";
+  process.env.APP_URL="http://localhost:3000";
+  Object.assign(process.env,{CRON_SECRET:"test-cron-secret-at-least-32-characters-long",GOOGLE_CLIENT_ID:"test-client",GOOGLE_CLIENT_SECRET:"test-secret"});
   ({db}=await import("@/lib/db"));s=await import("@/db/schema");sync=await import("./sync");schedule=await import("./schedule");service=await import("./service");
   ({encryptTokens:encrypt}=await import("@/lib/crypto"));
   revision=(await import("./credentials")).insightCredentialRevision("facebook","test-user-token");
@@ -468,4 +470,145 @@ it.each(["off","token"])("stores nothing from a post page when %s changes in fli
   await sync.processInsightsSync(ref);
   expect(postFetcher).toHaveBeenCalledTimes(1);expect(fetcher).toHaveBeenCalledTimes(6);
   expect(await storedPosts()).toEqual([]);expect(await postValues()).toEqual([]);
+});
+
+describe("YouTube",()=>{
+  const yt=randomUUID(), yt2=randomUUID();
+  const [first,second,third,instagram]=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+  const ytRef={workspaceId:yt,channelId:first};
+  const SOON=()=>Math.floor(Date.now()/1000)+3600;
+  const token=(refresh="refresh-1",expires=SOON())=>encrypt({access_token:"access-1",refresh_token:refresh,expires_at:expires});
+  const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
+  const refused=(reason:string,status=403)=>json({error:{code:status,message:"refused",errors:[{reason}]}},status);
+  const http=vi.fn<typeof fetch>();
+  /** Answers by resource, as the documented fixtures; `respond` overrides single resources. */
+  async function provider(respond:Partial<Record<"channels"|"playlistItems"|"videos"|"token",()=>Response>>={}) {
+    const channel=(await import("./__fixtures__/youtube/channel.json")).default;
+    const uploads=(await import("./__fixtures__/youtube/uploads.json")).default;
+    const videos=(await import("./__fixtures__/youtube/videos.json")).default;
+    http.mockReset().mockImplementation(async input=>{
+      const url=new URL(String(input));
+      const resource=url.pathname.split("/").at(-1) as "channels"|"playlistItems"|"videos"|"token";
+      if(respond[resource]) return respond[resource]!();
+      if(resource==="channels") return json(channel);
+      if(resource==="videos") return json(videos);
+      return json(url.searchParams.has("pageToken")?{items:[]}:uploads);
+    });
+    vi.stubGlobal("fetch",http);
+  }
+  const row=async(channelId=first)=>(await db.select().from(s.insightConnections).where(eq(s.insightConnections.channel_id,channelId)))[0];
+  const stored=async(workspaceId=yt,level:"account"|"post"="account")=>(await db.select().from(s.insightObservations).where(and(eq(s.insightObservations.workspace_id,workspaceId),eq(s.insightObservations.level,level)))).map(o=>[o.subject_key,o.metric_key,o.scalar]).sort();
+  const due=(channelId=first)=>db.update(s.insightConnections).set({next_due_at:new Date(0),backoff_until:null,usage_budget:sql`jsonb_set(${s.insightConnections.usage_budget}, '{nextSafeAt}', 'null'::jsonb)`}).where(eq(s.insightConnections.channel_id,channelId));
+  const jobs=async()=>(await db.execute(sql`select key from graphile_worker._private_jobs where payload->>'channelId'=${first}`)).rows;
+  beforeAll(async()=>{
+    await db.insert(s.workspaces).values([{id:yt,name:"YT",slug:yt},{id:yt2,name:"YT2",slug:yt2}]);
+    const base={platform:"youtube" as const,webhook_secret:"test"};
+    await db.insert(s.channels).values([
+      {...base,id:first,workspace_id:yt,platform_id:"UCchannel0",token_encrypted:token()},
+      {...base,id:second,workspace_id:yt,platform_id:"UCchannel1",token_encrypted:token("refresh-2")},
+      {...base,id:third,workspace_id:yt2,platform_id:"UCchannel2",token_encrypted:token("refresh-3")},
+      {...base,id:instagram,workspace_id:yt,platform:"instagram",platform_id:"account9",token_encrypted:encrypt({access_token:"test-page-token",user_access_token:"test-user-token"})},
+    ]);
+  });
+  beforeEach(async()=>{
+    for(const workspaceId of [yt,yt2]) for(const table of [s.insightPosts,s.insightConnections,s.insightObservations]) await db.delete(table).where(eq(table.workspace_id,workspaceId));
+    await db.update(s.channels).set({token_encrypted:token(),metadata:{}}).where(eq(s.channels.id,first));
+    await db.update(s.channels).set({status:"active",needs_reauth_at:null}).where(eq(s.channels.workspace_id,yt));
+    await service.setCollectionMode(ytRef,"on");
+    await provider();
+  });
+  afterEach(()=>{vi.unstubAllGlobals();});
+  afterAll(async()=>{for(const workspaceId of [yt,yt2]) await db.delete(s.workspaces).where(eq(s.workspaces.id,workspaceId));});
+
+  it("collects channel totals and video results in a pool of its own",async()=>{
+    await schedule.enqueueInsights(ytRef,"enable");
+    await sync.processInsightsSync(ytRef);
+    expect(await stored()).toEqual([["UCchannel0","subscribers","12300"],["UCchannel0","views","90123456789012345678"]]);
+    expect(await stored(yt,"post")).toHaveLength(4);
+    expect((await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,yt))).map(p=>p.subject_key).sort()).toEqual(["video-public","video-unlisted"]);
+    const connection=await row();
+    expect(connection).toMatchObject({transport:"youtube",access_state:"ready",reason:"none",budget_key:"youtube:project",claim_token:null});
+    // channel, then two pages of one list request each; the second page is empty.
+    expect(connection.usage_budget.requestTimes).toHaveLength(5);
+    expect(connection.next_due_at.getTime()).toBeGreaterThan(Date.now()+86000000);
+    expect(await service.getInsightStatus(ytRef)).toMatchObject({source:"youtube",displayStatus:"connected"});
+  });
+  it("collects with the token of a comments connection, whose only scope is force-ssl",async()=>{
+    await db.update(s.channels).set({metadata:{granted_scopes:["https://www.googleapis.com/auth/youtube.force-ssl"]}}).where(eq(s.channels.id,first));
+    await sync.processInsightsSync(ytRef);
+    expect((await row()).access_state).toBe("ready");
+  });
+  it("keeps what an empty channel shows",async()=>{
+    await provider({playlistItems:()=>refused("playlistNotFound",404)});
+    await sync.processInsightsSync(ytRef);
+    expect(await stored()).toHaveLength(2);
+    expect((await row()).access_state).toBe("ready");
+  });
+  it("asks for access after Google refuses the scope, until the channel is connected again",async()=>{
+    await provider({channels:()=>refused("insufficientPermissions")});
+    await sync.processInsightsSync(ytRef);
+    expect(await service.getInsightStatus(ytRef)).toMatchObject({state:"missing_permission",displayStatus:"additional_access_required",reason:"permission_required"});
+    await due();
+    await sync.processInsightsSync(ytRef);
+    expect(http).toHaveBeenCalledTimes(1);
+    await db.update(s.channels).set({token_encrypted:token("refresh-new")}).where(eq(s.channels.id,first));
+    const {scheduleInsightCredentialCheck}=await import("./lifecycle");
+    await scheduleInsightCredentialCheck(ytRef);
+    expect(await jobs()).not.toHaveLength(0);
+    await provider();await due();
+    await sync.processInsightsSync(ytRef);
+    expect((await row()).access_state).toBe("ready");
+  });
+  it("keeps the connection state across an hourly access token refresh",async()=>{
+    await db.update(s.channels).set({token_encrypted:token("refresh-1",1)}).where(eq(s.channels.id,first));
+    await provider({token:()=>json({access_token:"access-2",expires_in:3600})});
+    await sync.processInsightsSync(ytRef);
+    const before=await row();
+    expect(before.access_state).toBe("ready");
+    expect(http.mock.calls[1][1]?.headers).toEqual({Authorization:"Bearer access-2"});
+    expect(await service.getInsightStatus(ytRef)).toMatchObject({state:"ready",credentialRevision:before.credential_revision});
+  });
+  it("needs sign-in again when the refresh token is revoked",async()=>{
+    await db.update(s.channels).set({token_encrypted:token("refresh-1",1)}).where(eq(s.channels.id,first));
+    await provider({token:()=>json({error:"invalid_grant"},400)});
+    await sync.processInsightsSync(ytRef);
+    expect(await row()).toMatchObject({access_state:"needs_reauth",reason:"token_required"});
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+  it("treats an exhausted quota as a limit for every YouTube channel of the workspace, not as lost access",async()=>{
+    await service.setCollectionMode({workspaceId:yt,channelId:second},"on");
+    await schedule.enqueueInsights({workspaceId:yt,channelId:second},"enable");
+    await provider({channels:()=>refused("quotaExceeded")});
+    await sync.processInsightsSync(ytRef);
+    const connection=await row();
+    expect(connection).toMatchObject({access_state:"unknown",reason:"rate_limited"});
+    expect(connection.backoff_until!.getTime()).toBeGreaterThan(Date.now());
+    expect((await row(second)).backoff_until).toEqual(connection.backoff_until);
+    await sync.processInsightsSync({workspaceId:yt,channelId:second});
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+  it("counts YouTube and Instagram requests of one workspace apart",async()=>{
+    const full={version:1 as const,requestTimes:Array(120).fill(new Date().toISOString()),nextSafeAt:null};
+    const igRef={workspaceId:yt,channelId:instagram};
+    await service.setCollectionMode(igRef,"on");
+    await db.update(s.insightConnections).set({budget_key:"meta:unidentified-user",usage_budget:full}).where(eq(s.insightConnections.channel_id,instagram));
+    await sync.processInsightsSync(ytRef);
+    expect((await row()).access_state).toBe("ready");
+    await db.update(s.insightConnections).set({usage_budget:full}).where(eq(s.insightConnections.channel_id,first));
+    await db.update(s.insightConnections).set({usage_budget:{...full,requestTimes:[]}}).where(eq(s.insightConnections.channel_id,instagram));
+    await sync.processInsightsSync(igRef);
+    expect(fetcher).toHaveBeenCalled();
+  });
+  it("keeps the same video ids apart in two workspaces",async()=>{
+    const otherRef={workspaceId:yt2,channelId:third};
+    await service.setCollectionMode(otherRef,"on");
+    const channel=(await import("./__fixtures__/youtube/channel.json")).default;
+    await sync.processInsightsSync(ytRef);
+    expect(await stored(yt2)).toEqual([]);
+    await provider({channels:()=>json({...channel,items:[{...channel.items[0],id:"UCchannel2",statistics:{viewCount:"5",hiddenSubscriberCount:true}}]}),playlistItems:()=>json({items:[]})});
+    await sync.processInsightsSync(otherRef);
+    expect(await stored(yt2)).toEqual([["UCchannel2","views","5"]]);
+    expect(await stored()).toHaveLength(2);
+    await expect(service.getInsightStatus({workspaceId:yt2,channelId:first})).rejects.toThrow();
+  });
 });
