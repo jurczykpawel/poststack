@@ -1,4 +1,4 @@
-import type { Platform } from "@/db/schema";
+import type { insightPostKind, Platform } from "@/db/schema";
 
 /** Canonical non-negative decimal: no exponent, redundant zeros or JS rounding. */
 export type Decimal = string;
@@ -83,10 +83,29 @@ export type InsightAccess = {
   checkedAt: string | null;
 };
 
+export type InsightPost = {
+  subjectKey: string;
+  kind: (typeof insightPostKind.enumValues)[number];
+  publishedAt: string;
+  caption: string | null;
+  permalink: string | null;
+};
+
 export type InsightBatch = {
   observations: InsightObservation[];
+  /** Posts seen by this read; observations at level `post` belong to one of them. */
+  posts?: InsightPost[];
   usage: { percent: number | null; regainAfterSeconds: number | null };
 };
+
+/** One provider page, newest first; a null cursor ends the list. */
+export type InsightPostPage = InsightBatch & { posts: InsightPost[]; cursor: string | null };
+
+export interface InsightPostsCapability {
+  catalog(): readonly InsightMetric[];
+  /** One bounded GET. Without metrics the provider's basic post counters are read instead. */
+  fetch(credential: InsightCredential, cursor: string | null, withMetrics: boolean): Promise<InsightPostPage>;
+}
 
 export type InsightFailureKind =
   | "transient" | "rate_limited" | "missing_permission" | "invalid_token" | "unsupported_metric" | "unknown";
@@ -108,4 +127,6 @@ export interface InsightsConnector {
   fetch(credential: InsightCredential, query: InsightQuery): Promise<InsightBatch>;
   /** Local credential selection only; rendering must not start OAuth or a provider request. */
   consentTransport(ref: ChannelRef): Promise<string | null>;
+  /** Optional: results of single posts. */
+  readonly posts?: InsightPostsCapability;
 }

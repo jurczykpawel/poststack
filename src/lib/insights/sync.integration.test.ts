@@ -12,6 +12,8 @@ const ws=randomUUID(), ids=[randomUUID(),randomUUID(),randomUUID()];
 const ref={workspaceId:ws,channelId:ids[0]};
 const scope=()=>and(eq(s.insightConnections.workspace_id,ws),eq(s.insightConnections.channel_id,ids[0]));
 const fetcher=vi.fn<import("./types").InsightsConnector["fetch"]>();
+const postFetcher=vi.fn<import("./types").InsightPostsCapability["fetch"]>();
+const noPosts=async()=>({posts:[],observations:[],cursor:null,usage:{percent:null,regainAfterSeconds:null}});
 let revision:string;
 beforeAll(async()=>{
   process.env.DATABASE_URL=process.env.TEST_DATABASE_URL;
@@ -22,12 +24,15 @@ beforeAll(async()=>{
   revision=(await import("./credentials")).insightCredentialRevision("facebook","test-user-token");
   const {instagramInsightsConnector}=await import("./instagram/transport");
   vi.spyOn(instagramInsightsConnector,"fetch").mockImplementation(fetcher);
+  vi.spyOn(instagramInsightsConnector.posts!,"fetch").mockImplementation(postFetcher);
   await db.insert(s.workspaces).values({id:ws,name:"Worker",slug:ws});
   await db.insert(s.channels).values(ids.map((id,i)=>({id,workspace_id:ws,platform:"instagram" as const,platform_id:`account${i}`,webhook_secret:"test",token_encrypted:encrypt({access_token:"test-page-token",user_access_token:"test-user-token"})})));
 });
 beforeEach(async()=>{
   const {requireFeature}=await import("@/lib/license/gate");vi.mocked(requireFeature).mockReset();
   fetcher.mockReset().mockResolvedValue({observations:[],usage:{percent:null,regainAfterSeconds:null}});
+  postFetcher.mockReset().mockImplementation(noPosts);
+  await db.delete(s.insightPosts).where(eq(s.insightPosts.workspace_id,ws));
   await db.delete(s.insightConnections).where(eq(s.insightConnections.workspace_id,ws));
   await db.delete(s.insightObservations).where(eq(s.insightObservations.workspace_id,ws));
   await db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where payload->>'workspaceId' = ${ws}`);
@@ -336,4 +341,127 @@ it("applies the shared usage floor before moving from ranges to history",async()
   expect(schedule.readSyncCursor(row.checkpoint).before).toBeUndefined();
   expect(row.reason).toBe("none");
   expect(row.backoff_until!.getTime()).toBeGreaterThan(Date.now()+3590000);
+});
+
+/** A provider page built by the real parser: one entry per [post id, age in days, views]. */
+async function postPage(entries:[string,number,number?][],cursor:string|null=null,transport="facebook") {
+  const {parseInstagramPosts}=await import("./instagram/posts");
+  const now=new Date();
+  const data=entries.map(([id,age,views])=>({id,media_type:"IMAGE",media_product_type:"FEED",timestamp:new Date(now.getTime()-age*86400000).toISOString().slice(0,19)+"+0000",caption:`post ${id}`,permalink:`https://www.instagram.com/p/${id}/`,
+    insights:{data:views===undefined?[]:[{name:"views",period:"lifetime",values:[{value:String(views)}]}]}}));
+  return {...parseInstagramPosts({data,...(cursor?{paging:{cursors:{after:cursor},next:"https://elsewhere.example/"}}:{})},{transport,apiVersion:"v26.0",now}),usage:{percent:null,regainAfterSeconds:null}};
+}
+const storedPosts=async(channelId=ids[0])=>(await db.select().from(s.insightPosts).where(and(eq(s.insightPosts.workspace_id,ws),eq(s.insightPosts.channel_id,channelId)))).map(p=>p.subject_key).sort();
+const postValues=async()=>(await db.select().from(s.insightObservations).where(and(eq(s.insightObservations.workspace_id,ws),eq(s.insightObservations.level,"post")))).map(o=>[o.subject_key,o.metric_key,o.scalar]).sort();
+const connectionRow=async()=>(await db.select().from(s.insightConnections).where(scope()))[0];
+const runAgain=async()=>{await db.update(s.insightConnections).set({next_due_at:new Date(0)}).where(scope());await sync.processInsightsSync(ref);};
+
+it("reads posts after the current days and ranges, before history, and keeps history as before",async()=>{
+  const order:string[]=[];
+  fetcher.mockImplementation(async(_c,query)=>{order.push(query.grain);return {observations:[],usage:{percent:null,regainAfterSeconds:null}};});
+  postFetcher.mockImplementation(async(_c,cursor)=>{order.push("posts");return postPage(cursor?[["b",2,0]]:[["a",1,7]],cursor?null:"next");});
+  await sync.processInsightsSync(ref);
+  expect(order).toEqual([..."day,day,day,day,range,range".split(","),"posts","posts","day","day","day","day"]);
+  expect(postFetcher.mock.calls.map(c=>[c[1],c[2]])).toEqual([[null,true],["next",true]]);
+  expect(await storedPosts()).toEqual(["a","b"]);
+  expect(await postValues()).toEqual([["a","views","7"],["b","views","0"]]);
+  expect((await connectionRow()).usage_budget.requestTimes).toHaveLength(12);
+});
+it("stops after four pages",async()=>{
+  let n=0;
+  postFetcher.mockImplementation(async()=>{n++;return postPage([[`p${n}`,n]],`c${n}`);});
+  await sync.processInsightsSync(ref);
+  expect(postFetcher).toHaveBeenCalledTimes(4);expect(fetcher).toHaveBeenCalledTimes(10);
+});
+it("ends at the first page reaching past 90 days and keeps only the newer posts",async()=>{
+  postFetcher.mockImplementation(async()=>postPage([["inside",89,1],["outside",91,1]],"more"));
+  await sync.processInsightsSync(ref);
+  expect(postFetcher).toHaveBeenCalledTimes(1);
+  expect(await storedPosts()).toEqual(["inside"]);
+  expect(await postValues()).toEqual([["inside","views","1"]]);
+});
+it("refreshes the same day's row on a second read and keeps the value when the provider sends none",async()=>{
+  postFetcher.mockImplementation(async()=>postPage([["a",1,7]]));
+  await sync.processInsightsSync(ref);
+  const [first]=await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,ws));
+  postFetcher.mockImplementation(async()=>postPage([["a",1,9]]));
+  await runAgain();
+  expect(await postValues()).toEqual([["a","views","9"]]);
+  postFetcher.mockImplementation(async()=>postPage([["a",1]]));
+  await runAgain();
+  expect(await postValues()).toEqual([["a","views","9"]]);
+  const [last]=await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,ws));
+  expect(last.last_seen_at.getTime()).toBeGreaterThan(first.last_seen_at.getTime());
+});
+it("keeps the same provider post id apart in two workspaces",async()=>{
+  const other=randomUUID(),channelId=randomUUID(),otherRef={workspaceId:other,channelId};
+  await db.insert(s.workspaces).values({id:other,name:"Other",slug:other});
+  try {
+    await db.insert(s.channels).values({id:channelId,workspace_id:other,platform:"instagram",platform_id:"other-account",webhook_secret:"test",token_encrypted:encrypt({access_token:"test-page-token",user_access_token:"test-user-token"})});
+    await service.setCollectionMode(otherRef,"on");
+    postFetcher.mockImplementation(async()=>postPage([["a",1,7]]));
+    await sync.processInsightsSync(ref);
+    postFetcher.mockImplementation(async()=>postPage([["a",1,3]]));
+    await sync.processInsightsSync(otherRef);
+    expect(await postValues()).toEqual([["a","views","7"]]);
+    const rows=await db.select().from(s.insightObservations).where(and(eq(s.insightObservations.workspace_id,other),eq(s.insightObservations.level,"post")));
+    expect(rows.map(r=>r.scalar)).toEqual(["3"]);
+    expect(await db.select().from(s.insightPosts).where(eq(s.insightPosts.workspace_id,other))).toHaveLength(1);
+  } finally {
+    await db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where payload->>'workspaceId' = ${other}`);
+    await db.delete(s.workspaces).where(eq(s.workspaces.id,other));
+  }
+});
+it("counts post requests against the shared daily limit and stops at it",async()=>{
+  // Six account requests and one post page fit under the limit.
+  await db.update(s.insightConnections).set({budget_key:"meta:unidentified-user",usage_budget:{version:1,requestTimes:Array(113).fill(new Date().toISOString()),nextSafeAt:null}}).where(scope());
+  postFetcher.mockImplementation(async()=>postPage([["a",1,7]],"more"));
+  await sync.processInsightsSync(ref);
+  expect(fetcher).toHaveBeenCalledTimes(6);expect(postFetcher).toHaveBeenCalledTimes(1);
+  expect(await storedPosts()).toEqual(["a"]);
+  const row=await connectionRow();
+  expect(row).toMatchObject({reason:"rate_limited",access_state:"ready",claim_token:null});
+  expect(row.usage_budget.requestTimes).toHaveLength(120);
+});
+it("defers after a post page that reports high usage",async()=>{
+  postFetcher.mockImplementation(async()=>({...await postPage([["a",1,7]],"more"),usage:{percent:90,regainAfterSeconds:null}}));
+  await sync.processInsightsSync(ref);
+  expect(postFetcher).toHaveBeenCalledTimes(1);expect(fetcher).toHaveBeenCalledTimes(6);
+  expect((await connectionRow()).backoff_until!.getTime()).toBeGreaterThan(Date.now()+3590000);
+  expect(await storedPosts()).toEqual(["a"]);
+});
+it.each(["unsupported_metric","unknown"] as const)("asks once more without metrics after an %s page",async(kind)=>{
+  postFetcher.mockImplementation(async(_c,_cursor,withMetrics)=>{
+    if(withMetrics) throw {kind,retryAfterSeconds:null};
+    return postPage([["a",1]]);
+  });
+  await sync.processInsightsSync(ref);
+  expect(postFetcher.mock.calls.map(c=>c[2])).toEqual([true,false]);
+  expect(await storedPosts()).toEqual(["a"]);
+});
+it.each(["unknown","unsupported_metric","transient"] as const)("leaves account statistics and the connection untouched when posts fail with %s",async(kind)=>{
+  postFetcher.mockRejectedValue({kind,retryAfterSeconds:null});
+  const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  try {await sync.processInsightsSync(ref);} finally {warn.mockRestore();}
+  expect(postFetcher).toHaveBeenCalledTimes(kind==="transient"?1:2);
+  expect(fetcher).toHaveBeenCalledTimes(10);
+  const row=await connectionRow();
+  expect(row).toMatchObject({access_state:"ready",reason:"none",failure_count:0,backoff_until:null});
+  expect(row.next_due_at.getTime()).toBeGreaterThan(Date.now()+86000000);
+});
+it.each([["invalid_token","needs_reauth"],["missing_permission","missing_permission"],["rate_limited","ready"]] as const)("handles %s on posts like on account statistics",async(kind,state)=>{
+  postFetcher.mockRejectedValue({kind,retryAfterSeconds:null});
+  await sync.processInsightsSync(ref);
+  expect(postFetcher).toHaveBeenCalledTimes(1);expect(fetcher).toHaveBeenCalledTimes(6);
+  expect(await connectionRow()).toMatchObject({access_state:state,failure_count:1});
+});
+it.each(["off","token"])("stores nothing from a post page when %s changes in flight",async(kind)=>{
+  postFetcher.mockImplementation(async()=>{
+    if(kind==="off") await service.setCollectionMode(ref,"off");
+    else await db.update(s.channels).set({token_encrypted:encrypt({access_token:"test-page-token",user_access_token:"changed-user-token"})}).where(and(eq(s.channels.workspace_id,ws),eq(s.channels.id,ids[0])));
+    return postPage([["a",1,7]],"more");
+  });
+  await sync.processInsightsSync(ref);
+  expect(postFetcher).toHaveBeenCalledTimes(1);expect(fetcher).toHaveBeenCalledTimes(6);
+  expect(await storedPosts()).toEqual([]);expect(await postValues()).toEqual([]);
 });

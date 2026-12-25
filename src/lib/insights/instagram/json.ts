@@ -1,8 +1,8 @@
 const MAX_DECIMAL_DIGITS = 512;
 
 /** Preserve numeric tokens before JSON validation, without changing strings or their escapes. */
-export function parseInsightJson(text: string): unknown {
-  if (Buffer.byteLength(text, "utf8") > 256 * 1024) throw new Error("Insights response too large");
+export function parseInsightJson(text: string, maxBytes = 256 * 1024): unknown {
+  if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Insights response too large");
   let encoded = "";
   for (let i = 0; i < text.length;) {
     const char = text[i];

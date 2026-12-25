@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { workspaces, conversations, channels, contacts, users, contactChannels, tags, auditLogs, flows, flowTriggers, messages, autoReplyRules, flowSessions, sequences, sequenceEnrollments, broadcasts, broadcastRecipients, commentLogs, flowVersions, apiKeys, pendingApprovals, contactTags, workspaceMembers, webhookEvents, outboundDeliveries, content, posts, insightConnections, insightObservations } from "./schema";
+import { workspaces, conversations, channels, contacts, users, contactChannels, tags, auditLogs, flows, flowTriggers, messages, autoReplyRules, flowSessions, sequences, sequenceEnrollments, broadcasts, broadcastRecipients, commentLogs, flowVersions, apiKeys, pendingApprovals, contactTags, workspaceMembers, webhookEvents, outboundDeliveries, content, posts, insightConnections, insightObservations, insightPosts } from "./schema";
 
 // Editorial content ↔ its per-platform posts (publishing layer), so db.query.content can eager-load posts.
 export const contentRelations = relations(content, ({ many }) => ({
@@ -326,4 +326,8 @@ export const insightConnectionsRelations = relations(insightConnections, ({one})
 export const insightObservationsRelations = relations(insightObservations, ({one}) => ({
 	workspace: one(workspaces, {fields: [insightObservations.workspace_id], references: [workspaces.id]}),
 	channel: one(channels, {fields: [insightObservations.workspace_id, insightObservations.channel_id, insightObservations.platform], references: [channels.workspace_id, channels.id, channels.platform]}),
+}));
+
+export const insightPostsRelations = relations(insightPosts, ({one}) => ({
+	channel: one(channels, {fields: [insightPosts.workspace_id, insightPosts.channel_id, insightPosts.platform], references: [channels.workspace_id, channels.id, channels.platform]}),
 }));

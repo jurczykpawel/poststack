@@ -57,6 +57,13 @@
       "when": 1798120889897,
       "tag": "0007_channel_needs_reauth_at",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798207462564,
+      "tag": "0008_insight_posts",
+      "breakpoints": true
     }
   ]
 }

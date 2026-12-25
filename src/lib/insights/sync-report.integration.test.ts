@@ -37,6 +37,7 @@ const graphTime = (t: number) => new Date(t).toISOString().slice(0, 19) + "+0000
  * daily end_time (Los Angeles midnight) inside the inclusive since/until range of the request.
  */
 function graphResponse(url: URL, currentDay = today()): Response {
+  if (url.pathname.endsWith("/media")) return new Response(JSON.stringify({ data: [] }));
   if (url.searchParams.get("metric_type") === "total_value") return new Response(JSON.stringify(rangePayload));
   const since = Number(url.searchParams.get("since")) * 1000, until = Number(url.searchParams.get("until")) * 1000;
   const values: { value: number; end_time: string }[] = [];
@@ -136,7 +137,8 @@ it("stores every provider day through yesterday across the November DST change",
       return days;
     };
     await processInsightsSync(ref);
-    expect(fetcher).toHaveBeenCalledTimes(10);
+    // Ten account requests and one empty post page.
+    expect(fetcher).toHaveBeenCalledTimes(11);
     const firstStart = windows[0].at(-1)!.from.slice(0, 10);
     expect((await storedDays()).filter(day => day >= firstStart)).toEqual(expected(firstStart));
     for (let run = 0; run < 2; run++) {

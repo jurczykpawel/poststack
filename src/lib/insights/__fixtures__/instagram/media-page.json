@@ -1,0 +1,87 @@
+{
+ "data": [
+  {
+   "id": "17900000000000001",
+   "media_type": "IMAGE",
+   "media_product_type": "FEED",
+   "timestamp": "2026-12-20T21:34:05+0000",
+   "permalink": "https://www.instagram.com/p/redacted/",
+   "caption": "redacted caption",
+   "like_count": 0,
+   "comments_count": 2,
+   "insights": {
+    "data": [
+     {
+      "name": "views",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 3
+       }
+      ]
+     },
+     {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 1
+       }
+      ]
+     },
+     {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 0
+       }
+      ]
+     },
+     {
+      "name": "comments",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 2
+       }
+      ]
+     },
+     {
+      "name": "saved",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 0
+       }
+      ]
+     },
+     {
+      "name": "shares",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 0
+       }
+      ]
+     },
+     {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "values": [
+       {
+        "value": 2
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "paging": {
+  "cursors": {
+   "before": "cursor-before",
+   "after": "cursor-after"
+  }
+ }
+}

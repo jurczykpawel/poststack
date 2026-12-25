@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq, gte, lte, inArray, isNull, sql } from "drizzle-orm";
-import { channels, accountSources, insightConnections, insightObservations } from "@/db/schema";
+import { channels, accountSources, insightConnections, insightObservations, insightPosts } from "@/db/schema";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/api/response";
 import { reconcileInsightCredentials } from "./lifecycle";
@@ -98,6 +98,11 @@ export async function upsertInsightBatch(ref: ChannelRef, revision: string, batc
     await (await import("@/lib/license/gate")).requireFeature("insights");
     let count = 0;
     let latest: Date | null = null;
+    for (const post of batch.posts ?? []) {
+      const row = { kind: post.kind, published_at: new Date(post.publishedAt), caption: post.caption, permalink: post.permalink, last_seen_at: new Date() };
+      await tx.insert(insightPosts).values({ workspace_id: ref.workspaceId, channel_id: ref.channelId, platform: channel.platform, subject_key: post.subjectKey, ...row })
+        .onConflictDoUpdate({ target: [insightPosts.workspace_id, insightPosts.channel_id, insightPosts.subject_key], set: row, setWhere: eq(insightPosts.workspace_id, ref.workspaceId) });
+    }
     for (const o of batch.observations) {
       if (o.platform !== channel.platform || o.transport !== connection.transport || o.state !== "available") continue;
       const fetchedAt = new Date(o.fetchedAt);
@@ -134,5 +139,9 @@ export async function pruneInsights(workspaceId: string, now: Date, limit = 1000
       (grain = 'audience_window' AND snapshot_day < ${cutoff(90)}::date)
     ) ORDER BY snapshot_day, id LIMIT ${limit} FOR UPDATE SKIP LOCKED
   ) RETURNING id`);
-  return result.rows.length;
+  const posts = await db.execute(sql`DELETE FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND (channel_id, subject_key) IN (
+    SELECT channel_id, subject_key FROM ${insightPosts} WHERE workspace_id = ${workspaceId} AND last_seen_at < ${cutoff(400)}::date
+    ORDER BY last_seen_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
+  ) RETURNING subject_key`);
+  return result.rows.length + posts.rows.length;
 }
