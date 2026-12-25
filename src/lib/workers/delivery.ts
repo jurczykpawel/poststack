@@ -296,7 +296,8 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     where: eq(channels.id, channelId),
     columns: { platform_id: true, id: true, workspace_id: true, platform: true, token_encrypted: true, status: true, deleted_at: true },
   });
-  const unavailable = `Channel ${channelId} not found or disabled`;
+  const unavailable = "The channel was removed or disabled.";
+  if (!channel || channel.deleted_at || channel.status === "disabled") helpers.logger.info(`delivery ${deliveryKey}: channel ${channelId} not found or disabled`);
   if (!channel) throw new Error(unavailable);
 
   const finalAttempt = helpers.job?.attempts >= helpers.job?.max_attempts;
@@ -325,7 +326,7 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   };
 
   if (channel.deleted_at || channel.status === "disabled") {
-    if (approvalId && finalAttempt) await recordFailure("Channel disabled or disconnected");
+    if (approvalId && finalAttempt) await recordFailure(unavailable);
     throw new Error(unavailable);
   }
   if (approvalId && contactId && !await isContactSubscribed(db, contactId)) {

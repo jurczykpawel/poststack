@@ -2557,6 +2557,23 @@ describe("alert triggers (real Postgres)", () => {
     expect(alerts.map((a) => [a.type, a.detail])).toEqual([["delivery_failed", "rate limited"]]);
   });
 
+  it.each(["disabled", "removed"])("says the channel was removed or disabled without its id (%s)", async (how) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set(how === "removed" ? { deleted_at: new Date() } : { status: "disabled" }).where(eq(s.channels.id, CH));
+    const log: string[] = [];
+    const last = { logger: { info: (m: string) => log.push(m) }, job: { id: "gone", attempts: 3, max_attempts: 3 } } as never;
+    const sentence = "The channel was removed or disabled.";
+    await expect(w.processOutgoingMessage({ ...(reply("gone") as object), isManual: true } as never, last)).rejects.toThrow(sentence);
+    await expect(w.processOutgoingMessage(reply(APPROVED), last)).rejects.toThrow(sentence);
+    const entries = await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), columns: { failure_reason: true } });
+    const ledger = await db.query.outboundDeliveries.findMany({ where: eq(s.outboundDeliveries.channel_id, CH), columns: { last_error: true } });
+    expect(entries.map((e) => e.failure_reason)).toContain(sentence);
+    // Only the approved draft records it in the ledger; the manual reply's reason is on its entry.
+    expect(ledger.map((l) => l.last_error).filter(Boolean)).toEqual([sentence]);
+    expect(JSON.stringify([entries, ledger])).not.toContain(CH);
+    expect(log.join("\n")).toContain(CH);
+  });
+
   it("a transient delivery failure raises a delivery_failed alert", async () => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
