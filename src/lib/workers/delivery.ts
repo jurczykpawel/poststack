@@ -1,7 +1,7 @@
 import type { JobHelpers } from "graphile-worker";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { channels, messages, outboundDeliveries, type Platform } from "@/db/schema";
+import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError } from "@/lib/platforms/errors";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -106,10 +106,9 @@ async function deliveryFailureReason(deliveryKey: string, thrown?: unknown): Pro
  * A person's reply that never goes out stays in the thread as one `failed` entry. The ledger
  * remembers that entry, so sending the same key again works on it instead of adding another.
  */
-export async function recordFailedReply({ deliveryKey, taskName, workspaceId, payload, entry, thrown }: {
+export async function recordFailedReply({ deliveryKey, taskName, payload, entry, thrown }: {
   deliveryKey: string;
   taskName: DeliveryTaskName;
-  workspaceId: string;
   payload: { channelId: string; contactId?: string; conversationId?: string; heldMessageId?: string };
   entry: Pick<typeof messages.$inferInsert, "text" | "attachments" | "sent_by_user_id">;
   thrown?: unknown;
@@ -119,19 +118,26 @@ export async function recordFailedReply({ deliveryKey, taskName, workspaceId, pa
   await db.transaction(async (tx) => {
     const ledger = await tx.query.outboundDeliveries.findFirst({
       where: eq(outboundDeliveries.delivery_key, deliveryKey),
-      columns: { payload: true },
+      columns: { payload: true, status: true },
     });
     // The entry may have been parked during this very attempt, so the job does not name it yet.
-    const entryId = payload.heldMessageId ?? (ledger?.payload as { heldMessageId?: string } | null)?.heldMessageId;
+    let entryId = payload.heldMessageId ?? (ledger?.payload as { heldMessageId?: string } | null)?.heldMessageId;
     if (entryId) {
+      // A send that is under way or done decides the entry itself.
+      if (ledger?.status === "sending" || ledger?.status === "sent") return;
       await tx.update(messages).set(failure).where(and(eq(messages.id, entryId), eq(messages.conversation_id, conversationId)));
-      return;
+      if (ledger) return;
     }
-    const [m] = await tx.insert(messages).values({ ...entry, ...failure, conversation_id: conversationId, direction: "outbound" })
-      .returning({ id: messages.id });
-    const linked = { ...payload, heldMessageId: m.id };
+    const conversation = await tx.query.conversations.findFirst({ where: eq(conversations.id, conversationId), columns: { workspace_id: true } });
+    if (!conversation) return;
+    if (!entryId) {
+      [{ id: entryId }] = await tx.insert(messages).values({ ...entry, ...failure, conversation_id: conversationId, direction: "outbound" })
+        .returning({ id: messages.id });
+    }
+    // Remembered even without a send attempt, so a repeated request finds this entry.
+    const linked = { ...payload, heldMessageId: entryId };
     await tx.insert(outboundDeliveries).values({
-      delivery_key: deliveryKey, workspace_id: workspaceId, channel_id: payload.channelId, contact_id: payload.contactId,
+      delivery_key: deliveryKey, workspace_id: conversation.workspace_id, channel_id: payload.channelId, contact_id: payload.contactId,
       task_name: taskName, status: "failed", payload: linked,
     }).onConflictDoUpdate({ target: outboundDeliveries.delivery_key, set: { payload: linked } });
   });
@@ -225,6 +231,11 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
     const failedApproval = approvalId && prior.status === "failed" && (prior.payload as Record<string, unknown>).failedMessageId;
     if (!(REATTEMPTABLE as readonly string[]).includes(prior.status) || failedApproval) {
       // A failed approval must be returned to pending by an explicit retry.
+      // A refusal recorded just before the worker stopped still has to reach the waiting entry.
+      if (prior.status === "expired" && typeof payload.heldMessageId === "string") {
+        await db.update(messages).set({ status: "failed", failure_reason: prior.last_error })
+          .where(and(eq(messages.id, payload.heldMessageId), eq(messages.status, "pending")));
+      }
       helpers.logger.info(`delivery ${deliveryKey} terminal (${prior.status}) — skipping`);
       return "skipped_terminal";
     }

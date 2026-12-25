@@ -22,7 +22,7 @@ export async function processOutgoingComment(
   const manual = !!(payload.conversationId && payload.manualReplyAt && payload.workspaceId);
 
   const recordFailed = (thrown?: unknown) => recordFailedReply({
-    deliveryKey, taskName: "outgoing-comment", workspaceId: payload.workspaceId!, payload, entry: { text }, thrown,
+    deliveryKey, taskName: "outgoing-comment", payload, entry: { text }, thrown,
   });
 
   // While the channel is down, a human's reply waits in the thread as `held`, on the same entry.

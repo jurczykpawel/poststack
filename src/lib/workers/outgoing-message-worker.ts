@@ -24,6 +24,25 @@ export async function processOutgoingMessage(
   payload: OutgoingMessageJob,
   helpers: JobHelpers,
 ): Promise<void> {
+  // A human's reply that never goes out (refused for good, or every retry failed) stays in the thread
+  // as `failed`, so the operator sees it did not reach the contact — and an API client sees why
+  // (MSGFAIL1). This covers a failure before the send as well.
+  await deliverMessage(payload, helpers).catch(async (err) => {
+    const job: { attempts: number; max_attempts: number } | undefined = helpers.job;
+    if ((payload.isManual || payload.sentByUserId) && job && job.attempts >= job.max_attempts) await recordFailed(payload, helpers, err);
+    throw err;
+  });
+}
+
+function recordFailed(payload: OutgoingMessageJob, helpers: JobHelpers, thrown?: unknown): Promise<void> {
+  const { content, sentByUserId, idempotencyKey } = payload;
+  return recordFailedReply({
+    deliveryKey: idempotencyKey ?? `job:${helpers.job.id}`, taskName: "outgoing-message", payload, thrown,
+    entry: { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null },
+  });
+}
+
+async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers): Promise<void> {
   const { channelId, conversationId, contactId, recipientPlatformId, content, sentByRuleId, sentByUserId, isManual, idempotencyKey, heldMessageId } =
     payload;
 
@@ -37,7 +56,7 @@ export async function processOutgoingMessage(
   // inside the window anyway. Read the conversation's window anchor (`last_inbound_at`) at send time.
   const conv = await db.query.conversations.findFirst({
     where: eq(conversations.id, conversationId),
-    columns: { workspace_id: true, platform: true, thread_type: true, last_inbound_at: true, thread_ref: true, subject: true },
+    columns: { platform: true, thread_type: true, last_inbound_at: true, thread_ref: true, subject: true },
   });
   const useHumanAgentTag =
     isHumanReply &&
@@ -102,14 +121,7 @@ export async function processOutgoingMessage(
     return { heldMessageId: m.id };
   };
 
-  // A human's reply that never goes out (refused for good, or every retry failed) stays in the thread
-  // as `failed`, so the operator sees it did not reach the contact — and an API client sees why
-  // (MSGFAIL1).
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
-  const recordFailed = (thrown?: unknown) => recordFailedReply({
-    deliveryKey, taskName: "outgoing-message", workspaceId: conv!.workspace_id, payload, thrown,
-    entry: { text: content.text ?? null, attachments: normalizeOutgoingAttachments(content), sent_by_user_id: sentByUserId ?? null },
-  });
 
   const outcome = await runDelivery({
     deliveryKey,
@@ -171,10 +183,6 @@ export async function processOutgoingMessage(
         })
         .where(eq(conversations.id, conversationId));
     },
-  }).catch(async (err) => {
-    const job: { attempts: number; max_attempts: number } | undefined = helpers.job;
-    if (isHumanReply && job && job.attempts >= job.max_attempts) await recordFailed(err);
-    throw err;
   });
-  if (outcome === "dropped_policy" && isHumanReply) await recordFailed();
+  if (outcome === "dropped_policy" && isHumanReply) await recordFailed(payload, helpers);
 }

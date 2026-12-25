@@ -337,7 +337,7 @@ it("shows an uncertain result on the existing Inbox message when Retry times out
   await processOutgoingMessage(await approvalJob(`retry:approval:${id}`), attempt(1));
   const thread = await (await get(`/inbox/${CONV_DM}`)).text();
   expect(thread).toContain("Delivery unknown");
-  expect(thread).not.toContain("Queued");
+  expect(thread).not.toContain("Sending…");
 });
 
 it.each([null, new Date("2000-01-01")])("explains why a closed DM window blocks Retry (%s)", async (lastInbound) => {
@@ -402,7 +402,7 @@ it("shows a final approval failure and retries the same reply once", async () =>
     .toMatchObject({ status: "pending", failure_reason: null });
   const thread = await (await get(`/inbox/${CONV_DM}`)).text();
   expect(thread).not.toContain("Not delivered");
-  expect(thread).toContain("Queued");
+  expect(thread).toContain("Sending…");
   send.mockResolvedValue({ platformMessageId: "retried-approval" });
   await runOutgoing();
   const outbound = await db.query.messages.findMany({ where: and(eq(s.messages.conversation_id, CONV_DM), eq(s.messages.direction, "outbound")) });

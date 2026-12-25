@@ -123,6 +123,19 @@ describe("pruneExpired (real Postgres)", () => {
   // a delivery committed `sending` whose job then crashed AND exhausted its retries before
   // the reconcile ran is stuck `sending` forever (terminal prune skips it). A stuck-sending sweep
   // (well past the retry window) reaps it; a fresh `sending` row is left alone.
+  it("marks an interrupted send unknown while its reply still waits, and keeps that record", async () => {
+    if (!TEST_DB) return;
+    const [reply] = await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "r", status: "pending" }).returning({ id: s.messages.id });
+    const row = { workspace_id: WS, channel_id: CH, task_name: "outgoing-message" as const, payload: { heldMessageId: reply!.id } };
+    await db.insert(s.outboundDeliveries).values([
+      { ...row, delivery_key: "dk-interrupted", status: "sending", updated_at: new Date(NOW.getTime() - 5 * 3_600_000) },
+      { ...row, delivery_key: "dk-unknown-old", status: "unknown", updated_at: new Date(NOW.getTime() - 91 * DAY) },
+    ]);
+    await pruneExpired(NOW);
+    const rows = await db.select().from(s.outboundDeliveries).where(inArray(s.outboundDeliveries.delivery_key, ["dk-interrupted", "dk-unknown-old"]));
+    expect(rows.map((r) => r.status)).toEqual(["unknown", "unknown"]);
+  });
+
   it("prunes a delivery stuck 'sending' past the window, keeps a fresh one", async () => {
     if (!TEST_DB) return;
     await db.insert(s.outboundDeliveries).values([

@@ -385,7 +385,7 @@ export const openApiSpec = {
           status: {
             type: "string",
             enum: ["pending", "sent", "delivered", "failed", "held", "expired"],
-            description: "held = parked while the channel was down; expired = dropped (e.g. outside the messaging window)",
+            description: "pending = a reply that is queued or being sent (also when the outcome of an interrupted send is unknown); held = parked while the channel was down; expired = dropped (e.g. outside the messaging window)",
           },
           failure_reason: {
             type: "string",

@@ -150,25 +150,34 @@ export async function POST(
     ? `manual-reply:${auth.workspaceId}:${conversation.id}:${idemHeader}`
     : randomUUID();
 
+  // sentByUserId is null for api-key auth (it's a users.id FK).
+  const userId = auth.userId.startsWith("api-key:") ? undefined : auth.userId;
   const keyReused = await db.transaction(async (tx) => {
+    let previous: { text: string | null; entry: string | null } | undefined;
     if (idemHeader) {
       // Requests sharing a key take turns, so each one sees what the previous one queued.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${replyKey}, 0))`);
       // One statement, one snapshot: a job that finishes meanwhile is in the ledger or still queued.
-      const text = sql`coalesce(payload#>>'{content,text}', payload->>'text')`;
-      const { rows } = await tx.execute(sql`select coalesce(
-        (select ${text} from ${outboundDeliveries} where delivery_key = ${replyKey} and workspace_id = ${auth.workspaceId}),
-        (select ${text} from graphile_worker._private_jobs where key = ${replyKey})
-      ) as text`);
-      const previous = rows[0]?.text;
-      if (previous != null && previous !== parsed.data.text) return true;
+      const { rows } = await tx.execute(sql`
+        select coalesce(payload#>>'{content,text}', payload->>'text') as text, coalesce(payload->>'heldMessageId', payload->>'failedMessageId') as entry, 0 as source
+          from ${outboundDeliveries} where delivery_key = ${replyKey} and workspace_id = ${auth.workspaceId}
+        union all
+        select coalesce(payload#>>'{content,text}', payload->>'text'), payload->>'heldMessageId', 1
+          from graphile_worker._private_jobs where key = ${replyKey}
+        order by source limit 1`);
+      previous = rows[0] as typeof previous;
+      if (previous?.text != null && previous.text !== parsed.data.text) return true;
     }
+    // The reply is in the thread from the start; a repeated request stays on the entry it already has.
+    const heldMessageId = previous ? previous.entry ?? undefined : (await tx.insert(messages).values({
+      conversation_id: conversation.id, direction: "outbound", text: parsed.data.text, status: "pending", sent_by_user_id: userId,
+    }).returning({ id: messages.id }))[0]!.id;
     const manualReplyAt = (conversation.last_message_at ?? new Date(0)).toISOString();
     if (parent) {
       await addJobTx(tx, "outgoing-comment", {
         workspaceId: auth.workspaceId, channelId: conversation.channel_id, contactId: conversation.contact_id, conversationId: conversation.id,
         commentId: parent.platform_comment_id, text: parsed.data.text, manualReplyAt,
-        idempotencyKey: replyKey,
+        idempotencyKey: replyKey, heldMessageId,
       }, { jobKey: idemHeader ? replyKey : undefined });
       return;
     }
@@ -178,13 +187,14 @@ export async function POST(
       contactId: conversation.contact_id,
       recipientPlatformId: contactChannel.platform_sender_id,
       content: { text: parsed.data.text },
-      // sentByUserId is null for api-key auth (it's a users.id FK), but this IS a human reply —
-      // carry that explicitly so the worker's human-agent exemption (consent skip + send-while-paused)
+      // An API-key reply has no user, but this IS a human reply — carry that explicitly so the
+      // worker's human-agent exemption (consent skip + send-while-paused)
       // doesn't silently drop/hold an operator's reply sent via the API (the primary interface).
-      sentByUserId: auth.userId.startsWith("api-key:") ? undefined : auth.userId,
+      sentByUserId: userId,
       isManual: true,
       manualReplyAt,
       idempotencyKey: replyKey,
+      heldMessageId,
     }, { jobKey: idemHeader ? replyKey : undefined });
   });
 

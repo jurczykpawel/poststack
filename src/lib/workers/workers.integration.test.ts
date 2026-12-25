@@ -2626,6 +2626,16 @@ describe("incoming-receipt worker (THREADSYNC1)", () => {
     expect(m!.delivered_at).not.toBeNull();
   });
 
+  it("does not mark a reply that is still being sent as delivered or read", async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.messages).values({ conversation_id: CONV, direction: "outbound", text: "queued", status: "pending" });
+    for (const kind of ["delivered", "read"]) {
+      await w.processIncomingReceipt({ platform: "facebook", pageId: PAGE, userId: PSID, kind, watermark: Date.now() + 60_000 } as never, helpers);
+    }
+    const [m] = await db.select().from(s.messages).where(eq(s.messages.conversation_id, CONV));
+    expect([m!.delivered_at, m!.read_at]).toEqual([null, null]);
+  });
+
   it("does not stamp inbound messages or messages newer than the watermark", async () => {
     if (!TEST_DB) return;
     await db.insert(s.messages).values({ conversation_id: CONV, direction: "inbound", text: "their msg", platform_message_id: "in-r1" });

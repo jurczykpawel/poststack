@@ -227,7 +227,7 @@ it.each(["sent", "failed", "new inbound"])("keeps attention aligned with a publi
     expect(send).toHaveBeenCalledWith(expect.anything(), "delivery-parent", "thanks!");
     expect(await flag()).toBe(outcome !== "sent");
     const sent = await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
-    expect(sent).toHaveLength(outcome === "failed" ? 0 : 1);
+    expect(sent.map((m) => m.status)).toEqual([outcome === "failed" ? "pending" : "sent"]);
   } finally { send.mockRestore(); }
 });
 
@@ -248,18 +248,14 @@ describe("public reply that never goes out", () => {
     expect((await POST(postReq(), ctx)).status).toBe(201);
     return { job: addJobTx.mock.calls[0][2] as object, send: vi.spyOn(YouTubeProvider.prototype, "sendComment").mockReset() };
   }
-  /** The same key sent again runs first as `job`, which re-queues itself on the recorded entry. */
-  const again = async (job: object, attempts: number) => {
-    addJob.mockClear();
-    await run(job, 1);
-    return run(addJob.mock.calls[0][1], attempts);
-  };
+  /** The same key sent again queues the same job: its payload already names the entry. */
+  const again = run;
 
   it.skipIf(!TEST_DB)("stays in the thread as one failed message, then turns into the sent one", async () => {
     const { job, send } = await setup();
     send.mockRejectedValue(secretError());
     for (const n of [1, 2]) await expect(run(job, n)).rejects.toThrow("Comment is gone");
-    expect(await thread()).toHaveLength(0);
+    expect((await thread()).map((m) => m.status)).toEqual(["pending"]);
     await expect(run(job, 3)).rejects.toThrow("Comment is gone");
 
     const [failed, ...rest] = await thread();
@@ -375,7 +371,7 @@ describe("public reply that never goes out", () => {
     const { send } = await setup();
     await channelStatus("needs_reauth");
     await run({ channelId: CH, contactId: CONTACT, conversationId: CONV, workspaceId: WS, commentId: "refused-parent", text: "auto", idempotencyKey: "rule-held" }, 1);
-    expect(await thread()).toHaveLength(0);
+    expect((await thread()).map((m) => [m.status, m.text])).toEqual([["pending", "thanks!"]]);
     send.mockRestore();
   });
 
@@ -383,7 +379,7 @@ describe("public reply that never goes out", () => {
     const { send } = await setup();
     send.mockRejectedValue(secretError());
     await expect(run({ channelId: CH, contactId: CONTACT, conversationId: CONV, workspaceId: WS, commentId: "refused-parent", text: "auto", idempotencyKey: "rule-reply" }, 3)).rejects.toThrow("Comment is gone");
-    expect(await thread()).toHaveLength(0);
+    expect((await thread()).map((m) => [m.status, m.text])).toEqual([["pending", "thanks!"]]);
     send.mockRestore();
   });
 });
@@ -520,5 +516,183 @@ describe.each(["dm", "comment"] as const)("Idempotency-Key reused (%s)", (kind) 
     expect((await send("first")).status).toBe(201);
     expect((await send("second", other)).status).toBe(201);
     expect(await queued()).toEqual(["first", "second"]);
+  });
+});
+
+describe("manual reply — in the thread from the moment it is queued", () => {
+  const helpers = (attempts = 1) => ({ job: { id: "490", attempts, max_attempts: 3 }, logger: { info() {}, error() {}, warn() {} } }) as unknown as import("graphile-worker").JobHelpers;
+  const thread = () => db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV), orderBy: s.messages.created_at });
+  const entries = async () => (await thread()).map((m) => [m.id, m.status]);
+  const keyed = (key: string, text = "thanks!") => {
+    const req = postReq(text);
+    req.headers.set("Idempotency-Key", key);
+    return POST(req, ctx);
+  };
+  const jobs = async () => (await db.execute<{ payload: Record<string, unknown> }>(sql`select payload from graphile_worker._private_jobs order by id`)).rows.map((r) => r.payload);
+  const dropJobs = () => db.execute(sql`truncate table graphile_worker._private_jobs cascade`);
+  type DmJob = import("@/lib/queue/types").OutgoingMessageJob;
+  const deliver = async (payload: unknown, attempts = 1) =>
+    (await import("@/lib/workers/outgoing-message-worker")).processOutgoingMessage(payload as DmJob, helpers(attempts));
+
+  async function facebook() {
+    const { encryptTokens } = await import("@/lib/crypto");
+    const { FacebookProvider } = await import("@/lib/platforms/facebook");
+    await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "test" }) }).where(eq(s.channels.id, CH));
+    return vi.spyOn(FacebookProvider.prototype, "sendMessage").mockReset().mockResolvedValue({ platformMessageId: "dm-out" });
+  }
+  /** Queue into the real graphile tables, so a repeated key meets the job it already queued. */
+  async function realQueue() {
+    const actual = await vi.importActual<typeof import("@/lib/queue/client")>("@/lib/queue/client");
+    addJobTx.mockImplementation((...a: unknown[]) => actual.addJobTx(...(a as Parameters<typeof actual.addJobTx>)));
+    await dropJobs();
+  }
+  afterEach(async () => {
+    addJobTx.mockReset();
+    vi.restoreAllMocks();
+    await dropJobs();
+  });
+
+  it.skipIf(!TEST_DB)("stores a DM reply as pending with its job, then marks that entry sent", async () => {
+    const send = await facebook();
+    expect((await POST(postReq(), ctx)).status).toBe(201);
+    const [entry, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect(entry).toMatchObject({ direction: "outbound", status: "pending", text: "thanks!" });
+    expect(addJobTx.mock.calls[0][2]).toMatchObject({ heldMessageId: entry.id });
+    const [conv] = await db.select().from(s.conversations).where(eq(s.conversations.id, CONV));
+    expect([conv.needs_manual_reply, conv.last_message_preview]).toEqual([true, null]);
+    const listed = await (await GET(new Request(`http://x/api/v1/conversations/${CONV}/messages`, { headers: { authorization: `Bearer ${RAW_KEY}` } }), ctx)).json();
+    expect(listed.data).toEqual([expect.objectContaining({ id: entry.id, status: "pending" })]);
+    await deliver(addJobTx.mock.calls[0][2]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await entries()).toEqual([[entry.id, "sent"]]);
+    expect(await flag()).toBe(false);
+  });
+
+  it.skipIf(!TEST_DB)("stores a public reply as pending with its job", async () => {
+    await db.update(s.channels).set({ platform: "youtube" }).where(eq(s.channels.id, CH));
+    await db.update(s.conversations).set({ platform: "youtube", thread_type: "comment", thread_ref: "video" }).where(eq(s.conversations.id, CONV));
+    await db.insert(s.commentLogs).values({ workspace_id: WS, channel_id: CH, conversation_id: CONV, platform_comment_id: "pending-parent", author_id: "PSID-M", comment_text: "Question" });
+    expect((await POST(postReq(), ctx)).status).toBe(201);
+    const [entry, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect(entry).toMatchObject({ direction: "outbound", status: "pending", text: "thanks!" });
+    expect(addJobTx.mock.calls[0][2]).toMatchObject({ heldMessageId: entry.id });
+  });
+
+  it.skipIf(!TEST_DB)("leaves no entry when the job cannot be queued", async () => {
+    addJobTx.mockRejectedValueOnce(new Error("queue down"));
+    await expect(POST(postReq(), ctx)).rejects.toThrow("queue down");
+    expect(await thread()).toHaveLength(0);
+  });
+
+  it.skipIf(!TEST_DB)("uses one entry for parallel requests with the same key", async () => {
+    await realQueue();
+    const results = await Promise.all(Array.from({ length: 5 }, () => keyed("parallel")));
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+    const [entry, ...rest] = await thread();
+    expect(rest).toHaveLength(0);
+    expect((await jobs()).map((p) => p.heldMessageId)).toEqual([entry.id]);
+  });
+
+  it.skipIf(!TEST_DB)("keeps that entry while the job waits, runs and after it is sent", async () => {
+    await realQueue();
+    const send = await facebook();
+    await keyed("repeat");
+    const [[id]] = await entries();
+    const [first] = await jobs();
+    await keyed("repeat");
+    expect(await entries()).toEqual([[id, "pending"]]);
+    await db.execute(sql`update graphile_worker._private_jobs set locked_at = now(), locked_by = 'w'`);
+    await keyed("repeat");
+    await keyed("repeat");
+    expect(await entries()).toEqual([[id, "pending"]]);
+    expect((await jobs()).map((p) => p.heldMessageId)).toEqual([id, id]);
+    await deliver(first);
+    await dropJobs();
+    await keyed("repeat");
+    expect(await entries()).toEqual([[id, "sent"]]);
+    await deliver((await jobs())[0]);
+    expect(await entries()).toEqual([[id, "sent"]]);
+    expect(send).toHaveBeenCalledTimes(1);
+    const other = await keyed("repeat", "something else");
+    expect(other.status).toBe(422);
+    expect(await entries()).toEqual([[id, "sent"]]);
+  });
+
+  it.skipIf(!TEST_DB)("keeps that entry after a hold", async () => {
+    await realQueue();
+    await facebook();
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+    await keyed("held");
+    const [[id]] = await entries();
+    await deliver((await jobs())[0]);
+    await dropJobs();
+    await keyed("held");
+    expect(await entries()).toEqual([[id, "held"]]);
+    expect((await jobs()).map((p) => p.heldMessageId)).toEqual([id]);
+  });
+
+  it.skipIf(!TEST_DB).each(["disabled", "removed"])("fails that entry when the channel is %s after queueing, and a repeat reuses it", async (gone) => {
+    await realQueue();
+    await keyed("gone");
+    const [[id]] = await entries();
+    await db.update(s.channels).set(gone === "removed" ? { deleted_at: new Date(), status: "disabled", token_encrypted: "" } : { status: "disabled" }).where(eq(s.channels.id, CH));
+    await expect(deliver((await jobs())[0], 3)).rejects.toThrow("disabled");
+    expect(await entries()).toEqual([[id, "failed"]]);
+    await dropJobs();
+    await keyed("gone");
+    expect(await entries()).toEqual([[id, "failed"]]);
+  });
+
+  it.skipIf(!TEST_DB)("stays pending through a retry and fails when the last try breaks before sending", async () => {
+    await facebook();
+    await POST(postReq(), ctx);
+    const [[id]] = await entries();
+    const job = addJobTx.mock.calls[0][2];
+    vi.spyOn(db.query.conversations, "findFirst").mockRejectedValueOnce(new Error("Could not load conversation"));
+    await expect(deliver(job, 1)).rejects.toThrow("Could not load");
+    expect(await entries()).toEqual([[id, "pending"]]);
+    vi.spyOn(db.query.conversations, "findFirst").mockRejectedValueOnce(new Error("Could not load conversation"));
+    await expect(deliver(job, 3)).rejects.toThrow("Could not load");
+    expect((await thread()).map((m) => [m.id, m.status, m.failure_reason])).toEqual([[id, "failed", "Could not load conversation"]]);
+  });
+
+  it.skipIf(!TEST_DB)("shows an interrupted send as Delivery unknown on the same entry", async () => {
+    const send = await facebook();
+    await POST(postReq(), ctx);
+    const [[id]] = await entries();
+    const job = addJobTx.mock.calls[0][2] as DmJob;
+    await db.insert(s.outboundDeliveries).values({ delivery_key: job.idempotencyKey!, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "sending", payload: { ...job, claimJobId: "490" } });
+    await deliver(job, 2);
+    expect(send).not.toHaveBeenCalled();
+    expect(await entries()).toEqual([[id, "pending"]]);
+    const [row] = await db.select().from(s.outboundDeliveries).where(eq(s.outboundDeliveries.delivery_key, job.idempotencyKey!));
+    expect(row.status).toBe("unknown");
+  });
+
+  it.skipIf(!TEST_DB)("finishes an entry whose refusal was recorded just before the worker stopped", async () => {
+    await facebook();
+    await POST(postReq(), ctx);
+    const [[id]] = await entries();
+    const job = addJobTx.mock.calls[0][2] as DmJob;
+    await db.insert(s.outboundDeliveries).values({ delivery_key: job.idempotencyKey!, workspace_id: WS, channel_id: CH, task_name: "outgoing-message", status: "expired", last_error: "Window closed", payload: job });
+    await deliver(job, 2);
+    expect((await thread()).map((m) => [m.id, m.status, m.failure_reason])).toEqual([[id, "failed", "Window closed"]]);
+  });
+
+  it.skipIf(!TEST_DB)("finishes a job queued without an entry as one sent message", async () => {
+    await facebook();
+    await deliver({ channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: "PSID-M", content: { text: "old" }, isManual: true, idempotencyKey: "queued-before" });
+    expect((await thread()).map((m) => [m.status, m.text])).toEqual([["sent", "old"]]);
+  });
+
+  it.skipIf(!TEST_DB)("labels a pending reply as Sending, in chat and email threads", async () => {
+    const { renderMessages } = await import("@/server/routes/dashboard");
+    const item = { kind: "message" as const, id: "m", direction: "outbound" as const, text: "hi", attachments: null, quickReplyPayload: null, postbackPayload: null, createdAt: new Date(), deliveredAt: null, readAt: null, failureReason: null };
+    for (const type of ["dm", "email"] as const) {
+      expect(String(renderMessages([{ ...item, status: "pending" }], type))).toContain("Sending…");
+      expect(String(renderMessages([{ ...item, status: "failed", failureReason: "Nope" }], type))).toContain("Not delivered");
+    }
   });
 });
