@@ -163,3 +163,26 @@ it.each(["youtube", "gmail", "tiktok", "facebook", "instagram"])("keeps %s offli
   expect(await runHealthCheck("ws", "ch")).toBe("needs_reauth");
   expect(markChannelHealthy).not.toHaveBeenCalled();
 });
+
+describe("runHealthCheck — Discord", () => {
+  it.each([200, 404, 429, 503, 0])("checks a webhook on another channel (HTTP %i)", async status => {
+    findFirst.mockResolvedValue({ id: "dc", platform: "discord", platform_id: "123", status: "active",
+      token_encrypted: encryptTokens({ access_token: "223704706495545344/test" }) });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (!status) throw new TypeError("offline");
+      // Discord's Example Incoming Webhook (relevant fields).
+      return status === 200 ? Response.json({ id: "223704706495545344", channel_id: "199737254929760256", name: "test webhook" })
+        : new Response(null, { status });
+    }));
+    try {
+      const reason = status === 200 ? "This webhook now points to a different Discord channel. Connect a webhook for the correct channel."
+        : status === 404 ? "Reconnect Discord with a valid webhook" : null;
+      expect(await runHealthCheck("ws_1", "dc")).toBe(reason ? "needs_reauth" : "active");
+      if (reason) expect(markChannelNeedsReauth).toHaveBeenCalledWith("dc", reason);
+      else expect(markChannelNeedsReauth).not.toHaveBeenCalled();
+      expect(markChannelHealthy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

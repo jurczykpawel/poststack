@@ -20,7 +20,7 @@ import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegr
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
-import { providerReauthReason, providerTokenDead } from "@/lib/channels/health-sweep";
+import { checkProviderHealth } from "@/lib/channels/health-sweep";
 import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/channels/subscription-status";
 import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig-connection";
 import { recordGrantedScopes } from "./granted-scopes";
@@ -576,10 +576,10 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
   const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
   if (ch.status === "paused") return "paused";
   if (["threads", "linkedin", "discord"].includes(ch.platform)) {
-    const dead = await providerTokenDead(ch);
-    if (dead === null) return currentStatus();
-    if (dead) {
-      if (await markChannelNeedsReauth(id, providerReauthReason(ch.platform), undefined, ch.token_encrypted) === false) return currentStatus();
+    const reason = await checkProviderHealth(ch);
+    if (reason === null) return currentStatus();
+    if (reason) {
+      if (await markChannelNeedsReauth(id, reason, undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
   } else if (ch.status !== "active" && !META_HEALTH_PLATFORMS.has(ch.platform)) {

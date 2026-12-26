@@ -14,16 +14,18 @@ import { errorText } from "@/lib/redact";
 /** Health-checked platforms (debug_token-backed). Non-Meta channels (e.g. Telegram) are skipped. */
 const META_PLATFORMS = ["facebook", "instagram"] as const;
 
-export function providerReauthReason(platform: string): string {
+function providerReauthReason(platform: string): string {
   return platform === "discord" ? "Reconnect Discord with a valid webhook"
     : `${getProviderForPlatform(platform).label} access token expired — reconnect required`;
 }
 
-/** True only when the provider confirms the stored token is dead; transient/other errors are inconclusive. */
-export async function providerTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<boolean | null> {
+/** Return a reconnect reason, false for healthy, or null for inconclusive checks. */
+export async function checkProviderHealth(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<string | false | null> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
     const info = await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
+    if (channel.platform === "discord" && info.accountId !== channel.platform_id)
+      return "This webhook now points to a different Discord channel. Connect a webhook for the correct channel.";
     const meta = channel.metadata as Record<string, unknown> | undefined;
     if (channel.platform === "linkedin" && meta?.subKind === "organization" && !meta.memberId) {
       await db.update(channels).set({ metadata: sql`${channels.metadata} || ${JSON.stringify({ memberId: info.accountId })}::jsonb` })
@@ -33,7 +35,7 @@ export async function providerTokenDead(channel: { workspace_id: string; platfor
     }
     return false;
   } catch (err) {
-    return err instanceof TokenInvalidError ? true : null;
+    return err instanceof TokenInvalidError ? providerReauthReason(channel.platform) : null;
   }
 }
 
@@ -89,8 +91,9 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
   });
   for (const channel of activeChannels) {
     checked++;
-    if (await providerTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, providerReauthReason(channel.platform), undefined, channel.token_encrypted).catch(() => {});
+    const reason = await checkProviderHealth(channel);
+    if (reason) {
+      await markChannelNeedsReauth(channel.id, reason, undefined, channel.token_encrypted).catch(() => {});
       flagged++;
     }
   }

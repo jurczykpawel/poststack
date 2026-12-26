@@ -59,14 +59,14 @@ afterAll(async () => {
   if (closeQueue) await closeQueue();
 });
 
-async function channel(platform: "facebook" | "instagram" | "telegram" | "linkedin" | "threads", token: string, status: "active" | "needs_reauth" | "paused" = "active", page = false) {
+async function channel(platform: "facebook" | "instagram" | "telegram" | "discord" | "linkedin" | "threads", token: string, status: "active" | "needs_reauth" | "paused" = "active", page = false) {
   const [row] = await db
     .insert(s.channels)
     .values({
       workspace_id: WS,
       platform,
       metadata: page ? { subKind: "organization" } : {},
-      platform_id: page ? "123" : `pid-${token}`,
+      platform_id: platform === "discord" ? "199737254929760256" : page ? "123" : `pid-${token}`,
       display_name: `ch-${token}`,
       token_encrypted: encryptTokens({ access_token: token }),
       webhook_secret: "sec",
@@ -82,6 +82,32 @@ async function statusOf(id: string) {
 }
 
 describe("sweepChannelHealth (real Postgres)", () => {
+  describe.each(["manual", "sweep"])("Discord %s", mode => {
+    it.each([
+      [200, "199737254929760256", null],
+      [200, "199737254929760257", "This webhook now points to a different Discord channel. Connect a webhook for the correct channel."],
+      [404, null, "Reconnect Discord with a valid webhook"],
+      [503, null, null],
+    ] as const)("HTTP %i, channel %s", async (status, channel_id, reason) => {
+      if (!TEST_DB) return;
+      const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
+      const id = await channel("discord", "223704706495545344/test");
+      vi.mocked(fetch).mockImplementation(async () => status === 200
+        ? Response.json({ id: "223704706495545344", channel_id, name: "test webhook" })
+        : new Response(null, { status }));
+      const expected = reason ? "needs_reauth" : "active";
+      for (let i = 0; i < 2; i++) {
+        if (mode === "manual") expect(await (await import("./service")).runHealthCheck(WS, id)).toBe(expected);
+        else await sweep.sweepChannelHealth();
+        expect(await db.query.channels.findFirst({ where: eq(s.channels.id, id) }))
+          .toMatchObject({ status: expected, needs_reauth_reason: reason });
+      }
+      expect(fetch).toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledTimes(reason ? 1 : 0);
+      if (reason) expect(alert).toHaveBeenCalledWith(expect.objectContaining({ channelId: id, detail: reason }));
+    });
+  });
+
   it.each(["manual", "sweep"])("keeps a reconnected channel active after a late %s 401", async (mode) => {
     if (!TEST_DB) return;
     const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
