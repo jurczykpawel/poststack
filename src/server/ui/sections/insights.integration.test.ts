@@ -279,7 +279,8 @@ describe("insights states", () => {
   });
 
   it("offers supported channels for a Facebook link", async () => {
-    const hint = "Statistics are available for Instagram and YouTube.";
+    // TikTok is listed because this file gives it a connector.
+    const hint = "Statistics are available for Instagram, TikTok, and YouTube.";
     expect((await page("/insights?brand=alpha")).text).not.toContain(hint);
     const id = randomUUID();
     await db.insert(s.channels).values({ id, workspace_id: WS, platform: "facebook", platform_id: id, display_name: "Page", token_encrypted: (await import("@/lib/crypto")).encryptTokens({ access_token: "test-page" }), webhook_secret: "unused" });
