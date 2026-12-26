@@ -42,7 +42,7 @@ export async function pollEmailChannel(channelId: string): Promise<{ ingested: n
   const provider = getProvider(ch.platform) as EmailProvider;
   // Refresh the token on-demand if near expiry so the poll never hits the API with a dead token
   // (Gmail's access token lives ~1h; the hourly scan + send-path refresh otherwise leave a window).
-  const { tokens } = await refreshIfNearExpiry(ch.id, provider, decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id])).catch(async (err) => {
+  const { tokens } = await refreshIfNearExpiry(ch, provider, decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id])).catch(async (err) => {
     if (err instanceof TokenInvalidError) await markChannelNeedsReauth(ch.id, err.message, undefined, ch.token_encrypted);
     throw err;
   });

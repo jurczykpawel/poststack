@@ -68,20 +68,24 @@ describe("A7: token-refresh persist preserves non-credential blob fields", () =>
   });
 });
 
-it("identifies the exact stored token used for a send after inline refresh", async () => {
+it.each([false, true])("uses the stored token after inline refresh (reconnected=%s)", async (reconnected) => {
   const { db } = await import("@/lib/db");
   const { refreshIfNearExpiry } = await import("./refresh-if-near-expiry");
-  const set = vi.fn((_row: { token_encrypted: string }) => ({ where: async () => {} }));
+  const set = vi.fn((_row: { token_encrypted: string }) => ({ where: () => ({ returning: async () => reconnected ? [] : [{}] }) }));
+  const replacement = encryptTokens({ access_token: "replacement" });
+  const read = vi.spyOn(db.query.channels, "findFirst").mockResolvedValue({ token_encrypted: replacement } as never);
   const update = vi.spyOn(db, "update").mockReturnValue({ set } as never);
   try {
-    const result = await refreshIfNearExpiry("ch", {
+    const result = await refreshIfNearExpiry({ id: "ch", workspace_id: "ws", token_encrypted: encryptTokens({ access_token: "old" }) }, {
       requiresTokenRefresh: () => true, refreshBufferSeconds: () => 60,
       refreshToken: async () => ({ access_token: "new" }),
     } as unknown as Parameters<typeof refreshIfNearExpiry>[1], { access_token: "old", expires_at: 1 });
     const stored = set.mock.calls[0]![0].token_encrypted;
     expect(decryptTokens(stored).access_token).toBe("new");
-    expect(result.tokenEncrypted).toBe(stored);
+    expect(result.tokens.access_token).toBe(reconnected ? "replacement" : "new");
+    expect(result.tokenEncrypted).toBe(reconnected ? replacement : stored);
   } finally {
+    read.mockRestore();
     update.mockRestore();
   }
 });

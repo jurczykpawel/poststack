@@ -31,7 +31,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 afterAll(async () => { await db.delete(s.workspaces).where(eq(s.workspaces.id, WS)); });
-async function seed(platform: "tiktok" | "linkedin" | "twitter" | "threads", seconds = -3600, refreshToken: string | undefined = "RT") {
+async function seed(platform: "instagram" | "tiktok" | "linkedin" | "twitter" | "threads", seconds = -3600, refreshToken: string | undefined = "RT") {
   const expiresAt = Math.floor(Date.now() / 1000) + seconds;
   const [ch] = await db.insert(s.channels).values({
     workspace_id: WS, platform, platform_id: `g9-${platform}`, connection_mode: "oauth", status: "active",
@@ -133,7 +133,7 @@ describe("publisher token lifecycle", () => {
       const { refreshIfNearExpiry } = await import("@/lib/channels/refresh-if-near-expiry");
       const { getTokenRefreshProvider } = await import("@/lib/channels/refresh-provider");
       const provider = getTokenRefreshProvider("tiktok") as Parameters<typeof refreshIfNearExpiry>[1];
-      expect((await refreshIfNearExpiry(ch.id, provider, crypto.decryptTokens(ch.token_encrypted))).refreshed).toBe(true);
+      expect((await refreshIfNearExpiry(ch, provider, crypto.decryptTokens(ch.token_encrypted))).refreshed).toBe(true);
     }
     expect((await read(ch.id))!.needs_reauth_at).toBeNull();
   });
@@ -148,4 +148,24 @@ describe("publisher token lifecycle", () => {
     await scan();
     expect(addJob.mock.calls.some((args) => args[1].channelId === ch.id)).toBe(false);
   });
+});
+
+it("keeps Instagram messaging credentials and their surfaced expiry together during inline refresh", async () => {
+  const ch = await seed("instagram");
+  const { refreshIfNearExpiry } = await import("@/lib/channels/refresh-if-near-expiry");
+  const { getProvider } = await import("@/lib/platforms/registry");
+  const provider = getProvider("instagram");
+  const tokens = crypto.decryptTokens(ch.token_encrypted);
+  const updated = { ...tokens, messaging_token: "new", messaging_token_expires_at: 2000000000 };
+  const encrypted = crypto.encryptTokens(updated);
+  const spy = vi.spyOn(provider, "refreshToken").mockImplementationOnce(async () => {
+    await db.update(s.channels).set({ token_encrypted: encrypted, messaging_token_expires_at: new Date(2000000000000) }).where(eq(s.channels.id, ch.id));
+    return { ...tokens, user_access_token: "late" };
+  });
+  try {
+    expect((await refreshIfNearExpiry(ch, provider, tokens)).tokens).toEqual(updated);
+    expect(await read(ch.id)).toMatchObject({ token_encrypted: encrypted, messaging_token_expires_at: new Date(2000000000000) });
+  } finally {
+    spy.mockRestore();
+  }
 });

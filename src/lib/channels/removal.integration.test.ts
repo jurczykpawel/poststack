@@ -155,7 +155,7 @@ describe("channel removal", () => {
       const provider = (await import("@/lib/platforms/registry")).getProvider("instagram");
       vi.spyOn(provider, "requiresTokenRefresh").mockReturnValue(true);
       vi.spyOn(provider, "refreshToken").mockImplementation(refreshToken);
-      await (await import("./refresh-if-near-expiry")).refreshIfNearExpiry(own.id, provider, { access_token: "old", expires_at: 1 });
+      await (await import("./refresh-if-near-expiry")).refreshIfNearExpiry(own, provider, { access_token: "old", expires_at: 1 });
     }
     await expectRemoved(own.id);
   });

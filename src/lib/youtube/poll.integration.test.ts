@@ -253,7 +253,7 @@ describe("freshYouTubeAccessToken", () => {
       if (String(input).includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "fresh", expires_in: 3600 });
       return new Response("nf", { status: 404 });
     }) as typeof fetch;
-    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { id: true, token_encrypted: true } });
+    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { id: true, workspace_id: true, token_encrypted: true } });
     const token = await poll.freshYouTubeAccessToken(ch!);
     expect(token).toBe("fresh");
   });
@@ -511,4 +511,18 @@ it("ingests comments when only the direct YouTube app accepts the token", async 
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([false, true])("reads comments with the token connected during refresh (denied=%s)", async (denied) => {
+  if (!TEST_DB) return;
+  const replacement = encryptTokens({ access_token: "replacement" });
+  await db.update(s.channels).set({ username: "known", token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+  globalThis.fetch = vi.fn(async () => {
+    await db.update(s.channels).set({ token_encrypted: replacement }).where(eq(s.channels.id, CH));
+    return denied ? Response.json({ error: "invalid_grant" }, { status: 400 }) : Response.json({ access_token: "late", expires_in: 3600 });
+  }) as typeof fetch;
+  const request = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ items: [] }));
+  await poll.pollYouTubeChannel(CH, { fetchImpl: request as typeof fetch });
+  expect(new Headers(request.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe("Bearer replacement");
+  expect(await db.query.channels.findFirst({ where: eq(s.channels.id, CH) })).toMatchObject({ status: "active", token_encrypted: replacement });
 });

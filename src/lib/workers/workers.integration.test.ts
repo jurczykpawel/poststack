@@ -1741,6 +1741,21 @@ describe("outbound delivery state machine", () => {
     alerts.mockRestore();
   });
 
+  it("sends with the token connected during inline refresh", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+    provider.requiresTokenRefresh.mockReturnValue(true);
+    decryptTokens.mockReturnValueOnce({ access_token: "old", expires_at: 1 } as { access_token: string })
+      .mockReturnValueOnce({ access_token: "replacement" });
+    provider.refreshToken.mockImplementationOnce(async () => {
+      await db.update(s.channels).set({ token_encrypted: "replacement" }).where(eq(s.channels.id, CH));
+      return { access_token: "late" };
+    });
+    await reply("reconnect", "one");
+    expect(provider.sendMessage.mock.calls[0]).toContainEqual({ access_token: "replacement" });
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.token_encrypted).toBe("replacement");
+  });
+
   it.each(["replacement", "refresh", "current"])("handles a rejected message token after %s", async (mode) => {
     if (!TEST_DB) return;
     await useRealReauth();

@@ -3,7 +3,8 @@ import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
 import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
-import { encryptTokens, decryptTokens } from "@/lib/crypto";
+import { refreshStoredTokens } from "@/lib/channels/refresh-if-near-expiry";
+import { decryptTokens } from "@/lib/crypto";
 import { truncateCodePoints } from "@/lib/text";
 import { resolveContactConversation } from "@/lib/workers/resolve-contact";
 import { evaluateRules } from "@/lib/rules/executor";
@@ -64,7 +65,7 @@ type YtChannel = {
  * one is within 2 min of expiry. Exported so the reply path can mint a fresh token at send time too —
  * Google access tokens live ~1h, far shorter than the poll/reply cadence.
  */
-export async function freshYouTubeAccessToken(channel: { id: string; token_encrypted: string; workspace_id?: string; platform?: string; platform_id?: string }): Promise<string> {
+export async function freshYouTubeAccessToken(channel: { id: string; token_encrypted: string; workspace_id: string; platform?: string; platform_id?: string }): Promise<string> {
   const tokens = decryptTokens(channel.token_encrypted, channel.workspace_id && channel.platform && channel.platform_id ? [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id] : undefined);
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = typeof tokens.expires_at === "number" ? tokens.expires_at : 0;
@@ -72,14 +73,12 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
 
   const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
   if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel", true);
-  const { accessToken, expiresAt: newExp } = await refreshYouTubeAccessToken(refreshToken);
-  const encrypted = encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp });
-  await db
-    .update(channels)
-    .set({ token_encrypted: encrypted, token_expires_at: new Date(newExp * 1000), needs_reauth_at: null })
-    .where(and(eq(channels.id, channel.id), isNull(channels.deleted_at)));
-  channel.token_encrypted = encrypted; // Match a subsequent 401 against this write.
-  return accessToken;
+  const result = await refreshStoredTokens(channel, async () => {
+    const { accessToken, expiresAt } = await refreshYouTubeAccessToken(refreshToken);
+    return { ...tokens, access_token: accessToken, expires_at: expiresAt };
+  });
+  channel.token_encrypted = result.tokenEncrypted;
+  return result.tokens.access_token;
 }
 
 /** Titles of the videos under these comments: those already stored for the channel, the rest from
