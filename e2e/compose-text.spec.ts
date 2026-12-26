@@ -5,6 +5,7 @@ import { watchConsole } from "./helpers";
 
 // Nothing is published: the publish button is never clicked and both direct requests are refused.
 test("Compose allows a text-only Telegram post and blocks channels without text posts", async ({ page }) => {
+  await page.route("https://example.com/file", route => route.fulfill({ status: 200, contentType: "video/mp4", body: "" }));
   const { errors } = watchConsole(page);
   const client = new Client({ connectionString: E2E_DATABASE_URL });
   await client.connect();
