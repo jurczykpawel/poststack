@@ -72,7 +72,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const helpers = { logger: { info() {}, error() {} } } as unknown as JobHelpers;
 
-async function scenario(channelStatus: "active" | "needs_reauth" | "disabled" = "active") {
+async function scenario(channelStatus: "active" | "paused" | "needs_reauth" | "disabled" = "active") {
   const [c] = await db
     .insert(schema.channels)
     .values({
@@ -203,6 +203,41 @@ function firstCommentCall(spy: ReturnType<typeof vi.fn>) {
 }
 
 describe("publish worker (AUD27)", () => {
+  it.each(["paused", "needs_reauth", "disabled", "removed"] as const)("does not resend after recovering a %s channel", async (state) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await scenario(state === "removed" ? "disabled" : state);
+    const channel = eq(schema.channels.id, channelId);
+    if (state === "removed") await db.update(schema.channels).set({ deleted_at: new Date() }).where(channel);
+    await db.update(schema.deliveries).set({ status: "sending" }).where(eq(schema.deliveries.id, postId));
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "unexpected" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("unknown");
+      await db.update(schema.channels).set({ status: "active", deleted_at: null }).where(channel);
+      await drainChannel(channelId);
+      expect(await status(postId)).toBe("unknown");
+      await processPublish({ postId }, helpers);
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it.each(["scheduled", "youtube"] as const)("holds a paused channel's %s post", async (kind) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await scenario("paused");
+    if (kind === "youtube") {
+      const session = (await import("@/lib/crypto")).encryptString("https://www.googleapis.com/upload/youtube/v3/videos?upload_id=example");
+      await db.update(schema.channels).set({ platform: "youtube" }).where(eq(schema.channels.id, channelId));
+      await db.update(schema.deliveries).set({
+        status: "sending",
+        payload: sql`${schema.deliveries.payload} || ${JSON.stringify({ _youtubeUploadSession: session })}::jsonb`,
+      }).where(eq(schema.deliveries.id, postId));
+    }
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("held");
+  });
+
   it("a post whose channel was removed before publishing shows failed too", async () => {
     if (!TEST_DB) return;
     const { channelId, postId } = await scenario();

@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
+- If a channel becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.
 - Reconnecting a channel now keeps it connected even if an earlier token check or refresh finishes later.
 - Compose hides media inputs for text posts and wraps long words in every channel preview.
 - Canceled posts stay canceled when a channel goes offline during publishing.
@@ -741,7 +742,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The `BRAND_NAME` environment variable alone no longer renames the instance; rebranding is now the Business-tier instance branding setting (Settings → Integrations → Instance branding).
 
 ### Fixed
-
 - Show recent outgoing webhook delivery outcomes, HTTP codes, attempts and retry schedules in the dashboard and cursor-paginated API.
 - Keep approval quotes and API source identifiers tied to the inbound message or comment that created each draft.
 - Use the instance favicon on the API documentation page.

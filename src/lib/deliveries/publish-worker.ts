@@ -280,12 +280,17 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   const channel = await db.query.channels.findFirst({
     where: and(eq(channels.id, post.channel_id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
   });
-  if (!channel || !can(channel, "publish")) {
-    await failDelivery(postId, ws, "channel or provider unavailable", post.status);
-    return;
-  }
-
   const encryptedSession = (post.payload as Record<string, unknown>)._youtubeUploadSession;
+  function channelUnavailable(blocked?: { id: string; platform: string; status: string }) {
+    if (post.status === "sending" && typeof encryptedSession !== "string") {
+      return markUnknown(postId, ws, "The channel is unavailable. Check the platform to see whether this post was published.");
+    }
+    return blocked
+      ? holdForChannel(postId, ws, post.status, blocked)
+      : failDelivery(postId, ws, "channel or provider unavailable", post.status);
+  }
+  if (!channel || !can(channel, "publish")) return channelUnavailable();
+
   const uploadSession = channel.platform === "youtube" && typeof encryptedSession === "string" ? decryptString(encryptedSession, [`ws:${ws}`, "deliveries.payload._youtubeUploadSession", post.id]) : undefined;
 
   // A persisted publish handle is polled only; never initialize another upload.
@@ -323,10 +328,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   }
 
   // Channel down (needs_reauth / paused / disabled) -> park as held (AUD28).
-  if (channel.status !== "active") {
-    await holdForChannel(postId, ws, post.status, channel);
-    return;
-  }
+  if (channel.status !== "active") return channelUnavailable(channel);
 
   // Waiting for media happens before claiming a send or consuming a publish attempt.
   if (post.status === "scheduled") {
@@ -371,8 +373,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
       where: and(eq(channels.id, channel.id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
     });
     if (!fresh || fresh.status !== "active") {
-      await holdForChannel(postId, ws, post.status, fresh ?? { ...channel, status: "removed" });
-      return;
+      return channelUnavailable(fresh ?? { ...channel, status: "removed" });
     }
     channel.token_encrypted = fresh.token_encrypted; // use the refreshed token below
   }

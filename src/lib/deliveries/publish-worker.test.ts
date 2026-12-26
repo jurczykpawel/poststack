@@ -7,14 +7,15 @@ import { emitPostEvent } from "./post-events";
 vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/notifications/alert", () => ({ dispatchAlert: vi.fn(async () => {}) }));
 vi.mock("./post-events", () => ({ emitPostEvent: vi.fn(async () => {}) }));
+const delivery = vi.hoisted(() => ({ status: "scheduled", set: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   db: {
     query: {
-      deliveries: { findFirst: async () => ({ id: "p", workspace_id: "w", channel_id: "c", status: "scheduled", scheduled_at: new Date(0), payload: {} }) },
+      deliveries: { findFirst: async () => ({ id: "p", workspace_id: "w", channel_id: "c", status: delivery.status, scheduled_at: new Date(0), payload: {} }) },
       channels: { findFirst: async () => ({ id: "c", platform: "tiktok", status: "disabled" }) },
       posts: { findFirst: async () => undefined },
     },
-    update: () => ({ set: () => ({ where: () => ({ returning: async () => [] }) }) }),
+    update: () => ({ set: (values: unknown) => { delivery.set(values); return { where: () => ({ returning: async () => [] }) }; } }),
   },
 }));
 
@@ -22,4 +23,15 @@ it("skips hold notifications when the delivery update affects no rows", async ()
   await processPublish({ postId: "p" }, {} as JobHelpers);
   expect(dispatchAlert).not.toHaveBeenCalled();
   expect(emitPostEvent).not.toHaveBeenCalled();
+});
+
+it("requests manual verification for an uncertain send and skips events if canceled concurrently", async () => {
+  delivery.status = "sending";
+  try {
+    await processPublish({ postId: "p" }, {} as JobHelpers);
+    expect(delivery.set).toHaveBeenLastCalledWith(expect.objectContaining({ status: "unknown" }));
+    expect(emitPostEvent).not.toHaveBeenCalled();
+  } finally {
+    delivery.status = "scheduled";
+  }
 });
