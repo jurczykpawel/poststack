@@ -16,6 +16,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
 
 ### Fixed
+- If an automatic Story loses access to your account, you’ll get one alert asking you to reconnect the channel.
+- Retrying a message after a channel error no longer sends a second copy if another attempt already delivered it.
 - Reconnecting a channel now puts held posts back on the schedule. Overdue posts publish immediately. When a Meta token or OAuth login covers multiple accounts, other paused or disabled channels stay that way until you select Resume or Enable. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
 - Pressing Enter after an account switch closes the warning and keeps your draft. Reaction details now say when names were removed. Insights explains which platforms support statistics, and removing a channel tells you what happens to past statistics.
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.

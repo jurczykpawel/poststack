@@ -3,6 +3,7 @@ import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError, noteSendError, deliveryErrorText } from "@/lib/platforms/errors";
+import { TokenInvalidError as PublishingTokenInvalidError } from "@/lib/providers/errors";
 import { drainIfActive } from "@/lib/channels/drain";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -228,6 +229,8 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
   const contactId = typeof payload.contactId === "string" ? payload.contactId : null;
   const approvalId = approvalIdFromDelivery(deliveryKey);
 
+  const ownSend = and(eq(outboundDeliveries.status, "sending"), sql`${outboundDeliveries.payload}->>'claimJobId' = ${helpers.job?.id ?? null}`);
+
   // Park the send durably: record the FULL typed payload + original task on the ledger so a
   // drain can re-dispatch the exact operation later, and run the worker's local park
   // (e.g. an inbox `held` row). The stored payload pins `idempotencyKey` to this delivery key
@@ -242,8 +245,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
         contact_id: contactId, task_name: taskName, attempts: 1,
       }).onConflictDoUpdate({
         target: outboundDeliveries.delivery_key, set: { ...state, updated_at: new Date() },
-        setWhere: or(inArray(outboundDeliveries.status, [...REATTEMPTABLE]),
-          and(eq(outboundDeliveries.status, "sending"), sql`${outboundDeliveries.payload}->>'claimJobId' = ${helpers.job?.id ?? null}`)),
+        setWhere: or(inArray(outboundDeliveries.status, [...REATTEMPTABLE]), ownSend),
       }).returning({ id: outboundDeliveries.id });
       if (!row) return false;
       const held = await onHeld?.(tx);
@@ -259,7 +261,8 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
     });
     if (rejectedToken !== undefined) await markChannelNeedsReauth(channelId, lastError!, undefined, rejectedToken);
     // The send is parked awaiting a drain — surface it (throttled per channel).
-    if (parked && !await drainIfActive(channelId, workspaceId)) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    // A rejected Story token already triggers the channel reconnect alert.
+    if (parked && !await drainIfActive(channelId, workspaceId) && !(taskName === "publish-story" && rejectedToken !== undefined)) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
     return parked;
   };
 
@@ -328,13 +331,13 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
 
   const finalAttempt = helpers.job?.attempts >= helpers.job?.max_attempts;
   /** False when the send was given up as unclear meanwhile: only a definite refusal may overrule that. */
-  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt): Promise<boolean> => {
+  const recordFailure = async (detail: string, outcome: "failed" | "expired" = "failed", terminal = finalAttempt, guard?: SQL): Promise<boolean> => {
     const status = approvalId && !terminal ? "pending" : outcome;
-    const scope = and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id));
+    const scope = and(eq(outboundDeliveries.delivery_key, deliveryKey), eq(outboundDeliveries.workspace_id, channel.workspace_id), guard);
     if (approvalId && terminal) {
       return db.transaction(async (tx) => {
         const [row] = await tx.select({ status: outboundDeliveries.status }).from(outboundDeliveries).where(scope).for("update");
-        if (row?.status === "unknown" && outcome === "failed") return false;
+        if ((guard && !row) || (row?.status === "unknown" && outcome === "failed")) return false;
         const nextPayload = await recordApprovalFailure(tx, {
           approvalId, workspaceId: channel.workspace_id, channelId, payload, reason: detail, dmConversationId: args.dmConversationId,
         });
@@ -416,7 +419,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
       helpers.logger.info(`delivery ${deliveryKey} marked unknown after an interrupted send`);
       return "skipped_unknown";
     }
-    if (e instanceof TokenInvalidError) {
+    if (e instanceof TokenInvalidError || e instanceof PublishingTokenInvalidError) {
       // Dead token — park (held) and open the breaker. Not retried from here. But the row is
       // currently committed `sending`; if the park/flag bookkeeping itself fails, demote it to
       // `failed` (reattemptable) and rethrow so the retry re-sends — otherwise the retry would
@@ -424,7 +427,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
       try {
         await markHeld(channel.workspace_id, e.message, channel.token_encrypted);
       } catch (markErr) {
-        await recordFailure(e.message);
+        await recordFailure(e.message, "failed", finalAttempt, or(ownSend, eq(outboundDeliveries.status, "held")));
         throw markErr;
       }
       helpers.logger.info(`channel ${channelId} token invalid on ${taskName} — held`);

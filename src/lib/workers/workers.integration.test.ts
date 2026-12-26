@@ -2608,6 +2608,34 @@ describe("alert triggers (real Postgres)", () => {
   const reply = (key: string) => ({ channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: key }) as never;
   const APPROVED = "approval:eeeeeeee-0000-4000-8000-0000000000a3";
 
+  describe.each(["ordinary", APPROVED])("parking failure for %s", (key) => {
+    it.each(["sent", "sending", "held"] as const)("respects the current %s row", async (state) => {
+      if (!TEST_DB) return;
+      const { runDelivery } = await import("./delivery");
+      const where = and(eq(s.outboundDeliveries.workspace_id, WS), eq(s.outboundDeliveries.delivery_key, key));
+      const read = () => db.query.outboundDeliveries.findFirst({ where });
+      const send = vi.fn(async () => ({ platformMessageId: "ok" }))
+        .mockRejectedValueOnce(new TokenInvalidError("dead"));
+      const run = (attempt: number) => runDelivery({
+        deliveryKey: key, channelId: CH, taskName: "outgoing-message", payload: { contactId: CONTACT },
+        helpers: tryNo(attempt), send, onSent: async () => {},
+      });
+      health.markChannelNeedsReauth.mockImplementationOnce(async () => {
+        expect((await read())?.status).toBe("held");
+        if (state !== "held") await db.update(s.outboundDeliveries)
+          .set({ status: state, payload: { claimJobId: "other" } }).where(where);
+        throw new Error("database down");
+      });
+      await expect(run(state === "held" ? 1 : 3)).rejects.toThrow("database down");
+      if (state !== "held") expect(await read()).toMatchObject({ status: state, payload: { claimJobId: "other" } });
+      if (state === "sending") return;
+      await run(2);
+      await run(3);
+      expect(send).toHaveBeenCalledTimes(state === "held" ? 2 : 1);
+      expect((await read())?.status).toBe("sent");
+    });
+  });
+
   it.each([["a reply", "retried"], ["an approved draft", APPROVED]])("raises no alert when %s goes out on a later try", async (_what, key) => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new Error("network blip"));
