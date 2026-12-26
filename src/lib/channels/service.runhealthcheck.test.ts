@@ -6,12 +6,13 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 // refresh worker. So: SKIP inspectMetaToken, markChannelHealthy, run the reconcile auto-config, and
 // return "active". FB-only / dual channels (real access_token) keep validating via inspectMetaToken.
 
+const findMany = vi.fn();
 const findFirst = vi.fn();
 vi.mock("@/lib/db", () => ({
-  db: { query: { channels: { findFirst: (arg: unknown) => findFirst(arg) } } },
+  db: { query: { channels: { findMany, findFirst: (arg: unknown) => findFirst(arg) } } },
 }));
 
-const inspectMetaToken = vi.fn(async (_tok: string) => null);
+const inspectMetaToken = vi.fn(async (_tok: string): Promise<{ isValid: boolean } | null> => null);
 class MetaTokenError extends Error {
   constructor(message: string) {
     super(message);
@@ -185,6 +186,38 @@ describe("runHealthCheck — Discord", () => {
       expect(markChannelHealthy).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe.each(["manual", "sweep"])("%s messaging token recovery", mode => {
+  it.each([
+    ["instagram", "IGQW", 400, false],
+    ["instagram", "IGQW", 503, false],
+    ["instagram", "IGQW", 200, true],
+    ["instagram", "", 0, true],
+    ["facebook", "IGQW", 0, true],
+  ] as const)("%s token '%s' HTTP %i", async (platform, messaging_token, status, recovered) => {
+    const row = { id: "ch", platform, status: "needs_reauth",
+      token_encrypted: encryptTokens({ access_token: "page", messaging_token }) };
+    findFirst.mockResolvedValue(row);
+    markChannelHealthy.mockReset().mockImplementationOnce(async () => { row.status = "active"; });
+    findMany.mockReset().mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+    inspectMetaToken.mockResolvedValue({ isValid: true });
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      status === 200 ? Response.json({ user_id: "123" }) : new Response(null, { status: status || 500 }));
+    try {
+      if (mode === "manual") {
+        expect(await runHealthCheck("ws", row.id)).toBe(recovered ? "active" : "needs_reauth");
+      } else {
+        const { sweepChannelHealth } = await import("./health-sweep");
+        expect((await sweepChannelHealth()).recovered).toBe(Number(recovered));
+      }
+      expect(markChannelHealthy).toHaveBeenCalledTimes(Number(recovered));
+      expect(markChannelNeedsReauth).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(status ? 1 : 0);
+    } finally {
+      request.mockRestore();
     }
   });
 });

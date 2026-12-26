@@ -1,3 +1,4 @@
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
@@ -61,14 +62,14 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
   let recovered = 0;
   for (const channel of rows) {
     try {
-      const token = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]).access_token;
+      const { access_token: token, messaging_token } = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
       if (!token) continue;
       const info = await inspectMetaToken(token); // throws MetaTokenError on confirmed-bad; null = transient
       await recordGrantedScopes(channel.id, info?.scopes, channel.workspace_id, channel.token_encrypted).catch(() => {});
       checked++;
       // Recover ONLY on a positive confirmation (info truthy = valid AND belongs to this app). A null
       // (inconclusive) result never flips a needs_reauth channel back — that would flap on a Meta hiccup.
-      if (info && channel.status === "needs_reauth") {
+      if (info?.isValid && channel.status === "needs_reauth" && await messagingTokenAllowsRecovery(channel, messaging_token)) {
         await markChannelHealthy(channel.id, undefined, undefined, channel.token_encrypted).catch(() => {});
         recovered++;
       }

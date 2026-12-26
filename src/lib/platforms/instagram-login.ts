@@ -149,3 +149,18 @@ export async function exchangeInstagramLoginCode(code: string, redirectUri: stri
     expiresAt,
   };
 }
+
+/** Only a confirmed profile can clear a messaging failure. Never propagate provider errors or tokens. */
+export async function messagingTokenAllowsRecovery(channel: { platform: string; status: string }, token: unknown) {
+  if (channel.platform !== "instagram" || channel.status !== "needs_reauth" || !token) return true;
+  if (typeof token !== "string") return false;
+  try {
+    const response = await fetch(`${IG_GRAPH_BASE}/me?fields=user_id,username`, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "error", signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok && Boolean(unwrap(await response.json()).user_id);
+  } catch {
+    return false;
+  }
+}

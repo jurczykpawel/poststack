@@ -1,3 +1,4 @@
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 // Workspace-scoped channel read/aggregation + mutation service for the unified Channels admin
 // section (UNIFY1 Phase 3 Task 1). This is the ONE read/aggregation layer the channels UI calls;
 // it WRAPS the existing trunk primitives (upsert, drain, health, rate-limit, providers) rather than
@@ -596,6 +597,7 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
     // Instagram Login alone has no Facebook token to inspect.
     const info = token ? await inspectMetaToken(token) : null;
     if (!info?.isValid && ch.status !== "active") return currentStatus();
+    if (!await messagingTokenAllowsRecovery(ch, blob.messaging_token)) return currentStatus();
     if (token) await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
     if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
     // WEBHOOKSUB1: keep the inbound subscription auto-configured to the complete field set on every

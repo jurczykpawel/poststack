@@ -13,7 +13,7 @@ vi.mock("@/lib/queue/client", () => ({
 const refreshToken = vi.fn(async () => ({ access_token: "new", expires_at: Math.floor(Date.now() / 1000) + 5_000_000 }));
 vi.mock("@/lib/platforms/registry", async (original) => {
   const real = await original<typeof import("@/lib/platforms/registry")>();
-  return { getProvider: (platform: "facebook" | "youtube" | "gmail") => platform !== "facebook" ? real.getProvider(platform) : ({
+  return { getProvider: (platform: "facebook" | "instagram" | "youtube" | "gmail") => platform !== "facebook" && platform !== "instagram" ? real.getProvider(platform) : ({
     requiresTokenRefresh: () => true,
     refreshToken,
     refreshBufferSeconds: () => 0,
@@ -75,6 +75,26 @@ const storedToken = async () => {
 // commit together. Otherwise a crash/failure between them leaves the new token persisted but the
 // channel stuck needs_reauth with no drain — held messages strand behind a "recovered" token.
 describe("token refresh is atomic with the health flip", () => {
+  it("saves the page token without draining when Instagram rejects messaging", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({
+      platform: "instagram", needs_reauth_reason: "messaging_token_expired",
+      token_encrypted: crypto.encryptTokens({ access_token: "old", messaging_token: "IGQW" }),
+    }).where(eq(s.channels.id, CH));
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 400 }));
+    try {
+      await processTokenRefresh({ channelId: CH }, helpers);
+      expect(await storedToken()).toEqual({ access_token: "new", status: "needs_reauth" });
+      expect(await db.query.channels.findFirst({ where: eq(s.channels.id, CH) })).toMatchObject({
+        needs_reauth_at: new Date(0), needs_reauth_reason: "messaging_token_expired",
+      });
+      expect(addJobTx).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it.each([true, false])("keeps a channel disabled during refresh (denied=%s)", async (denied) => {
     if (!TEST_DB) return;
     const { TokenInvalidError } = await import("@/lib/platforms/errors");

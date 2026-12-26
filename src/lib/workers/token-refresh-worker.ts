@@ -1,3 +1,4 @@
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 import type { JobHelpers } from "graphile-worker";
 import type { Platform } from "@/db/schema";
 import type { TokenRefreshJob } from "@/lib/queue/types";
@@ -61,12 +62,12 @@ export async function processTokenRefresh(
     return;
   }
 
-  let refreshedTokens;
+  let refreshedTokens, currentTokens;
   try {
     // Decrypt INSIDE the catch: an undecryptable stored token (corrupt / rotated key) throws
     // TokenInvalidError and is flagged for re-auth here, exactly like a dead token the provider
     // rejects — not left to escape and dead-letter the refresh job per-channel with no flag.
-    const currentTokens = decryptChannelToken(channel.token_encrypted, context);
+    currentTokens = decryptChannelToken(channel.token_encrypted, context);
     refreshedTokens = await provider.refreshToken(currentTokens);
   } catch (err) {
     if (err instanceof TokenInvalidError) {
@@ -87,21 +88,26 @@ export async function processTokenRefresh(
     typeof refreshedTokens.expires_at === "number" && refreshedTokens.expires_at > 0
       ? new Date(refreshedTokens.expires_at * 1000)
       : null;
+  const messagingOk = await messagingTokenAllowsRecovery(channel, currentTokens.messaging_token);
   // Under the row lock: a newer login wins, while a refresh of the channel's other token is kept.
   const saved = await db.transaction(async (tx) => {
     const [row] = await tx
-      .select({ token_encrypted: channels.token_encrypted })
+      .select({ token_encrypted: channels.token_encrypted, status: channels.status })
       .from(channels)
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
       .for("update");
     if (!row || !sameTokens(row.token_encrypted, channel.token_encrypted, ["access_token", "refresh_token", "user_access_token"], context)) return;
     const merged = mergeFbTokenFields(row.token_encrypted, refreshedTokens, context);
     const nextToken = encryptTokens(merged);
+    // A concurrent messaging refresh or new failure needs its own confirmation.
+    const recover = channel.platform !== "instagram" || row.status !== "needs_reauth" ||
+      !merged.messaging_token || (channel.status === "needs_reauth" && messagingOk &&
+        merged.messaging_token === currentTokens.messaging_token);
     await tx
       .update(channels)
-      .set({ token_encrypted: nextToken, token_expires_at: refreshedExpiresAt, needs_reauth_at: null })
+      .set({ token_encrypted: nextToken, token_expires_at: refreshedExpiresAt, needs_reauth_at: recover ? null : undefined })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
-    await markChannelHealthy(channelId, new Date(), tx, nextToken);
+    if (recover) await markChannelHealthy(channelId, new Date(), tx, nextToken);
     return true;
   });
 
