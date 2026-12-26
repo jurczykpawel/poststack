@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -431,6 +431,8 @@ it.each(["paused", "disabled"] as const)("sync and source reconnect refresh a %s
   mockGraph({ igPages: [] });
   const { sourceId } = await svc.connectAccountSource(WS, "MASTER_TOKEN");
   await db.update(s.channels).set({ status }).where(eq(s.channels.workspace_id, WS));
+  const created = () => db.query.events.findMany({ where: and(eq(s.events.workspace_id, WS), eq(s.events.type, "channel.created")) });
+  const before = (await created()).length;
   for (const action of ["sync", "reconnect"]) {
     mockGraph({ igPages: [], fbPages: [{ id: "FB1", name: "Updated", access_token: action }] });
     const result = action === "sync" ? await svc.syncAccountSource(sourceId) : await svc.connectAccountSource(WS, "MASTER_TOKEN");
@@ -440,4 +442,5 @@ it.each(["paused", "disabled"] as const)("sync and source reconnect refresh a %s
     expect(decryptTokens(page!.token_encrypted, [`ws:${WS}`, "channels.token_encrypted", "facebook", "FB1"]).access_token).toBe(action);
     expect((await db.execute(sql`select 1 from graphile_worker.jobs where task_identifier in ('drain-channel', 'resume-channel-enrollments')`)).rows).toHaveLength(0);
   }
+  expect(await created()).toHaveLength(before);
 });

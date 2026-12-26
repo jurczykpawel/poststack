@@ -260,7 +260,7 @@ export async function upsertChannels(
 
       if (!channel) continue;
       const recovered = await recovery.enqueue(channel.id);
-      out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live, displayName: account.displayName });
+      out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live && recovery.status !== "disabled", displayName: account.displayName });
     }
     return out;
   });
