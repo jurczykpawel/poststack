@@ -193,7 +193,7 @@ export async function pollYouTubeChannel(
     accessToken = await freshYouTubeAccessToken(channel);
   } catch (err) {
     if (err instanceof YouTubeApiError && err.reconnectRequired) {
-      await markChannelNeedsReauth(channel.id, "YouTube reconnect required").catch(() => {});
+      await markChannelNeedsReauth(channel.id, "YouTube reconnect required", undefined, channel.token_encrypted).catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
     throw err;
