@@ -444,3 +444,21 @@ it.each(["paused", "disabled"] as const)("sync and source reconnect refresh a %s
   }
   expect(await created()).toHaveLength(before);
 });
+
+it("source sync preserves disabled Instagram messaging credentials", async () => {
+  if (!TEST_DB) return;
+  const { decryptTokens } = await import("@/lib/crypto");
+  const { upsertChannels } = await import("./upsert");
+  mockGraph();
+  const { sourceId } = await svc.connectAccountSource(WS, "MASTER_TOKEN");
+  const expiresAt = new Date(2000000000000);
+  await upsertChannels(WS, "instagram", [{ platformId: "IG1", displayName: "IG", tokens: { access_token: "" } }],
+    { augmentMessagingToken: { token: "dm", expiresAt } });
+  const where = and(eq(s.channels.workspace_id, WS), eq(s.channels.platform, "instagram"));
+  await db.update(s.channels).set({ status: "disabled" }).where(where);
+  expect((await svc.syncAccountSource(sourceId)).connected).toBe(2);
+  const ig = await db.query.channels.findFirst({ where });
+  expect(ig).toMatchObject({ status: "disabled", messaging_token_expires_at: expiresAt });
+  expect(decryptTokens(ig!.token_encrypted, [`ws:${WS}`, "channels.token_encrypted", "instagram", "IG1"]))
+    .toMatchObject({ messaging_token: "dm", messaging_token_expires_at: 2000000000 });
+});

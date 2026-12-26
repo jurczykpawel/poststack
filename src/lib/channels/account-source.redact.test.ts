@@ -97,7 +97,7 @@ it("a managed sync skips a Page owned by another workspace", async () => {
   });
 });
 
-it("a managed sync refreshes a paused Page without activating it", async () => {
+it.each(["managed", "multi-account"])("%s refresh keeps Pages paused", async mode => {
   const { db } = await import("@/lib/db");
   const { upsertChannels } = await import("./upsert");
   const page = { id: "page", workspace_id: "ws-1", status: "paused" };
@@ -109,11 +109,12 @@ it("a managed sync refreshes a paused Page without activating it", async () => {
     insert: () => ({ values: () => ({ onConflictDoUpdate: write }) }),
   } as unknown as Parameters<Parameters<typeof db.transaction>[0]>[0]));
   try {
-    const result = await upsertChannels("ws-1", "facebook", [
-      { platformId: "X", displayName: "Page", tokens: { access_token: "fresh" } },
-    ], { sourceId: "source", connectionMode: "derived" });
+    const ids = mode === "managed" ? ["X"] : ["X", "Y"];
+    const result = await upsertChannels("ws-1", "facebook", ids.map(platformId => ({
+      platformId, displayName: "Page", tokens: { access_token: "fresh" },
+    })), mode === "managed" ? { sourceId: "source", connectionMode: "derived" } : {});
     expect(write.mock.calls[0][0].set.status).toBe("paused");
-    expect(result).toEqual({ savedPlatformIds: ["X"], recoveredChannelIds: [] });
+    expect(result).toEqual({ savedPlatformIds: ids, recoveredChannelIds: [] });
   } finally {
     transaction.mockRestore();
   }

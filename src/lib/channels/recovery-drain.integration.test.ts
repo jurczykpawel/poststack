@@ -163,3 +163,54 @@ describe.each(["facebook", "instagram"] as const)("%s reconnect", (platform) => 
     expect((await db.query.posts.findFirst({ where: eq(s.posts.delivery_id, delivery.id) }))?.status).toBe("scheduled");
   });
 });
+
+vi.mock("@/lib/oauth/callback", () => ({
+  authenticateOAuthCallback: async () => ({ ok: true, auth: { workspaceId: WS } }),
+}));
+vi.mock("./subscribe", () => ({ subscribeChannelWebhooks: vi.fn() }));
+
+it.each([
+  ["manual", "needs_reauth", "paused"],
+  ["manual", "needs_reauth", "disabled"],
+  ["manual", "paused", "paused"],
+  ["oauth", "needs_reauth", "paused"],
+  ["oauth", "needs_reauth", "removed"],
+] as const)("%s reconnect of %s with a second %s Page", async (mode, first, second) => {
+  if (!TEST_DB) return;
+  const registry = await import("@/lib/platforms/registry");
+  const { decryptTokens } = await import("@/lib/crypto");
+  const pages = [account("A"), { ...account("B"), platformId: PAGE + "B" }];
+  await upsert.upsertChannels(WS, "facebook", pages, { connectionMode: "manual_token" });
+  const rows = () => db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS), orderBy: s.channels.platform_id });
+  const [a, b] = await rows();
+  await db.update(s.channels).set({ status: first }).where(eq(s.channels.id, a.id));
+  const now = new Date();
+  await db.update(s.channels).set(second === "removed" ? { status: "disabled", deleted_at: now } : { status: second })
+    .where(eq(s.channels.id, b.id));
+  const [delivery] = await db.insert(s.deliveries).values({
+    workspace_id: WS, channel_id: b.id, format: "text", status: "held", payload: {}, scheduled_at: now, run_at: now,
+  }).returning();
+  await db.insert(s.posts).values({ workspace_id: WS, delivery_id: delivery.id, platform: "facebook", description: "B", status: "held" });
+  const provider = registry.getProvider("facebook");
+  provider.authenticate = provider.connectWithToken = async () => pages.map(p => ({ ...p, tokens: { access_token: p.displayName } }));
+  const stub = vi.spyOn(registry, "getProvider").mockReturnValue(provider);
+  addJobTx.mockClear();
+  try {
+    if (mode === "manual") {
+      await (await import("./service")).reconnectManualToken(WS, a.id, "fresh");
+    } else {
+      const { GET } = await import("@/server/handlers/oauth/facebook/callback/route");
+      expect((await GET(new Request("http://localhost/?code=c&state=s"))).headers.get("location")).toContain("connected=facebook&count=2");
+    }
+  } finally {
+    stub.mockRestore();
+  }
+  const saved = await rows();
+  expect(saved.map(c => c.status)).toEqual(["active", second === "removed" ? "active" : second]);
+  expect(saved[1].deleted_at).toBeNull();
+  expect(saved.map(c => decryptTokens(c.token_encrypted, [`ws:${WS}`, "channels.token_encrypted", "facebook", c.platform_id]).access_token))
+    .toEqual(["A", "B"]);
+  const drains = addJobTx.mock.calls.filter((call: unknown[]) => call[1] === "drain-channel").map((call: unknown[]) => call[2]);
+  expect(drains).toEqual(second === "removed" ? [{ channelId: a.id }, { channelId: b.id }] : [{ channelId: a.id }]);
+  expect((await db.query.posts.findFirst({ where: eq(s.posts.delivery_id, delivery.id) }))?.status).toBe("held");
+});

@@ -46,14 +46,15 @@ const MAX_ACCOUNTS_PER_OAUTH = 50;
 // Under the account advisory lock, include disabled and removed rows in recovery
 // without changing live ownership, token merging or event classification.
 async function lockRecovery(tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  workspaceId: string, platform: Platform, platformId: string, sourceId?: string | null, deferDrain?: boolean) {
-  const [previous] = await tx.select({ status: channels.status, deleted: channels.deleted_at })
+  workspaceId: string, platform: Platform, platformId: string, preserveStatus: boolean, deferDrain?: boolean) {
+  const [previous] = await tx.select({ status: channels.status, deleted: channels.deleted_at, token: channels.token_encrypted })
     .from(channels).where(and(eq(channels.workspace_id, workspaceId), eq(channels.platform, platform),
       eq(channels.platform_id, platformId))).for("update");
-  const status = sourceId && (previous?.status === "paused" || previous?.status === "disabled")
+  const status = preserveStatus && !previous?.deleted && (previous?.status === "paused" || previous?.status === "disabled")
     ? previous.status : "active";
   return {
     status,
+    token: previous?.deleted ? null : previous?.token,
     async enqueue(channelId: string) {
       if (!previous || status !== "active" || (previous.status === "active" && !previous.deleted)) return false;
       if (!deferDrain) await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
@@ -94,6 +95,8 @@ export async function upsertChannels(
     linkedinMemberId?: string;
     grantedScopes?: string[];
     deferDrain?: boolean;
+    reconnectPlatformId?: string;
+    explicitlySelected?: boolean;
     /** Link these channels to a managed connection (account_sources.id). Stamped on derived channels. */
     sourceId?: string | null;
     /** The ~90-day data-access wall inherited from the source (for the badge + expiry cron). */
@@ -171,23 +174,23 @@ export async function upsertChannels(
       // guarantees at most one such row per account, so this is deterministic —
       // unlike matching any row, which could return a stale disabled duplicate and
       // let the upsert re-activate it into a raw unique-constraint violation.
-      // token_encrypted is read so an IG-Login messaging_token attached earlier can be
-      // carried forward (below) instead of being clobbered by this FB-side write.
       const live = await tx.query.channels.findFirst({
         where: and(
           eq(channels.platform, platform),
           eq(channels.platform_id, account.platformId),
           ne(channels.status, "disabled"),
         ),
-        columns: { id: true, status: true, workspace_id: true, token_encrypted: true },
+        columns: { workspace_id: true },
       });
       if (live && live.workspace_id !== workspaceId) {
         if (sourceId) continue;
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
-      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, sourceId, opts.deferDrain);
-      // IGML5 invariant preservation: this FB-side blob carries NO messaging_token. If the live
+      const implicitAccount = META_PLATFORMS.has(platform) && accounts.length > 1 &&
+        !opts.explicitlySelected && account.platformId !== opts.reconnectPlatformId;
+      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, !!sourceId || implicitAccount, opts.deferDrain);
+      // IGML5 invariant preservation: this FB-side blob carries NO messaging_token. If the non-deleted
       // Instagram channel was previously augmented with an IG-Login messaging_token, merge that
       // token (+ its in-blob expiry) FORWARD — never let an FB-only write drop it (which would
       // break "column non-null ⟺ blob has messaging_token", lie in the badge, and silently kill IG
@@ -195,9 +198,9 @@ export async function upsertChannels(
       // New channel / non-instagram / no live messaging_token → unchanged (column stays NULL).
       const tokens = { ...account.tokens };
       let messagingTokenExpiresAt: Date | null = null;
-      if (live && platform === "instagram") {
+      if (recovery.token && platform === "instagram") {
         try {
-          const liveBlob = decryptTokens(live.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", platform, account.platformId]);
+          const liveBlob = decryptTokens(recovery.token, [`ws:${workspaceId}`, "channels.token_encrypted", platform, account.platformId]);
           if (liveBlob.messaging_token) {
             tokens.messaging_token = liveBlob.messaging_token;
             if (liveBlob.messaging_token_expires_at != null) {
@@ -207,7 +210,7 @@ export async function upsertChannels(
             }
           }
         } catch (error) {
-          if (live.token_encrypted.startsWith("ps2.")) throw error;
+          if (recovery.token.startsWith("ps2.")) throw error;
           // Unreadable live blob (shouldn't happen) → write the FB-only tokens rather than fail.
         }
       }
@@ -329,7 +332,7 @@ async function augmentMessagingTokens(
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
-      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, null, deferDrain);
+      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, false, deferDrain);
       if (live) {
         // Merge the messaging token INTO the existing blob — never clobber the FB page token.
         const blob = decryptTokens(live.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", platform, account.platformId]);

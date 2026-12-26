@@ -16,7 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
 
 ### Fixed
-- Reconnecting a channel now puts held posts back on the schedule. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
+- Reconnecting a channel now puts held posts back on the schedule. Overdue posts publish immediately. When a Meta token or OAuth login covers multiple accounts, other paused or disabled channels stay that way until you select Resume or Enable. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - Posts held during a channel interruption now resume if the first recovery attempt fails.
 - If a channel is removed or becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.

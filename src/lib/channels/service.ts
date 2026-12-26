@@ -246,6 +246,7 @@ async function ownChannelOr404(workspaceId: string, id: string): Promise<Channel
 export async function connectManualToken(
   workspaceId: string,
   input: { platform: string; token: string },
+  reconnectPlatformId?: string,
 ): Promise<{ connected: number }> {
   if (input.platform !== "facebook" && input.platform !== "instagram") {
     throw new ApiError("invalid_request", "Manual token connect supports facebook / instagram", 400);
@@ -263,7 +264,7 @@ export async function connectManualToken(
   }
   if (accounts.length === 0) throw new ApiError("invalid_request", "No pages or accounts are accessible with this token", 400);
   await assertChannelsAllowed(workspaceId, input.platform as Platform, accounts);
-  await upsertChannels(workspaceId, input.platform as Platform, accounts, { connectionMode: "manual_token" });
+  await upsertChannels(workspaceId, input.platform as Platform, accounts, { connectionMode: "manual_token", reconnectPlatformId });
   return { connected: accounts.length };
 }
 
@@ -273,7 +274,7 @@ export async function reconnectManualToken(workspaceId: string, id: string, toke
   if (ch.connection_mode !== "manual_token") {
     throw new ApiError("invalid_request", "This channel does not reconnect via a pasted token", 400);
   }
-  await connectManualToken(workspaceId, { platform: ch.platform, token });
+  await connectManualToken(workspaceId, { platform: ch.platform, token }, ch.platform_id);
 }
 
 /** Apply settings or a status change to a channel; shared by the API and the dashboard. */

@@ -68,6 +68,7 @@ export async function connectPicked(platform: string, tokens: TokenSet, auth: Se
   const channelPlatform = platformForConnectId(platform) as Platform;
   await assertChannelsAllowed(auth.workspaceId, channelPlatform, accounts);
   await upsertChannels(auth.workspaceId, channelPlatform, accounts, {
+    explicitlySelected: true,
     grantedScopes: tokens.grantedScopes,
     connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? options[0]!.account.platformId : undefined,
   });
