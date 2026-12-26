@@ -44,12 +44,12 @@ async function pickPage(c: Context, notice?: string): Promise<Response> {
   if (!ctx) return c.redirect("/channels?error=invalid_state", 303);
   const label = platformLabel(ctx.platform);
   let options: PickOption[] = [];
-  let error = notice;
+  // Nothing re-runs a connect attempt or this page, so neither may say that something will.
+  let error = notice?.replace(RETRY_PROMISE, "");
   try {
     options = await listPickOptions(ctx.platform, ctx.tokens);
   } catch (e) {
     if (!(e instanceof ProviderError)) console.error(`[channel-pick] ${ctx.platform} listing failed:`, errorText(e));
-    // Nothing re-runs this page, so it must not say that something will.
     error = e instanceof ProviderError ? e.message.replace(RETRY_PROMISE, "") : "Could not load your accounts from the provider. Try again.";
   }
   const pages = options.filter((o) => o.kind === "page");

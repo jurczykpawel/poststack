@@ -217,7 +217,7 @@ async function alertDeadDelivery({ deliveryKey, channelId }: RunDeliveryArgs, er
   const ledger = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, deliveryKey), columns: { status: true } }).catch(() => undefined);
   if (ledger?.status === "sending" || ledger?.status === "unknown") return;
   const channel = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }).catch(() => undefined);
-  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: deliveryErrorText(error) });
+  await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: deliveryErrorText(error).replace(RETRY_PROMISE, "") });
 }
 
 async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Promise<DeliveryResult> {

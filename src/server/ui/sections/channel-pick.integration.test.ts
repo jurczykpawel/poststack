@@ -199,6 +199,19 @@ describe("LinkedIn Company Pages picker (real Postgres)", () => {
     const body = await (await app.request("/channels/pick/linkedin", { headers: { cookie } })).text();
     expect(body).toContain("LinkedIn is temporarily unavailable (503).");
     expect(body).not.toContain("try again automatically");
+    // Down for the submitted choice only: the list loads again, and the notice still shows.
+    stubLinkedIn();
+    const up = globalThis.fetch;
+    let down = true;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!down || !String(input).includes("/organizationAcls")) return up(input);
+      down = false;
+      return Response.json({}, { status: 503 });
+    }) as typeof fetch;
+    const submitted = await (await pick(cookie, ["person"])).text();
+    expect(submitted).toContain('name="account"');
+    expect(submitted).toContain("LinkedIn is temporarily unavailable (503).");
+    expect(submitted).not.toContain("try again automatically");
   });
 
   it("a plain LinkedIn state never opens the picker (profile connect unchanged)", async () => {

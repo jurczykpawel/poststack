@@ -18,6 +18,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - Compose hides media inputs for text posts and wraps long words in every channel preview.
 - Canceled posts stay canceled when a channel goes offline during publishing.
+- The alert for a message or Story that could not be sent, and the notice after choosing accounts to connect, no longer promise another automatic try when there will be none.
 - Connecting a LinkedIn profile or Company Page now refreshes the same member’s linked channels in the workspace. Check health also detects expired LinkedIn tokens.
 - YouTube and Gmail channels now show “Needs reauth” and send one alert when Google rejects a refresh token.
 - The hourly channel check now flags LinkedIn profiles and Company Pages for reconnection when LinkedIn rejects their access token.
