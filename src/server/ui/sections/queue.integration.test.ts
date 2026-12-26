@@ -280,6 +280,11 @@ describe("posts of a removed channel", () => {
     const res = await app.request(`/channels/${chId}/pause`, { method: "POST", headers: htmx() });
     expect(await res.text()).toContain("2 scheduled posts on it");
     await db.delete(workspaces).where(eq(workspaces.id, other!.id));
+
+    await db.update(channels).set({ platform: "youtube" }).where(eq(channels.id, chId));
+    expect(await dialog(chId)).toContain("Its statistics are deleted within 7 days.");
+    await db.update(channels).set({ platform: "facebook" }).where(eq(channels.id, chId));
+    expect(await dialog(chId)).not.toContain("statistics");
   });
 });
 
