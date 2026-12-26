@@ -76,8 +76,9 @@
       dialog.innerHTML = '<div class="confirm-card"><h2 class="confirm-title" id="' + id + '-title">' + notice[1] + '</h2>' +
         '<p class="confirm-body" id="' + id + '-body">' + notice[2] + '</p>' +
         '<div class="confirm-acts"><button type="button" class="btn btn-ghost btn-md">Close</button>' +
-        '<button type="button" class="btn btn-primary btn-md" autofocus>' + notice[3] + '</button></div></div>';
+        '<button type="button" class="btn btn-primary btn-md">' + notice[3] + '</button></div></div>';
       var buttons = dialog.querySelectorAll("button");
+      buttons[kind === "account" ? 0 : 1].autofocus = true;
       buttons[0].onclick = function () { dialog.close(); };
       buttons[1].onclick = function () { notice[4](dialog); };
       document.body.append(dialog);

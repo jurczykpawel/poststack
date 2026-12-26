@@ -191,6 +191,7 @@ test("a tab opened under another account saves nothing and offers a reload", asy
     await expect(notice).toContainText("A different account is now signed in in this browser. Nothing was saved.");
     await expect(page.locator('.brand-new-form [name="name"]')).toHaveValue("Second tab brand");
     expect(await count("brands")).toBe(2);
+    await expect(notice.getByRole("button", { name: "Close" })).toBeFocused();
     await notice.getByRole("button", { name: "Reload page" }).click();
     await expect(notice).toHaveCount(0);
 

@@ -84,3 +84,18 @@ it.each([null, { htmx: true }, { psAccount: "user.current" }])("keeps the page a
     expect(history.state).toEqual(mark);
   }
 });
+
+it.each(["Account-Changed", "Session-Expired"])("sets the default action for %s", async kind => {
+  const buttons = [{ autofocus: false }, { autofocus: false }];
+  const dialog = { setAttribute: vi.fn(), querySelectorAll: () => buttons, set innerHTML(markup: string) {
+    [...markup.matchAll(/<button([^>]*)>/g)].forEach(([_, attrs], i) => { buttons[i]!.autofocus = attrs!.includes("autofocus"); });
+  }, showModal: vi.fn() };
+  const document = { getElementById: () => null, createElement: () => dialog, body: { append: vi.fn() } };
+  const window = {
+    addEventListener: vi.fn(), document,
+    fetch: async (_url: string) => new Response(null, { headers: { [`X-PS-${kind}`]: "1" } }),
+  };
+  runInNewContext(readFileSync("src/server/ui/static/dashboard-session.js", "utf8"), { window, document });
+  await window.fetch("/session/check");
+  expect(buttons.map(b => b.autofocus)).toEqual(kind === "Account-Changed" ? [true, false] : [false, true]);
+});
