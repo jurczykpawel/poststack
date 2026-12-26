@@ -1571,7 +1571,7 @@ export const openApiSpec = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "404": { $ref: "#/components/responses/NotFound" },
-          "422": { description: "Validation error, `idempotency_key_reused` when the Idempotency-Key was already used with different text, `reply_unavailable` for an unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
+          "422": { description: "Validation error, `idempotency_key_reused` when the Idempotency-Key was already used with different text, `reply_unavailable` for a removed channel, unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
         },
       },
     },

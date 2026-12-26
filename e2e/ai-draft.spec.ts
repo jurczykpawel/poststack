@@ -473,3 +473,33 @@ for (const width of [1440, 390]) test(`the typed reply survives every refresh of
     provider.close();
   }
 });
+
+test("removed channel keeps a stale reply copyable and hides generation", async ({ page }) => {
+  await setPro(page.request);
+  const client = await db();
+  const { errors } = watchConsole(page);
+  try {
+    const ws = await seedWorkspace(client);
+    const { channelId, contactId } = await seedChannelAndContact(client, ws, "Removed");
+    const { rows } = await client.query(
+      "INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, thread_type, last_inbound_at, last_message_at) VALUES ($1,$2,$3,'facebook','dm',now(),now()) RETURNING id",
+      [ws, channelId, contactId],
+    );
+    await gotoOk(page, `/inbox?open=${rows[0].id}`);
+    const thread = page.locator("#thread");
+    const reply = thread.getByLabel("Reply text");
+    await reply.fill("Keep my reply");
+    await client.query("UPDATE channels SET deleted_at=now(), status='disabled' WHERE workspace_id=$1 AND id=$2", [ws, channelId]);
+    await thread.locator("form.reply-bar button[type=submit]").click();
+    await expect(thread.getByText("This channel was removed. Connect it again to reply.", { exact: true })).toBeVisible();
+    await expect(reply).toHaveValue("Keep my reply");
+    await expect(reply).toHaveAttribute("readonly", "");
+    await expect(thread.locator(".ai-draft-bar")).toHaveCount(0);
+    if (process.env.E2E_SCREENSHOT) await page.screenshot({ path: process.env.E2E_SCREENSHOT });
+    await page.reload();
+    await expect(thread.getByPlaceholder("Reply unavailable")).toBeDisabled();
+    expect(errors).toEqual([]);
+  } finally {
+    await client.end();
+  }
+});

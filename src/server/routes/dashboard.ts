@@ -64,7 +64,7 @@ import * as approvalApprove from "@/server/handlers/v1/approvals/[approvalId]/ap
 import * as approvalReject from "@/server/handlers/v1/approvals/[approvalId]/reject/route";
 import { proposedHasComment, proposedHasDm, type ProposedContent } from "@/lib/approvals/draft";
 import { APPROVAL_DELIVERY_PREFIX, approvalRetryBlocked, retryableApprovalDelivery, retryApprovedReply } from "@/lib/approvals/delivery";
-import { REPLY_TEXT_MAX_LENGTH, replyText } from "@/lib/messages/reply-text";
+import { CHANNEL_REMOVED_REPLY, REPLY_TEXT_MAX_LENGTH, replyText } from "@/lib/messages/reply-text";
 import * as sequences from "@/server/handlers/v1/sequences/route";
 import * as sequence from "@/server/handlers/v1/sequences/[sequenceId]/route";
 import { dashboardDoc } from "../ui/layout";
@@ -171,7 +171,7 @@ const CONV_QUERY = {
     subject: true,
   },
   with: {
-    channel: { columns: { id: true, display_name: true, username: true, platform: true } },
+    channel: { columns: { id: true, display_name: true, username: true, platform: true, deleted_at: true } },
     contact: {
       columns: { id: true, display_name: true, avatar_url: true },
       with: { contact_channels: { columns: { platform_sender_id: true, platform_username: true }, limit: 1 } },
@@ -527,7 +527,7 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
   })}`;
 }
 
-type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { display_name: string | null; username?: string | null; platform: string } };
+type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { deleted_at?: Date | null; display_name: string | null; username?: string | null; platform: string } };
 
 /** Set when the plan lacks `contacts_crm`: the status and auto-reply controls render locked. */
 type ThreadLock = { upgradeUrl: string } | null;
@@ -702,7 +702,9 @@ export function renderThread(
   const canReply = opts.canReply ?? true;
   const lock: ThreadLock = opts.canManage === false ? { upgradeUrl: opts.upgradeUrl ?? "#" } : null;
   const drafts = opts.drafts ?? [];
-  const canAiDraft = opts.canAiDraft ?? false;
+  const removed = !!conv.channel.deleted_at;
+  const canAiDraft = !removed && opts.canAiDraft;
+  const error = removed && opts.error === CHANNEL_REMOVED_REPLY ? undefined : opts.error;
   // Whether an AI provider key is set. Defaults to true so callers that don't pass it keep the old
   // behaviour; the inbox handlers pass the real value so the buttons disable when AI can't run.
   const aiConfigured = opts.aiConfigured ?? true;
@@ -710,7 +712,7 @@ export function renderThread(
   // disabled with the reason; with the tag approved a reply past 24h still goes (see ./messaging-window).
   const windowState = messagingWindowState({ platform: conv.platform, threadType: conv.thread_type, lastInboundAt: conv.last_inbound_at, humanAgentApproved: env.META_HUMAN_AGENT_APPROVED });
   const replySupported = can({ platform: conv.platform }, conv.thread_type === "comment" ? "comment_reply" : "dm") && (conv.thread_type !== "comment" || messages.some(it => it.kind === "comment"));
-  const windowNote = canReply && windowState.label
+  const windowNote = canReply && !removed && windowState.label
     ? html`<div class="notice ${windowState.kind === "closing_soon" ? "" : "notice-warn"}" style="font-size:.78rem;display:flex;align-items:center;gap:6px">${icon("clock", "ico", 13)}<span>${windowState.label}</span></div>`
     : html``;
   const isEmail = conv.platform === "gmail";
@@ -743,7 +745,7 @@ export function renderThread(
     : html``;
   // A refused reply stays readable and copyable when the composer locks.
   const kept = opts.draft
-    ? html`<textarea class="textarea" rows="2" aria-label="Reply text" readonly>${opts.draft}</textarea>${opts.error ? html`<span role="alert">${opts.error}</span>` : ""}`
+    ? html`<textarea class="textarea" rows="2" aria-label="Reply text" readonly>${opts.draft}</textarea>${error ? html`<span role="alert">${error}</span>` : ""}`
     : null;
   return html`<div class="thread-head">
       <button class="btn btn-sm thread-back" data-row-return="${conv.id}" type="button" x-data @click="if (history.state?.htmx) history.back(); else { const u = new URL(location.href); u.searchParams.delete('open'); history.replaceState(null, '', '/inbox' + u.search); $el.closest('#thread').replaceChildren(); }">← Back</button>
@@ -754,13 +756,13 @@ export function renderThread(
       </div>
       ${renderConvControls(conv, lock)}
     </div>
-    ${opts.error ? html`<div class="notice notice-err">${opts.error}</div>` : html``}
+    ${error ? html`<div class="notice notice-err">${error}</div>` : html``}
     <div id="thread-msgs" class="thread-msgs${isEmail ? " email-list" : ""}" x-data="{ stick: true }" x-init="$nextTick(() => $el.scrollTop = $el.scrollHeight)" @scroll.passive="stick = $el.scrollHeight - $el.scrollTop - $el.clientHeight < 48" @htmx:after-swap="if (stick) $el.scrollTop = $el.scrollHeight" hx-get="/inbox/${conv.id}/messages" hx-trigger="every 5s" hx-swap="innerHTML">${renderMessages(messages, conv.thread_type, ctx)}</div>
     ${renderDraftsRegion(drafts, conv.id, opts.pollDrafts !== undefined ? { attempt: 0, expectMoreThan: opts.pollDrafts, startedAt: opts.draftStartedAt } : false)}
     ${windowNote}
     ${aiDraftBar}
     ${canReply
-      ? windowState.canSend && replySupported
+      ? !removed && windowState.canSend && replySupported
         ? html`<form class="reply-bar" hx-post="/inbox/${conv.id}/reply" hx-ext="json-enc" hx-target="#thread" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]"
           x-data="{ refocus: null }" @htmx:before-swap.document="if ($event.detail.requestConfig.elt === $el) refocus = document.activeElement === document.body || $el.contains(document.activeElement)"
           @htmx:after-request="if (refocus ?? document.activeElement === document.body) document.getElementById('reply-text-${conv.id}')?.focus()"
@@ -769,7 +771,7 @@ export function renderThread(
           ${opts.error ? html`<span id="reply-error" role="alert">${opts.error}</span>` : ""}
           <button class="btn btn-primary" type="submit"><span class="send-idle">Send</span><span class="send-busy">Sending...</span></button>
         </form>`
-        : html`${!replySupported ? html`<p class="notice notice-warn">This channel or comment context does not support replies. Open the platform to respond.</p>` : ""}<div class="reply-bar reply-locked" data-window-closed>
+        : html`${removed ? html`<p class="notice notice-warn" role="alert">${CHANNEL_REMOVED_REPLY}</p>` : !replySupported ? html`<p class="notice notice-warn">This channel or comment context does not support replies. Open the platform to respond.</p>` : ""}<div class="reply-bar reply-locked" data-window-closed>
           ${kept ?? html`<textarea class="textarea" rows="2" placeholder="Reply unavailable" disabled></textarea>`}
           <button class="btn btn-primary" type="button" disabled>Send</button>
         </div>`
