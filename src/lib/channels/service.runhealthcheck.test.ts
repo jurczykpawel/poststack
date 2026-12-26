@@ -62,7 +62,7 @@ beforeEach(() => {
 
 describe("runHealthCheck (A10 — skip empty FB token for IG-Login-only)", () => {
   it("IG-Login-only (empty access_token + messaging_token) → no inspectMetaToken, healthy + reconcile, returns active", async () => {
-    findFirst.mockResolvedValueOnce({
+    findFirst.mockResolvedValue({
       id: "ch_ig",
       platform: "instagram",
       status: "active",
@@ -77,7 +77,7 @@ describe("runHealthCheck (A10 — skip empty FB token for IG-Login-only)", () =>
   });
 
   it("FB-backed channel (real access_token) → STILL validates via inspectMetaToken", async () => {
-    findFirst.mockResolvedValueOnce({
+    findFirst.mockResolvedValue({
       id: "ch_fb",
       platform: "facebook",
       status: "active",
@@ -90,7 +90,7 @@ describe("runHealthCheck (A10 — skip empty FB token for IG-Login-only)", () =>
   });
 
   it("dual channel (FB token + messaging_token) → validates via inspectMetaToken (not treated as IG-Login-only)", async () => {
-    findFirst.mockResolvedValueOnce({
+    findFirst.mockResolvedValue({
       id: "ch_dual",
       platform: "instagram",
       status: "active",
@@ -148,9 +148,18 @@ describe("runHealthCheck — Threads and LinkedIn", () => {
     findFirst.mockResolvedValueOnce(row());
     expect(await runHealthCheck("ws_1", "ch_th")).toBe("active");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 502 })));
-    findFirst.mockResolvedValueOnce(row());
+    findFirst.mockResolvedValue(row());
     expect(await runHealthCheck("ws_1", "ch_th")).toBe("active");
     expect(markChannelNeedsReauth).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+});
+
+it.each(["youtube", "gmail", "tiktok", "facebook", "instagram"])("keeps %s offline without token confirmation", async (platform) => {
+  findFirst.mockResolvedValue({
+    id: "ch", platform, status: "needs_reauth",
+    token_encrypted: encryptTokens(platform === "instagram" ? { access_token: "", messaging_token: "IG" } : { access_token: "token" }),
+  });
+  expect(await runHealthCheck("ws", "ch")).toBe("needs_reauth");
+  expect(markChannelHealthy).not.toHaveBeenCalled();
 });

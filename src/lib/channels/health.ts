@@ -26,7 +26,7 @@ export async function markChannelNeedsReauth(
     where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
     columns: { status: true, needs_reauth_at: true, workspace_id: true, platform: true, display_name: true },
   });
-  if (!channel || (channel.status === "paused" && (channel.platform === "gmail" || channel.platform === "youtube"))) return;
+  if (!channel || channel.status === "paused") return expectedToken === undefined ? undefined : false;
 
   // PSA13: strip any token/secret echoed back in the provider error BEFORE it is persisted to
   // last_error / needs_reauth_reason (both named redaction targets) or emitted in the alert detail.
@@ -46,7 +46,7 @@ export async function markChannelNeedsReauth(
       needs_reauth_at: channel.status === "needs_reauth" || channel.platform === "youtube" ? (channel.needs_reauth_at ?? now) : now,
       last_health_at: now,
     })
-    .where(and(eq(channels.id, channelId), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at),
+    .where(and(eq(channels.id, channelId), eq(channels.workspace_id, channel.workspace_id), eq(channels.status, channel.status), isNull(channels.deleted_at),
       expectedToken === undefined ? undefined : eq(channels.token_encrypted, expectedToken)))
     .returning({ id: channels.id });
 
@@ -87,14 +87,16 @@ export async function markChannelHealthy(
   now: Date = new Date(),
   tx?: Tx,
   expectedToken?: string,
+  expectedStatus?: typeof channels.$inferSelect.status,
 ): Promise<void | false> {
   // No transaction supplied → open one and recurse, so the body below always runs against a real
   // transaction (and a caller-supplied one folds this flip into its own atomic unit).
   if (!tx) {
-    return db.transaction((t) => markChannelHealthy(channelId, now, t, expectedToken));
+    return db.transaction((t) => markChannelHealthy(channelId, now, t, expectedToken, expectedStatus));
   }
 
   const where = and(eq(channels.id, channelId), isNull(channels.deleted_at),
+    expectedStatus ? eq(channels.status, expectedStatus) : undefined,
     expectedToken === undefined ? undefined : eq(channels.token_encrypted, expectedToken));
   const channel = await tx.query.channels.findFirst({
     where,

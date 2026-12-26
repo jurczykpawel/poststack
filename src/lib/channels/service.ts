@@ -574,46 +574,42 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
   const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
+  if (ch.status === "paused") return "paused";
   if (["threads", "linkedin", "discord"].includes(ch.platform)) {
-    if (ch.status === "paused") return "paused";
     const dead = await providerTokenDead(ch);
-    if (dead === null) return ch.status;
+    if (dead === null) return currentStatus();
     if (dead) {
       if (await markChannelNeedsReauth(id, providerReauthReason(ch.platform), undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
+  } else if (ch.status !== "active" && !META_HEALTH_PLATFORMS.has(ch.platform)) {
+    return ch.status;
   }
   if (!META_HEALTH_PLATFORMS.has(ch.platform)) {
-    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted) === false) return currentStatus();
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
     return "active";
   }
   try {
     const blob = decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]);
     const token = blob.access_token;
-    // A10: an IG-Login-only channel (no FB access_token, but a messaging_token) has NO FB token to
-    // validate — its access_token is "" and inspectMetaToken("") only returns null by luck. Its
-    // inbound health is owned by the messaging-token refresh worker (which flips needs_reauth on a
-    // refresh failure). Skip the FB-token inspection entirely; just keep the channel healthy and
-    // re-apply the per-account IG-Login subscription (reconcile now handles IG-Login per-account).
-    const isIgLoginOnly = !token && typeof blob.messaging_token === "string" && blob.messaging_token.length > 0;
-    if (!isIgLoginOnly) {
-      const info = token ? await inspectMetaToken(token) : null;
-      await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
-    }
-    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted) === false) return currentStatus();
+    // Instagram Login alone has no Facebook token to inspect.
+    const info = token ? await inspectMetaToken(token) : null;
+    if (!info?.isValid && ch.status !== "active") return currentStatus();
+    if (token) await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
     // WEBHOOKSUB1: keep the inbound subscription auto-configured to the complete field set on every
     // healthy check, so a self-hosted instance never silently drifts to a partial subscription.
     if (isSubscribablePlatform(ch.platform)) {
       await reconcileChannelSubscription(workspaceId, id).catch(() => {});
     }
-    return "active";
+    return currentStatus();
   } catch (err) {
     if (err instanceof MetaTokenError) {
       if (await markChannelNeedsReauth(id, err.message, undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
     // Transient / decrypt error → don't flip; report the current status.
-    return ch.status as ChannelStatus;
+    return currentStatus();
   }
 }
 

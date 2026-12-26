@@ -18,6 +18,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - If a channel becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.
+- Health checks now keep posts on hold until the channel’s token is confirmed working. A rejected token no longer cancels a manual pause.
 - Reconnecting a channel now keeps it connected even if an earlier token check or refresh finishes later.
 - Compose hides media inputs for text posts and wraps long words in every channel preview.
 - Canceled posts stay canceled when a channel goes offline during publishing.
@@ -967,7 +968,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [0.7.11] - 2026-06-22
 
 ### Fixed
-
 - **Webhook subscriptions panel no longer flags a Facebook page as permanently “Missing 1 field(s).”** The required Facebook page-field set listed `messaging_optins`, but PostStack has no handler for opt-in events and Meta doesn’t durably keep that field in a page’s subscription — so clicking “Fix” cleared the warning only until the next live check, when it returned. The required set now contains only the fields PostStack actually consumes (matching the Instagram set), so the subscription health check is accurate and the warning stays cleared. Regression tests assert `messaging_optins` is neither required nor sent in the subscribe request.
 
 ## [0.7.10] - 2026-06-22

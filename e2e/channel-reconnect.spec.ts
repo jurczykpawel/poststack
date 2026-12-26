@@ -29,6 +29,10 @@ test("publisher reconnect links agree in channels, detail and Needs attention", 
         await expect(link.first()).toBeVisible();
       }
     }
+    await gotoOk(page, `/channels/${ids[0]}`);
+    await page.getByRole("button", { name: "Health-check" }).click();
+    await expect(page.getByText("Health check: channel needs reauth", { exact: true })).toBeVisible();
+    await expect(page.getByText("Health check passed")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("publisher-reconnect.png"), animations: "disabled" });
     expect(errors).toEqual([]);
   } finally {
