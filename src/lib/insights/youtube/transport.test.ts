@@ -21,6 +21,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("account", () => {
   it("reads lifetime totals as exact strings with one guarded request to a fixed host", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T20:00:00Z") });
     const http = stub(json(channel));
     const batch = await connector.fetch(credential, query);
     expect(values(batch.observations)).toEqual([["UCchannel0", "subscribers", "12300"], ["UCchannel0", "views", "90123456789012345678"]]);
