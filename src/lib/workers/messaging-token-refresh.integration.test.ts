@@ -160,7 +160,7 @@ describe("IG-Login messaging token refresh (IGML6 life-support)", () => {
 });
 
 describe("concurrent FB + messaging refresh on the same channel row (no blob clobber)", () => {
-  it("interleaved FB and messaging refreshes both land: neither token reverts (lost-update guard)", async () => {
+  it("only the first refresh lands until the other runs with the current credentials", async () => {
     if (!TEST_DB) return;
     const newExpiry = Math.floor(Date.now() / 1000) + 60 * 24 * 60 * 60; // +60d
 
@@ -190,6 +190,11 @@ describe("concurrent FB + messaging refresh on the same channel row (no blob clo
       processTokenRefresh({ channelId: CH, kind: "oauth" }, helpers),
       processTokenRefresh({ channelId: CH, kind: "messaging" }, helpers),
     ]);
+
+    const first = await storedBlob();
+    const fbUpdated = first.blob.access_token === "fb-new";
+    expect(first.blob.messaging_token === "IGQW_new").toBe(!fbUpdated);
+    await processTokenRefresh({ channelId: CH, kind: fbUpdated ? "messaging" : "oauth" }, helpers);
 
     const { blob, messaging_token_expires_at } = await storedBlob();
     // BOTH writers' fields survive — neither clobbered the other.

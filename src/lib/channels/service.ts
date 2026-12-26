@@ -573,17 +573,18 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
  */
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
+  const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
   if (["threads", "linkedin", "discord"].includes(ch.platform)) {
     if (ch.status === "paused") return "paused";
     const dead = await providerTokenDead(ch);
     if (dead === null) return ch.status;
     if (dead) {
-      await markChannelNeedsReauth(id, providerReauthReason(ch.platform));
+      if (await markChannelNeedsReauth(id, providerReauthReason(ch.platform), undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
   }
   if (!META_HEALTH_PLATFORMS.has(ch.platform)) {
-    await markChannelHealthy(id);
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted) === false) return currentStatus();
     return "active";
   }
   try {
@@ -599,7 +600,7 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
       const info = token ? await inspectMetaToken(token) : null;
       await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
     }
-    await markChannelHealthy(id);
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted) === false) return currentStatus();
     // WEBHOOKSUB1: keep the inbound subscription auto-configured to the complete field set on every
     // healthy check, so a self-hosted instance never silently drifts to a partial subscription.
     if (isSubscribablePlatform(ch.platform)) {
@@ -608,7 +609,7 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
     return "active";
   } catch (err) {
     if (err instanceof MetaTokenError) {
-      await markChannelNeedsReauth(id, err.message);
+      if (await markChannelNeedsReauth(id, err.message, undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
     // Transient / decrypt error → don't flip; report the current status.

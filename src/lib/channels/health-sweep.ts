@@ -67,14 +67,14 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
       // Recover ONLY on a positive confirmation (info truthy = valid AND belongs to this app). A null
       // (inconclusive) result never flips a needs_reauth channel back — that would flap on a Meta hiccup.
       if (info && channel.status === "needs_reauth") {
-        await markChannelHealthy(channel.id).catch(() => {});
+        await markChannelHealthy(channel.id, undefined, undefined, channel.token_encrypted).catch(() => {});
         recovered++;
       }
     } catch (err) {
       if (err instanceof MetaTokenError) {
         // Trip only a channel that is still healthy; one already needs_reauth stays put (no re-alert).
         if (channel.status === "active") {
-          await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+          await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
           flagged++;
         }
       } else {
@@ -90,7 +90,7 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
   for (const channel of activeChannels) {
     checked++;
     if (await providerTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, providerReauthReason(channel.platform)).catch(() => {});
+      await markChannelNeedsReauth(channel.id, providerReauthReason(channel.platform), undefined, channel.token_encrypted).catch(() => {});
       flagged++;
     }
   }

@@ -75,6 +75,19 @@ const storedToken = async () => {
 // commit together. Otherwise a crash/failure between them leaves the new token persisted but the
 // channel stuck needs_reauth with no drain — held messages strand behind a "recovered" token.
 describe("token refresh is atomic with the health flip", () => {
+  it.each([true, false])("preserves a new login during refresh (denied=%s)", async (denied) => {
+    if (!TEST_DB) return;
+    const { TokenInvalidError } = await import("@/lib/platforms/errors");
+    refreshToken.mockImplementationOnce(async () => {
+      await db.update(s.channels).set({ status: "active", token_encrypted: crypto.encryptTokens({ access_token: "login" }) }).where(eq(s.channels.id, CH));
+      if (denied) throw new TokenInvalidError("expired");
+      return { access_token: "late", expires_at: 2000000000 };
+    });
+    await processTokenRefresh({ channelId: CH }, helpers);
+    expect(await storedToken()).toEqual({ access_token: "login", status: "active" });
+    expect(addJobTx).not.toHaveBeenCalled();
+  });
+
   it("rolls the new token back when the recovery drain enqueue fails", async () => {
     if (!TEST_DB) return;
     addJobTx.mockRejectedValueOnce(new Error("queue unavailable"));

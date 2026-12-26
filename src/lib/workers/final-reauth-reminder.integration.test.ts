@@ -53,6 +53,17 @@ const urgentCalls = () => dispatchAlert.mock.calls.filter((c) => c[0].type === "
 describe("final reauth reminder (scanExpiringTokens)", () => {
   const CH = "eeeeeeee-0000-0000-0000-0000000000c2";
 
+  it("preserves metadata added during notification", async () => {
+    if (!TEST_DB) return;
+    await seed(CH, "needs_reauth", HOUR);
+    dispatchAlert.mockImplementationOnce(async () => {
+      await db.update(s.channels).set({ metadata: { memberId: "123" } }).where(eq(s.channels.id, CH));
+    });
+    await scanExpiringTokens();
+    const row = await db.query.channels.findFirst({ where: eq(s.channels.id, CH) });
+    expect(row?.metadata).toMatchObject({ memberId: "123", finalReauthReminderForExpiry: row?.token_expires_at?.toISOString() });
+  });
+
   it("fires ONE channel_reauth_urgent for a needs_reauth channel within 24h of hard expiry", async () => {
     if (!TEST_DB) return;
     await seed(CH, "needs_reauth", 12 * HOUR);

@@ -20,7 +20,8 @@ export async function markChannelNeedsReauth(
   channelId: string,
   error: string,
   now: Date = new Date(),
-): Promise<void> {
+  expectedToken?: string,
+): Promise<void | false> {
   const channel = await db.query.channels.findFirst({
     where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
     columns: { status: true, needs_reauth_at: true, workspace_id: true, platform: true, display_name: true },
@@ -45,8 +46,11 @@ export async function markChannelNeedsReauth(
       needs_reauth_at: channel.status === "needs_reauth" || channel.platform === "youtube" ? (channel.needs_reauth_at ?? now) : now,
       last_health_at: now,
     })
-    .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
+    .where(and(eq(channels.id, channelId), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at),
+      expectedToken === undefined ? undefined : eq(channels.token_encrypted, expectedToken)))
     .returning({ id: channels.id });
+
+  if (!updated.length && expectedToken !== undefined) return false;
 
   // Notify only when the channel was previously healthy (one alert per outage). The throttle in
   // dispatchAlert is a second backstop against a storm.
@@ -82,25 +86,28 @@ export async function markChannelHealthy(
   channelId: string,
   now: Date = new Date(),
   tx?: Tx,
-): Promise<void> {
+  expectedToken?: string,
+): Promise<void | false> {
   // No transaction supplied → open one and recurse, so the body below always runs against a real
   // transaction (and a caller-supplied one folds this flip into its own atomic unit).
   if (!tx) {
-    await db.transaction((t) => markChannelHealthy(channelId, now, t));
-    return;
+    return db.transaction((t) => markChannelHealthy(channelId, now, t, expectedToken));
   }
 
+  const where = and(eq(channels.id, channelId), isNull(channels.deleted_at),
+    expectedToken === undefined ? undefined : eq(channels.token_encrypted, expectedToken));
   const channel = await tx.query.channels.findFirst({
-    where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
+    where,
     columns: { status: true },
   });
 
-  if (!channel) return;
+  if (!channel) return expectedToken === undefined ? undefined : false;
 
   // A manual pause is operator intent and must outlive a successful health check / refresh:
   // record that the check passed, but do NOT flip status back to active.
   if (channel?.status === "paused") {
-    await tx.update(channels).set({ last_error: null, needs_reauth_reason: null, last_health_at: now }).where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
+    const updated = await tx.update(channels).set({ last_error: null, needs_reauth_reason: null, last_health_at: now }).where(where).returning({ id: channels.id });
+    if (!updated.length && expectedToken !== undefined) return false;
     return;
   }
 
@@ -108,10 +115,11 @@ export async function markChannelHealthy(
   // outbox): if the drain enqueue fails the status flip rolls back too, so the channel stays
   // needs_reauth and the next retry re-detects the transition and re-drains. Held messages
   // can never strand behind a channel that recovered to `active` without a drain.
-  await tx
+  const updated = await tx
     .update(channels)
     .set({ status: "active", last_error: null, needs_reauth_reason: null, last_health_at: now })
-    .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
+    .where(where).returning({ id: channels.id });
+  if (!updated.length) return expectedToken === undefined ? undefined : false;
   if (channel?.status === "needs_reauth") {
     await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
   }

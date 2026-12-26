@@ -71,7 +71,7 @@ export async function processTokenRefresh(
   } catch (err) {
     if (err instanceof TokenInvalidError) {
       // Dead/undecryptable token — flag for re-auth and stop. Retrying won't help.
-      await markChannelNeedsReauth(channelId, err.message);
+      await markChannelNeedsReauth(channelId, err.message, undefined, channel.token_encrypted);
       helpers.logger.info(`Channel ${channelId} token invalid, flagged needs_reauth`);
       return;
     }
@@ -87,29 +87,25 @@ export async function processTokenRefresh(
     typeof refreshedTokens.expires_at === "number" && refreshedTokens.expires_at > 0
       ? new Date(refreshedTokens.expires_at * 1000)
       : null;
-  // Race-safe persist (lost-update guard). The HTTP refresh above ran against a pre-call snapshot of
-  // the blob; a CONCURRENT messaging-token refresh on the same row may have advanced messaging_token
-  // in the meantime. Decrypting that stale snapshot and writing the WHOLE blob back would revert the
-  // freshly-refreshed messaging token (silent IG-DM death). So inside the transaction: lock the row,
-  // RE-DECRYPT the LATEST stored blob, overlay only THIS writer's own fields (the refreshed FB
-  // access/user token + expiry), and preserve the just-read messaging fields a concurrent writer may
-  // have committed. The flip stays in the same tx so token + status commit atomically.
-  await db.transaction(async (tx) => {
+  // Compare under the row lock so a newer login or refresh takes precedence.
+  const saved = await db.transaction(async (tx) => {
     const [row] = await tx
       .select({ token_encrypted: channels.token_encrypted })
       .from(channels)
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
       .for("update");
-    if (!row) return;
+    if (row?.token_encrypted !== channel.token_encrypted) return;
     const merged = mergeFbTokenFields(row.token_encrypted, refreshedTokens, context);
+    const nextToken = encryptTokens(merged);
     await tx
       .update(channels)
-      .set({ token_encrypted: encryptTokens(merged), token_expires_at: refreshedExpiresAt, needs_reauth_at: null })
+      .set({ token_encrypted: nextToken, token_expires_at: refreshedExpiresAt, needs_reauth_at: null })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
-    await markChannelHealthy(channelId, new Date(), tx);
+    await markChannelHealthy(channelId, new Date(), tx, nextToken);
+    return true;
   });
 
-  helpers.logger.info(`Token refreshed for channel=${channelId}`);
+  if (saved) helpers.logger.info(`Token refreshed for channel=${channelId}`);
 }
 
 /**
@@ -153,27 +149,21 @@ async function refreshMessagingToken(
   } catch (err) {
     if (err instanceof TokenInvalidError) {
       // Dead/undecryptable messaging token (>60d, refresh rejected) — flag for re-auth + alert, stop.
-      await markChannelNeedsReauth(channelId, "messaging_token_expired");
+      await markChannelNeedsReauth(channelId, "messaging_token_expired", undefined, tokenEncrypted);
       helpers.logger.info(`Channel ${channelId} messaging token invalid, flagged needs_reauth`);
       return;
     }
     throw err; // transient — allow retry
   }
 
-  // Race-safe persist (lost-update guard). `blob` is a pre-HTTP snapshot; a CONCURRENT FB-token
-  // refresh on the same row may have advanced access_token/user_access_token/expires_at while the
-  // refreshMessagingToken HTTP call was in flight. Writing this stale snapshot back would revert that
-  // FB token. So inside the transaction: lock the row, RE-DECRYPT the LATEST stored blob, overlay
-  // ONLY this writer's own fields (messaging_token + in-blob messaging_token_expires_at), re-encrypt,
-  // and advance the plaintext death-clock column the scan reads. Every other field (incl. the
-  // FB page/user token a concurrent writer just committed) is preserved.
-  await db.transaction(async (tx) => {
+  // Compare under the row lock so a newer login or refresh takes precedence.
+  const saved = await db.transaction(async (tx) => {
     const [row] = await tx
       .select({ token_encrypted: channels.token_encrypted })
       .from(channels)
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
       .for("update");
-    if (!row) return;
+    if (row?.token_encrypted !== tokenEncrypted) return;
     const latest = decryptTokens(row.token_encrypted, context);
     latest.messaging_token = refreshed.token;
     latest.messaging_token_expires_at = refreshed.expiresAt;
@@ -184,9 +174,10 @@ async function refreshMessagingToken(
         messaging_token_expires_at: new Date(refreshed.expiresAt * 1000),
       })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
+    return true;
   });
 
-  helpers.logger.info(`Messaging token refreshed for channel=${channelId}`);
+  if (saved) helpers.logger.info(`Messaging token refreshed for channel=${channelId}`);
 }
 
 /**

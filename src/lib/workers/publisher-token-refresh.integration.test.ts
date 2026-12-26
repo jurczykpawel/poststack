@@ -42,6 +42,26 @@ async function seed(platform: "tiktok" | "linkedin" | "twitter" | "threads", sec
 }
 const read = (id: string) => db.query.channels.findFirst({ where: eq(s.channels.id, id) });
 describe("publisher token lifecycle", () => {
+  it.each([[true, true], [true, false], [false, true], [false, false]])(
+    "applies publisher refresh only to the same login (reconnected=%s, denied=%s)", async (reconnected, denied) => {
+      const ch = await seed("linkedin");
+      const { processTokenRefresh } = await import("@/lib/channels/token-refresh");
+      const request = vi.fn(async () => {
+        if (reconnected) {
+          await db.update(s.channels).set({ token_encrypted: crypto.encryptTokens({ access_token: "login" }) }).where(eq(s.channels.id, ch.id));
+        }
+        return denied ? Response.json({ error: "invalid_grant" }, { status: 400 })
+          : Response.json({ access_token: "NEW", expires_in: 86400 });
+      });
+      vi.stubGlobal("fetch", request);
+      await processTokenRefresh({ channelId: ch.id }, helpers);
+      expect(request).toHaveBeenCalledOnce();
+      const row = (await read(ch.id))!;
+      expect(row.status).toBe(denied && !reconnected ? "needs_reauth" : "active");
+      expect(crypto.decryptTokens(row.token_encrypted).access_token).toBe(reconnected ? "login" : denied ? "AT" : "NEW");
+    },
+  );
+
   it.each(["tiktok", "linkedin", "twitter", "threads"] as const)("scans and rotates %s before expiry", async (platform) => {
     const ch = await seed(platform, 1800);
     const fetch = vi.fn(async () => Response.json({ access_token: "NEW", refresh_token: "ROTATED", expires_in: 86400 }));

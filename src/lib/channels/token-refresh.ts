@@ -55,7 +55,7 @@ export async function processTokenRefresh(
     refreshed = await provider.refreshToken(current);
   } catch (err) {
     if (err instanceof TokenInvalidError) {
-      await markChannelNeedsReauth(payload.channelId, err.message);
+      await markChannelNeedsReauth(payload.channelId, err.message, undefined, channel.token_encrypted);
       return; // retry won't help
     }
     // PSA53: sanitize the rethrown message in place — graphile logs it outside the redact chokepoint.
@@ -67,16 +67,20 @@ export async function processTokenRefresh(
   const merged = { ...refreshed, refreshToken: refreshed.refreshToken ?? current.refreshToken };
   // Merge the refreshed credential fields OVER the current blob — never replace the whole blob with
   // just the 3 credential fields (would drop messaging_token / page_id / user_access_token).
-  await db
+  const nextToken = encryptTokens(mergeRefreshedBlob(currentBlob, merged));
+  const [updated] = await db
     .update(channels)
     .set({
-      token_encrypted: encryptTokens(mergeRefreshedBlob(currentBlob, merged)),
+      token_encrypted: nextToken,
       token_expires_at: merged.expiresAt ? new Date(merged.expiresAt) : null,
       needs_reauth_at: null,
       updated_at: new Date(),
     })
-    .where(and(eq(channels.id, payload.channelId), eq(channels.workspace_id, channel.workspace_id), isNull(channels.deleted_at)));
-  await markChannelHealthy(payload.channelId); // recovers needs_reauth; leaves paused/active (AUD40)
+    .where(and(eq(channels.id, payload.channelId), eq(channels.workspace_id, channel.workspace_id),
+      eq(channels.token_encrypted, channel.token_encrypted), isNull(channels.deleted_at)))
+    .returning({ id: channels.id });
+  if (!updated) return;
+  await markChannelHealthy(payload.channelId, undefined, undefined, nextToken); // recovers needs_reauth; leaves paused/active (AUD40)
   if (channel.platform === "instagram") await scheduleInsightCredentialCheck({ workspaceId: channel.workspace_id, channelId: channel.id });
   helpers.logger.info(`token refreshed for channel ${payload.channelId}`);
 }

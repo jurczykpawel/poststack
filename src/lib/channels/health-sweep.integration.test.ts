@@ -82,6 +82,21 @@ async function statusOf(id: string) {
 }
 
 describe("sweepChannelHealth (real Postgres)", () => {
+  it.each(["manual", "sweep"])("keeps a reconnected channel active after a late %s 401", async (mode) => {
+    if (!TEST_DB) return;
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
+    const id = await channel("linkedin", "old");
+    vi.mocked(fetch).mockImplementation(async () => {
+      await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "fresh" }) }).where(eq(s.channels.id, id));
+      return new Response(null, { status: 401 });
+    });
+    if (mode === "manual") expect(await (await import("./service")).runHealthCheck(WS, id)).toBe("active");
+    else await sweep.sweepChannelHealth();
+    expect(fetch).toHaveBeenCalled();
+    expect(await statusOf(id)).toBe("active");
+    expect(alert).not.toHaveBeenCalled();
+  });
+
   it.each([["linkedin", false], ["linkedin", true], ["threads", false]] as const)(
     "alerts once on 401 for %s (page=%s)", async (platform, page) => {
       if (!TEST_DB) return;

@@ -24,7 +24,7 @@ vi.mock("@/lib/platforms/meta-token", () => ({
 }));
 
 const markChannelHealthy = vi.fn(async (_id: string) => {});
-const markChannelNeedsReauth = vi.fn(async (_id: string, _reason: string) => {});
+const markChannelNeedsReauth = vi.fn(async (_id: string, _reason: string): Promise<void | false> => {});
 vi.mock("@/lib/channels/health", () => ({
   markChannelHealthy: (id: string) => markChannelHealthy(id),
   markChannelNeedsReauth: (id: string, reason: string) => markChannelNeedsReauth(id, reason),
@@ -114,6 +114,13 @@ describe("runHealthCheck — Threads and LinkedIn", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("reports the current channel status when a check is superseded", async () => {
+    findFirst.mockResolvedValueOnce({ ...row(), platform: "facebook" }).mockResolvedValueOnce({ ...row(), status: "paused" });
+    inspectMetaToken.mockRejectedValueOnce(new MetaTokenError("expired"));
+    markChannelNeedsReauth.mockResolvedValueOnce(false);
+    expect(await runHealthCheck("ws_1", "ch_th")).toBe("paused");
   });
 
   it("marks a LinkedIn channel for reconnection on 401", async () => {
