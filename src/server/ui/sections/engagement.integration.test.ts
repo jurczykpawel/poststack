@@ -187,6 +187,16 @@ describe("/engagement post view", () => {
     expect(list).toContain("😮 3");
   });
 
+  it("describes missing names for both fresh and archived reactions", async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.postReactions).values({ ...reaction("PG1_fresh", "u1"), reactor_name: null });
+    await db.insert(s.postReactionStats).values({
+      workspace_id: WS, channel_id: CH, post_id: "PG1_old", reaction_type: "like", count: 2, last_reacted_at: at(600),
+    });
+    expect(await get(`/engagement?open=${CH}~PG1_fresh`)).toContain("<dd>Name removed</dd>");
+    expect(await get(`/engagement?open=${CH}~PG1_old`)).toContain("<dd>Names removed</dd>");
+  });
+
   it("names who reacted in the details", async () => {
     if (!TEST_DB) return;
     await db.insert(s.postReactions).values([reaction("PG1_w", "u1"), reaction("PG1_w", "u2", "love")]);
