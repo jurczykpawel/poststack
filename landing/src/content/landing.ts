@@ -46,10 +46,10 @@ export const platforms = {
   // Full two-way messaging: inbox, auto-reply and comment-to-DM.
   live: ["Facebook", "Instagram", "YouTube", "Telegram", "Gmail"],
   // Publish & schedule only — these platforms have no open inbound-messaging API, so there is no inbox
-  // or auto-reply for them (and won't be until that changes upstream).
-  publishing: ["TikTok", "X", "LinkedIn", "Threads"],
+  // or auto-reply for them (and won't be until that changes upstream). Discord is the exception: its inbox is on the roadmap.
+  publishing: ["TikTok", "X", "LinkedIn", "Threads", "Discord"],
   // Messaging channels on the way (their APIs do support inbound).
-  planned: ["WhatsApp", "Email (IMAP/SMTP)", "SMS", "Discord"],
+  planned: ["WhatsApp", "Email (IMAP/SMTP)", "SMS"],
   note: "Messaging channels get the full inbox + auto-reply; publishing channels schedule and post. Each is one TypeScript provider class — and you can add your own.",
   // TikTok caveat (rendered with a * on the TikTok chip, linking to the README section).
   tiktokNote:
@@ -415,7 +415,7 @@ export const roadmap = {
         "Messaging: Facebook, Instagram, YouTube & Gmail (Telegram: early bot DM)",
         "Instagram Business Login (connect IG directly, no Facebook Page)",
         "Inbox, auto-reply, AI-drafted replies & comment-to-DM",
-        "Publishing to TikTok, X, LinkedIn & Threads",
+        "Publishing to TikTok, X, LinkedIn, Threads & Discord (PRO)",
         "Drip sequences, CRM & REST API",
       ],
     },
@@ -426,7 +426,7 @@ export const roadmap = {
         "Deeper Telegram: groups, channels & Business inboxes",
         "Email (IMAP/SMTP)",
         "SMS (Twilio / SMSAPI)",
-        "Discord",
+        "Discord inbox",
       ],
     },
     {
@@ -501,7 +501,7 @@ export const faq = [
   {
     question: "Which platforms can I connect?",
     answer:
-      "For two-way messaging (inbox, auto-reply, comment-to-DM): Facebook, Instagram, YouTube, Telegram and Gmail are live today — connect multiple accounts of each. Instagram can be connected directly via Instagram Business Login (no Facebook Page required, DMs at Standard Access) or through a linked Facebook Page. Gmail is a two-way reply/inbox channel (filter by label or query, read-only on your mailbox). Telegram is an early, proof-of-concept integration — it connects as a bot for private 1:1 DMs only (no groups, channels or Telegram Business inboxes yet, and no publishing); deeper Telegram support is on the roadmap. For publishing & scheduling you can also post to TikTok, X, LinkedIn and Threads. Coming next on the messaging side: WhatsApp, SMS (Twilio/SMSAPI), generic email (IMAP/SMTP) and Discord — each ships as one provider class. (TikTok, X, LinkedIn and Threads stay publish-only — those platforms don't expose an inbound-messaging API.)",
+      "For two-way messaging (inbox, auto-reply, comment-to-DM): Facebook, Instagram, YouTube, Telegram and Gmail are live today — connect multiple accounts of each. Instagram can be connected directly via Instagram Business Login (no Facebook Page required, DMs at Standard Access) or through a linked Facebook Page. Gmail is a two-way reply/inbox channel (filter by label or query, read-only on your mailbox). Telegram is an early, proof-of-concept integration — it connects as a bot for private 1:1 DMs only (no groups, channels or Telegram Business inboxes yet, and no publishing); deeper Telegram support is on the roadmap. For publishing & scheduling you can also post to TikTok, X, LinkedIn, Threads and, on PRO, Discord text channels. Coming next on the messaging side: WhatsApp, SMS (Twilio/SMSAPI), generic email (IMAP/SMTP) and a Discord inbox — each ships as one provider class. (TikTok, X, LinkedIn and Threads stay publish-only — those platforms don't expose an inbound-messaging API.)",
   },
   {
     question: "Does the AI-drafted replies feature send my messages to a third party?",
