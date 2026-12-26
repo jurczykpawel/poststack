@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -26,7 +26,7 @@ export async function markChannelNeedsReauth(
     where: and(eq(channels.id, channelId), isNull(channels.deleted_at)),
     columns: { status: true, needs_reauth_at: true, workspace_id: true, platform: true, display_name: true },
   });
-  if (!channel || channel.status === "paused") return expectedToken === undefined ? undefined : false;
+  if (!channel || channel.status === "paused" || channel.status === "disabled") return expectedToken === undefined ? undefined : false;
 
   // PSA13: strip any token/secret echoed back in the provider error BEFORE it is persisted to
   // last_error / needs_reauth_reason (both named redaction targets) or emitted in the alert detail.
@@ -105,9 +105,9 @@ export async function markChannelHealthy(
 
   if (!channel) return expectedToken === undefined ? undefined : false;
 
-  // A manual pause is operator intent and must outlive a successful health check / refresh:
+  // Pausing or disabling a channel is operator intent and must outlive a successful health check / refresh:
   // record that the check passed, but do NOT flip status back to active.
-  if (channel?.status === "paused") {
+  if (channel.status === "paused" || channel.status === "disabled") {
     const updated = await tx.update(channels).set({ last_error: null, needs_reauth_reason: null, last_health_at: now }).where(where).returning({ id: channels.id });
     if (!updated.length && expectedToken !== undefined) return false;
     return;
@@ -120,7 +120,7 @@ export async function markChannelHealthy(
   const updated = await tx
     .update(channels)
     .set({ status: "active", last_error: null, needs_reauth_reason: null, last_health_at: now })
-    .where(where).returning({ id: channels.id });
+    .where(and(where, ne(channels.status, "disabled"))).returning({ id: channels.id });
   if (!updated.length) return expectedToken === undefined ? undefined : false;
   if (channel?.status === "needs_reauth") {
     await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });

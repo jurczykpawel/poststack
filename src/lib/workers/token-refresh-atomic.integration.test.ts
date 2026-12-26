@@ -9,7 +9,7 @@ vi.mock("@/lib/queue/client", () => ({
   closeQueue: vi.fn(async () => {}),
 }));
 
-// Stub the provider so refreshToken is deterministic (no live Meta call) and always "succeeds".
+// Stub the provider so refreshToken is deterministic (no live Meta call).
 const refreshToken = vi.fn(async () => ({ access_token: "new", expires_at: Math.floor(Date.now() / 1000) + 5_000_000 }));
 vi.mock("@/lib/platforms/registry", async (original) => {
   const real = await original<typeof import("@/lib/platforms/registry")>();
@@ -75,6 +75,25 @@ const storedToken = async () => {
 // commit together. Otherwise a crash/failure between them leaves the new token persisted but the
 // channel stuck needs_reauth with no drain — held messages strand behind a "recovered" token.
 describe("token refresh is atomic with the health flip", () => {
+  it.each([true, false])("keeps a channel disabled during refresh (denied=%s)", async (denied) => {
+    if (!TEST_DB) return;
+    const { TokenInvalidError } = await import("@/lib/platforms/errors");
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
+    try {
+      refreshToken.mockImplementationOnce(async () => {
+        await db.update(s.channels).set({ status: "disabled" }).where(eq(s.channels.id, CH));
+        if (denied) throw new TokenInvalidError("expired");
+        return { access_token: "new", expires_at: 2000000000 };
+      });
+      await processTokenRefresh({ channelId: CH }, helpers);
+      expect(await storedToken()).toEqual({ access_token: denied ? "old" : "new", status: "disabled" });
+      expect(addJobTx).not.toHaveBeenCalled();
+      expect(alerts).not.toHaveBeenCalled();
+    } finally {
+      alerts.mockRestore();
+    }
+  });
+
   it.each([true, false])("preserves a new login during refresh (denied=%s)", async (denied) => {
     if (!TEST_DB) return;
     const { TokenInvalidError } = await import("@/lib/platforms/errors");

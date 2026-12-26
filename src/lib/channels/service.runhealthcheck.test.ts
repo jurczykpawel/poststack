@@ -105,14 +105,16 @@ describe("runHealthCheck (A10 — skip empty FB token for IG-Login-only)", () =>
 describe("runHealthCheck — Threads and LinkedIn", () => {
   const row = () => ({ id: "ch_th", platform: "threads", status: "active", token_encrypted: encryptTokens({ access_token: "TH" }) });
 
-  it.each(["linkedin", "threads"])("preserves a paused %s channel", async (platform) => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
-    findFirst.mockResolvedValueOnce({ ...row(), platform, status: "paused" });
-    try {
-      expect(await runHealthCheck("ws_1", "ch_th")).toBe("paused");
-      expect(markChannelNeedsReauth).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
+  it.each(["paused", "disabled"])("preserves a %s channel", async (status) => {
+    for (const platform of ["linkedin", "threads"]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+      findFirst.mockResolvedValueOnce({ ...row(), platform, status });
+      try {
+        expect(await runHealthCheck("ws_1", "ch_th")).toBe(status);
+        expect(markChannelNeedsReauth).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }
   });
 

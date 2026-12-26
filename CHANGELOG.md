@@ -20,7 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - Posts held during a channel interruption now resume if the first recovery attempt fails.
 - If a channel is removed or becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.
-- Health checks now keep posts on hold until the channel’s token is confirmed working. A rejected token no longer cancels a manual pause.
+- Health checks now keep posts on hold until the channel’s token is confirmed working. Health checks and token refreshes now leave manually paused or disabled channels in their current state.
 - Reconnecting a channel now keeps it connected even if an earlier token check, refresh, send or poll finishes later. Posts and messages held during reconnect now resume automatically.
 - Compose hides media inputs for text posts and wraps long words in every channel preview.
 - Canceled posts stay canceled when a channel goes offline during publishing.

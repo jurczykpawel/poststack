@@ -574,7 +574,7 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
   const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
-  if (ch.status === "paused") return "paused";
+  if (ch.status === "paused" || ch.status === "disabled") return ch.status;
   if (["threads", "linkedin", "discord"].includes(ch.platform)) {
     const reason = await checkProviderHealth(ch);
     if (reason === null) return currentStatus();
