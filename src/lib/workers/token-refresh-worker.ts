@@ -87,14 +87,14 @@ export async function processTokenRefresh(
     typeof refreshedTokens.expires_at === "number" && refreshedTokens.expires_at > 0
       ? new Date(refreshedTokens.expires_at * 1000)
       : null;
-  // Compare under the row lock so a newer login or refresh takes precedence.
+  // Under the row lock: a newer login wins, while a refresh of the channel's other token is kept.
   const saved = await db.transaction(async (tx) => {
     const [row] = await tx
       .select({ token_encrypted: channels.token_encrypted })
       .from(channels)
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
       .for("update");
-    if (row?.token_encrypted !== channel.token_encrypted) return;
+    if (!row || !sameTokens(row.token_encrypted, channel.token_encrypted, ["access_token", "refresh_token", "user_access_token"], context)) return;
     const merged = mergeFbTokenFields(row.token_encrypted, refreshedTokens, context);
     const nextToken = encryptTokens(merged);
     await tx
@@ -156,14 +156,14 @@ async function refreshMessagingToken(
     throw err; // transient — allow retry
   }
 
-  // Compare under the row lock so a newer login or refresh takes precedence.
+  // Under the row lock: a newer login wins, while a refresh of the channel's other token is kept.
   const saved = await db.transaction(async (tx) => {
     const [row] = await tx
       .select({ token_encrypted: channels.token_encrypted })
       .from(channels)
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)))
       .for("update");
-    if (row?.token_encrypted !== tokenEncrypted) return;
+    if (!row || !sameTokens(row.token_encrypted, tokenEncrypted, ["messaging_token"], context)) return;
     const latest = decryptTokens(row.token_encrypted, context);
     latest.messaging_token = refreshed.token;
     latest.messaging_token_expires_at = refreshed.expiresAt;
@@ -178,6 +178,13 @@ async function refreshMessagingToken(
   });
 
   if (saved) helpers.logger.info(`Messaging token refreshed for channel=${channelId}`);
+}
+
+/** Whether the stored tokens under `keys` are still the ones this refresh started from. */
+function sameTokens(stored: string, used: string, keys: string[], context?: SecretContext): boolean {
+  if (stored === used) return true;
+  const [now, before] = [decryptTokens(stored, context), decryptTokens(used, context)];
+  return keys.every((key) => now[key] === before[key]);
 }
 
 /**
