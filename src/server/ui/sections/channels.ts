@@ -668,7 +668,8 @@ export function reconnectNote(ch: PublicChannel): Html {
 
 function actionBar(ch: PublicChannel, waiting: number): Html {
   const back = `/channels/${ch.id}`;
-  const remove = actionForm(`${back}/remove`, "Remove", "danger", `Remove this channel? It stops publishing and leaves the list.${waiting
+  const statistics = can(ch, "insights") ? " We stop collecting statistics and keep past data." : "";
+  const remove = actionForm(`${back}/remove`, "Remove", "danger", `Remove this channel? It stops publishing and leaves the list.${statistics}${waiting
     ? ` ${waiting} scheduled ${waiting === 1 ? "post" : "posts"} on it will not be published while it is removed.` : ""}`);
   const hideToggle = ch.hidden_at ? actionForm(`${back}/unhide`, "Unhide", "secondary") : actionForm(`${back}/hide`, "Hide", "secondary");
   if (ch.status === "disabled") {

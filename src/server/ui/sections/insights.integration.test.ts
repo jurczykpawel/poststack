@@ -279,8 +279,11 @@ describe("insights states", () => {
   });
 
   it("offers supported channels for a Facebook link", async () => {
+    const hint = "Statistics are available for Instagram and YouTube.";
+    expect((await page("/insights?brand=alpha")).text).not.toContain(hint);
     const id = randomUUID();
     await db.insert(s.channels).values({ id, workspace_id: WS, platform: "facebook", platform_id: id, display_name: "Page", token_encrypted: (await import("@/lib/crypto")).encryptTokens({ access_token: "test-page" }), webhook_secret: "unused" });
+    expect((await page("/insights")).text).toContain(hint);
     const { text } = await page(`/insights?channel=${id}`);
     expect(text).toContain("Insights are unavailable for Facebook");
     expect(text).toContain(`value="${IG}"`);

@@ -259,7 +259,7 @@ describe("posts of a removed channel", () => {
   it("the remove dialog counts the channel's waiting posts of this workspace", async () => {
     if (!TEST_DB) return;
     const dialog = async (id: string) => /hx-confirm="(Remove this channel[^"]*)"/.exec(await get(`/channels/${id}`))?.[1];
-    const plain = "Remove this channel? It stops publishing and leaves the list.";
+    const plain = "Remove this channel? It stops publishing and leaves the list. We stop collecting statistics and keep past data.";
     const { chId } = await seedDelivery("sent");
     expect(await dialog(chId)).toBe(plain);
 

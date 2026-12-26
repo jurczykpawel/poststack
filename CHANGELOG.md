@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Reconnecting a channel now puts held posts back on the schedule. Overdue posts publish immediately. When a Meta token or OAuth login covers multiple accounts, other paused or disabled channels stay that way until you select Resume or Enable. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
+- Pressing Enter after an account switch closes the warning and keeps your draft. Reaction details now say when names were removed. Insights explains which platforms support statistics, and removing a channel tells you what happens to past statistics.
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - Posts held during a channel interruption now resume if the first recovery attempt fails.
 - If a channel is removed or becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.

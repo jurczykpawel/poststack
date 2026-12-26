@@ -211,6 +211,8 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
     ${canRefresh ? html`<form method="post" action="${PATH}/refresh" hx-post="${PATH}/refresh" hx-target="#insights-sync" hx-swap="outerHTML">
       <input type="hidden" name="channel" value="${selected!.channelId}" />${hidden(q, ["channel", "metric"])}
       <button type="submit" class="btn btn-secondary">Refresh data</button></form>` : ""}</div>`;
+  const platformHint = data.hasUnsupported && channels.length
+    ? html`<p class="section-intro">Statistics are available for ${new Intl.ListFormat("en").format(insightPlatforms())}.</p>` : "";
   let body: Html;
   if (data.unsupported) {
     body = html`${channels.length ? filters(channels, q, brands, null, false) : ""}${stateCard("info",
@@ -220,7 +222,7 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
   } else if (!channels.length && !q.brand) {
     body = stateCard("info", t("insights.noChannels.title"), t("insights.noChannels.body", { platforms: insightPlatforms().join(", ") }), html`<a class="btn btn-secondary" href="/channels">Go to Channels</a>`);
   } else if (!channel || !report || !status) {
-    body = html`${filters(channels, q, brands, null)}${stateCard("info", t("insights.missing.title"), t("insights.missing.body"))}`;
+    body = html`${filters(channels, q, brands, null)}${platformHint}${stateCard("info", t("insights.missing.title"), t("insights.missing.body"))}`;
   } else {
     const hasData = posts ? posts.posts.length > 0 : report.series.length > 0 || hasReading(report);
     const access = accessState(status, report, hasData, channel, q);
@@ -232,7 +234,7 @@ function insightsRoot(data: Awaited<ReturnType<typeof loadInsightsPage>>, brands
       ? postsView(posts, q, platform, channel.platform === "youtube" ? null : channel.platform === "instagram" ? "Meta" : platform,
         (control) => getForm("ins-field ins-sort", hidden(q), control, "change, submit"))
       : dataView(report, earlier, q, channel.platform === "instagram");
-    body = html`${filters(channels, q, brands, channel.id, !latestOnly(report))}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
+    body = html`${filters(channels, q, brands, channel.id, !latestOnly(report))}${platformHint}${tabs}${syncLine(status, q.view)}${access ?? ""}${access && !showData ? "" : html`${freshnessBanners(status)}${view()}`}`;
   }
   return html`<div class="page ins-page" id="insights-root">${head}${notice(noticeCode)}${body}</div>`;
 }
