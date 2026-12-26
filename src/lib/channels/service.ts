@@ -1,4 +1,3 @@
-import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 // Workspace-scoped channel read/aggregation + mutation service for the unified Channels admin
 // section (UNIFY1 Phase 3 Task 1). This is the ONE read/aggregation layer the channels UI calls;
 // it WRAPS the existing trunk primitives (upsert, drain, health, rate-limit, providers) rather than
@@ -14,6 +13,7 @@ import { channels, channelRateState, insightConnections, type Platform } from "@
 import { getProvider } from "@/lib/platforms/registry";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { revokeGoogleToken } from "@/lib/youtube/client";

@@ -2627,6 +2627,7 @@ describe("alert triggers (real Postgres)", () => {
         throw new Error("database down");
       });
       await expect(run(state === "held" ? 1 : 3)).rejects.toThrow("database down");
+      expect(alerts).toEqual([]);
       if (state !== "held") expect(await read()).toMatchObject({ status: state, payload: { claimJobId: "other" } });
       if (state === "sending") return;
       await run(2);

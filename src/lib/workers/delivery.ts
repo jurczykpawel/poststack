@@ -213,11 +213,12 @@ export async function runDelivery(args: RunDeliveryArgs): Promise<DeliveryResult
   }
 }
 
-/** The last try failed, whatever it failed on. An unfinished or unclear send is reported as unclear instead. */
+/** The last try failed, whatever it failed on. An unfinished or unclear send is reported as unclear instead,
+ *  and one that another job delivered meanwhile needs no report. */
 async function alertDeadDelivery({ deliveryKey, channelId }: RunDeliveryArgs, error: unknown): Promise<void> {
   // Best effort: the database may be what failed.
   const ledger = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, deliveryKey), columns: { status: true } }).catch(() => undefined);
-  if (ledger?.status === "sending" || ledger?.status === "unknown") return;
+  if (ledger?.status === "sending" || ledger?.status === "unknown" || ledger?.status === "sent") return;
   const channel = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }).catch(() => undefined);
   await dispatchAlert({ type: "delivery_failed", channelId, workspaceId: channel?.workspace_id, detail: deliveryErrorText(error).replace(RETRY_PROMISE, "") });
 }
