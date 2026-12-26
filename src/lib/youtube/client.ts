@@ -132,7 +132,7 @@ function mapThread(t: RawThread): YtComment | null {
 
 /** A YouTube API error that carries the HTTP status (e.g. 401 → token refresh, 403 → quota). */
 export class YouTubeApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly reconnectRequired = false) {
+  constructor(public readonly status: number, message: string, public readonly reconnectRequired = false, public readonly unauthorizedClient = false) {
     super(message);
     this.name = "YouTubeApiError";
   }
@@ -307,9 +307,10 @@ export async function refreshGoogleAccessToken(opts: {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    const revoked = body?.error === "invalid_grant";
+    const revoked = res.status === 400 && body?.error === "invalid_grant";
     const detail = revoked ? ': {"error":"invalid_grant"}' : "";
-    throw new YouTubeApiError(res.status, `Google token refresh ${res.status}${detail}`, res.status === 400 && revoked);
+    throw new YouTubeApiError(res.status, `Google token refresh ${res.status}${detail}`, revoked,
+      res.status === 400 && body?.error === "unauthorized_client");
   }
   const data = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!data.access_token) throw new YouTubeApiError(500, "Google token refresh returned no access_token");

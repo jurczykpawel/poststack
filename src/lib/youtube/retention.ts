@@ -7,8 +7,8 @@ import { decryptTokens } from "@/lib/crypto";
 import { TERMINAL_DELIVERY_STATUSES } from "@/lib/maintenance";
 import { errorText } from "@/lib/redact";
 import { BATCH_SIZE, deleteEmptiedConversations, deleteInBatches, prunableMessage, type Executor } from "@/lib/retention";
-import { getConfig } from "@/lib/settings/config";
-import { refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS } from "./client";
+import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
+import { YouTubeApiError, YOUTUBE_DATA_DAYS } from "./client";
 
 const DAY_MS = 86_400_000;
 // One day short of the 7 allowed after access ends, because this runs once a day.
@@ -67,14 +67,10 @@ async function checkAccess(channel: Channel): Promise<"revoked" | "works" | "unk
   try {
     const { refresh_token } = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
     if (!refresh_token) return "revoked";
-    await refreshGoogleAccessToken({
-      refreshToken: String(refresh_token),
-      clientId: await getConfig("GOOGLE_CLIENT_ID"),
-      clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
-    });
+    await refreshYouTubeAccessToken(String(refresh_token));
     return "works";
   } catch (err) {
-    if (err instanceof YouTubeApiError && (err.status === 400 || err.status === 401) && /"error"\s*:\s*"invalid_grant"/.test(err.message)) return "revoked";
+    if (err instanceof YouTubeApiError && err.reconnectRequired) return "revoked";
     console.error(`[youtube-retention] channel ${channel.id}: data kept, access check failed: ${sanitizeForLog(errorText(err))}`);
   }
   return "unknown";

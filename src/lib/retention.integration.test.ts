@@ -423,6 +423,26 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     .set({ status: "needs_reauth", needs_reauth_at: since, ...(token_encrypted === undefined ? {} : { token_encrypted }) })
     .where(eq(channels.id, YT));
 
+  it("keeps comments after seven days when only the direct YouTube app accepts the token", async () => {
+    if (!TEST_DB) return;
+    vi.stubEnv("YOUTUBE_CLIENT_ID", "direct").stubEnv("YOUTUBE_CLIENT_SECRET", "secret");
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ access_token: "fresh", expires_in: 3600 }));
+    vi.stubGlobal("fetch", request);
+    try {
+      const c = await commenter(10);
+      await lost(ago(7));
+      await sweep();
+      expect((await left(c)).logs).toBe(1);
+      expect((await row()).needs_reauth_at).toBeNull();
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("purges after 6 days in needs_reauth when Google answers invalid_grant", async () => {
     if (!TEST_DB) return;
     const c = await commenter(10);

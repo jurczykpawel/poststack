@@ -1,4 +1,4 @@
-import { getConfig } from "@/lib/settings/config";
+import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
 import {
   SocialProvider,
   type TokenData,
@@ -7,7 +7,7 @@ import {
 } from "./base";
 import type { Capability } from "@/lib/channels/capabilities";
 import { beforeSend, TokenInvalidError } from "./errors";
-import { insertCommentReply, insertCommentThread, refreshGoogleAccessToken, YouTubeApiError } from "@/lib/youtube/client";
+import { insertCommentReply, insertCommentThread, YouTubeApiError } from "@/lib/youtube/client";
 
 /**
  * YouTube provider — comment automation only (no DMs on YouTube). Inbound comments are POLLED (see
@@ -32,11 +32,7 @@ export class YouTubeProvider extends SocialProvider {
   async refreshToken(tokens: TokenData): Promise<TokenData> {
     const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
     if (!refreshToken) throw new TokenInvalidError("YouTube reconnect required");
-    const { accessToken, expiresAt } = await refreshGoogleAccessToken({
-      refreshToken,
-      clientId: await getConfig("GOOGLE_CLIENT_ID"),
-      clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
-    }).catch((err) => {
+    const { accessToken, expiresAt } = await refreshYouTubeAccessToken(refreshToken).catch((err) => {
       if (err instanceof YouTubeApiError && err.reconnectRequired) throw new TokenInvalidError("YouTube reconnect required");
       throw err;
     });

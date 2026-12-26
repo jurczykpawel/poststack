@@ -481,3 +481,21 @@ it.each(["invalid_grant", "invalid_client"])("checks the Google refresh error be
   expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status)
     .toBe(error === "invalid_grant" ? "needs_reauth" : "active");
 });
+
+it("ingests comments when only the direct YouTube app accepts the token", async () => {
+  if (!TEST_DB) return;
+  vi.stubEnv("YOUTUBE_CLIENT_ID", "direct").stubEnv("YOUTUBE_CLIENT_SECRET", "secret");
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ access_token: "fresh", expires_in: 3600 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+    const fetchImpl = vi.fn(async () => Response.json(commentThreads.response)) as typeof fetch;
+    expect((await poll.pollYouTubeChannel(CH, { fetchImpl })).ingested).toBe(1);
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

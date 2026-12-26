@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
-import { getConfig } from "@/lib/settings/config";
+import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
 import { encryptTokens, decryptTokens } from "@/lib/crypto";
 import { truncateCodePoints } from "@/lib/text";
 import { resolveContactConversation } from "@/lib/workers/resolve-contact";
@@ -12,7 +12,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-backfill";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
-import { getMyChannel, listVideoTitles, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
+import { getMyChannel, listVideoTitles, pollCommentThreads, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
 import { errorText } from "@/lib/redact";
 
 interface PollCursor {
@@ -72,11 +72,7 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
 
   const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
   if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel", true);
-  const { accessToken, expiresAt: newExp } = await refreshGoogleAccessToken({
-    refreshToken,
-    clientId: await getConfig("GOOGLE_CLIENT_ID"),
-    clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
-  });
+  const { accessToken, expiresAt: newExp } = await refreshYouTubeAccessToken(refreshToken);
   await db
     .update(channels)
     .set({ token_encrypted: encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp }), token_expires_at: new Date(newExp * 1000), needs_reauth_at: null })

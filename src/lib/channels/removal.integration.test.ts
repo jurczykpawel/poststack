@@ -182,8 +182,8 @@ describe("channel removal", () => {
 
   it("keeps removal final when YouTube access refresh finishes afterwards", async () => {
     const own = await channel();
-    const client = await import("@/lib/youtube/client");
-    vi.spyOn(client, "refreshGoogleAccessToken").mockImplementation(async () => {
+    const client = await import("@/lib/youtube/refresh");
+    vi.spyOn(client, "refreshYouTubeAccessToken").mockImplementation(async () => {
       await svc.deleteChannel(ws, own.id);
       return { accessToken: "fresh-google-token", expiresAt: 2000000000 };
     });

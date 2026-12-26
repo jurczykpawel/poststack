@@ -159,3 +159,24 @@ describe.each(["youtube", "gmail"] as const)("%s Google refresh", (platform) => 
     }
   });
 });
+
+it("renews the stored token when only the direct YouTube app accepts the token", async () => {
+  if (!TEST_DB) return;
+  vi.stubEnv("YOUTUBE_CLIENT_ID", "direct").stubEnv("YOUTUBE_CLIENT_SECRET", "secret");
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ access_token: "fresh", expires_in: 3600 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    await db.update(s.channels).set({
+      platform: "youtube", status: "active",
+      token_encrypted: crypto.encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }),
+    }).where(eq(s.channels.id, CH));
+    await processTokenRefresh({ channelId: CH }, helpers);
+    expect(await storedToken()).toEqual({ access_token: "fresh", status: "active" });
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
