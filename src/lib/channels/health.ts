@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -120,9 +120,9 @@ export async function markChannelHealthy(
   const updated = await tx
     .update(channels)
     .set({ status: "active", last_error: null, needs_reauth_reason: null, last_health_at: now })
-    .where(and(where, ne(channels.status, "disabled"))).returning({ id: channels.id });
+    .where(and(where, eq(channels.status, channel.status))).returning({ id: channels.id });
   if (!updated.length) return expectedToken === undefined ? undefined : false;
-  if (channel?.status === "needs_reauth") {
+  if (channel.status === "needs_reauth") {
     await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
   }
 }
