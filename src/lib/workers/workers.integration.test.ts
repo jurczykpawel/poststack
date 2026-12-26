@@ -2260,8 +2260,8 @@ describe("token-refresh worker", () => {
     await w.processTokenRefresh({ channelId: CH } as never, helpers);
     expect(provider.refreshToken).toHaveBeenCalled();
     // The token write + health flip now share a transaction, so the flip is called with the tx
-    // executor (CH, now, tx) rather than just the id.
-    expect(health.markChannelHealthy).toHaveBeenCalledWith(CH, expect.any(Date), expect.anything());
+    // executor and the token just written (CH, now, tx, token).
+    expect(health.markChannelHealthy).toHaveBeenCalledWith(CH, expect.any(Date), expect.anything(), "enc");
   });
 });
 
