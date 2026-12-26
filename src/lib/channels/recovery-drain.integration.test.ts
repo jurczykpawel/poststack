@@ -138,3 +138,28 @@ describe("operator PATCH channel-resume → drain is atomic", () => {
     );
   });
 });
+
+describe.each(["facebook", "instagram"] as const)("%s reconnect", (platform) => {
+  it.each(["needs_reauth", "paused", "disabled", "removed"] as const)("reschedules a held post after %s", async state => {
+    if (!TEST_DB) return;
+    const { drainChannel } = await import("./drain");
+    const reconnect = () => upsert.upsertChannels(WS, platform, [account("Page")], platform === "instagram"
+      ? { augmentMessagingToken: { token: "fresh", expiresAt: new Date(Date.now() + 3600000) } } : {});
+    await upsert.upsertChannels(WS, platform, [account("Page")]);
+    const channel = await db.query.channels.findFirst({ where: eq(s.channels.workspace_id, WS) });
+    const channelId = channel!.id;
+    const now = new Date();
+    await db.update(s.channels).set(state === "removed" ? { status: "disabled", deleted_at: now } : { status: state })
+      .where(eq(s.channels.id, channelId));
+    const [delivery] = await db.insert(s.deliveries).values({
+      workspace_id: WS, channel_id: channelId, format: "text", status: "held", payload: {}, scheduled_at: now, run_at: now,
+    }).returning();
+    await db.insert(s.posts).values({ workspace_id: WS, delivery_id: delivery.id, platform, description: "Caption", status: "held" });
+    addJobTx.mockClear();
+    expect((await reconnect()).recoveredChannelIds).toEqual([channelId]);
+    expect(addJobTx).toHaveBeenCalledWith(expect.anything(), "drain-channel", { channelId }, expect.anything());
+    expect(vi.mocked(addJobTx).mock.calls.some((call: unknown[]) => call[1] === "resume-channel-enrollments")).toBe(state === "paused");
+    await drainChannel(channelId);
+    expect((await db.query.posts.findFirst({ where: eq(s.posts.delivery_id, delivery.id) }))?.status).toBe("scheduled");
+  });
+});

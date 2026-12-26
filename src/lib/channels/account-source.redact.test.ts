@@ -96,3 +96,25 @@ it("a managed sync skips a Page owned by another workspace", async () => {
     savedPlatformIds: [], recoveredChannelIds: [],
   });
 });
+
+it("a managed sync refreshes a paused Page without activating it", async () => {
+  const { db } = await import("@/lib/db");
+  const { upsertChannels } = await import("./upsert");
+  const page = { id: "page", workspace_id: "ws-1", status: "paused" };
+  const write = vi.fn().mockReturnValue({ returning: async () => [page] });
+  const transaction = vi.spyOn(db, "transaction").mockImplementationOnce(async run => run({
+    execute: vi.fn(),
+    query: { channels: { findFirst: async () => page } },
+    select: () => ({ from: () => ({ where: () => ({ for: async () => [page] }) }) }),
+    insert: () => ({ values: () => ({ onConflictDoUpdate: write }) }),
+  } as unknown as Parameters<Parameters<typeof db.transaction>[0]>[0]));
+  try {
+    const result = await upsertChannels("ws-1", "facebook", [
+      { platformId: "X", displayName: "Page", tokens: { access_token: "fresh" } },
+    ], { sourceId: "source", connectionMode: "derived" });
+    expect(write.mock.calls[0][0].set.status).toBe("paused");
+    expect(result).toEqual({ savedPlatformIds: ["X"], recoveredChannelIds: [] });
+  } finally {
+    transaction.mockRestore();
+  }
+});

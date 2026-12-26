@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
 
 ### Fixed
+- Reconnecting a channel now puts held posts back on the schedule. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
 - Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - If a channel becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.
 - Health checks now keep posts on hold until the channel’s token is confirmed working. A rejected token no longer cancels a manual pause.

@@ -43,6 +43,28 @@ type ChannelConnectionMode = (typeof connModeEnum.enumValues)[number];
 
 const MAX_ACCOUNTS_PER_OAUTH = 50;
 
+// Under the account advisory lock, include disabled and removed rows in recovery
+// without changing live ownership, token merging or event classification.
+async function lockRecovery(tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  workspaceId: string, platform: Platform, platformId: string, sourceId?: string | null, deferDrain?: boolean) {
+  const [previous] = await tx.select({ status: channels.status, deleted: channels.deleted_at })
+    .from(channels).where(and(eq(channels.workspace_id, workspaceId), eq(channels.platform, platform),
+      eq(channels.platform_id, platformId))).for("update");
+  const status = sourceId && (previous?.status === "paused" || previous?.status === "disabled")
+    ? previous.status : "active";
+  return {
+    status,
+    async enqueue(channelId: string) {
+      if (!previous || status !== "active" || (previous.status === "active" && !previous.deleted)) return false;
+      if (!deferDrain) await addJobTx(tx, "drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
+      if (previous.status === "paused") {
+        await addJobTx(tx, "resume-channel-enrollments", { channelId }, { jobKey: `resume-channel:${channelId}` });
+      }
+      return true;
+    },
+  } as const;
+}
+
 /**
  * Upsert channels from connected accounts (OAuth or a pasted manual token).
  * Creates a new Channel or updates the tokens on an existing one.
@@ -94,7 +116,7 @@ export async function upsertChannels(
   }
 
   if (opts.augmentMessagingToken) {
-    return augmentMessagingTokens(workspaceId, platform, accounts, opts.augmentMessagingToken, connectionMode);
+    return augmentMessagingTokens(workspaceId, platform, accounts, opts.augmentMessagingToken, connectionMode, opts.deferDrain);
   }
 
   // One transaction for every account: either all channels are written or none is,
@@ -164,6 +186,7 @@ export async function upsertChannels(
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
+      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, sourceId, opts.deferDrain);
       // IGML5 invariant preservation: this FB-side blob carries NO messaging_token. If the live
       // Instagram channel was previously augmented with an IG-Login messaging_token, merge that
       // token (+ its in-blob expiry) FORWARD — never let an FB-only write drop it (which would
@@ -220,7 +243,7 @@ export async function upsertChannels(
             profile_picture: account.profilePicture ?? null,
             video_carousel: account.videoCarousel ?? "unknown",
             token_encrypted: encryptedTokens,
-            status: "active",
+            status: recovery.status,
             deleted_at: null,
             last_error: null,
             needs_reauth_reason: null,
@@ -236,18 +259,8 @@ export async function upsertChannels(
         .returning({ id: channels.id });
 
       if (!channel) continue;
-      const recovered = live?.status === "needs_reauth";
+      const recovered = await recovery.enqueue(channel.id);
       out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live, displayName: account.displayName });
-
-      // Reconnecting a broken channel recovers it — drain anything parked while it was down
-      //. Enqueue the drain in the SAME transaction as the recovery (a transactional
-      // outbox), so a failed enqueue rolls the recovery back and the next reconnect re-drains
-      // instead of stranding held messages behind an already-active channel. Callers
-      // that must confirm the channel works first (e.g. Telegram waits for setWebhook) pass
-      // deferDrain and enqueue the drain themselves once confirmed.
-      if (recovered && !opts.deferDrain) {
-        await addJobTx(tx, "drain-channel", { channelId: channel.id }, { jobKey: `drain-channel:${channel.id}` });
-      }
     }
     return out;
   });
@@ -289,6 +302,7 @@ async function augmentMessagingTokens(
   accounts: ConnectedAccount[],
   augment: { token: string; expiresAt: Date },
   connectionMode: ChannelConnectionMode,
+  deferDrain?: boolean,
 ): Promise<{ recoveredChannelIds: string[]; savedPlatformIds: string[] }> {
   const expiresAtUnix = Math.floor(augment.expiresAt.getTime() / 1000);
 
@@ -315,6 +329,7 @@ async function augmentMessagingTokens(
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
+      const recovery = await lockRecovery(tx, workspaceId, platform, account.platformId, null, deferDrain);
       if (live) {
         // Merge the messaging token INTO the existing blob — never clobber the FB page token.
         const blob = decryptTokens(live.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", platform, account.platformId]);
@@ -335,11 +350,8 @@ async function augmentMessagingTokens(
           .returning({ id: channels.id });
         if (!updated) continue;
 
-        const recovered = live.status === "needs_reauth";
+        const recovered = await recovery.enqueue(live.id);
         out.push({ platformId: account.platformId, channelId: live.id, recovered, isNew: false, displayName: account.displayName });
-        if (recovered) {
-          await addJobTx(tx, "drain-channel", { channelId: live.id }, { jobKey: `drain-channel:${live.id}` });
-        }
         continue;
       }
 
@@ -383,7 +395,7 @@ async function augmentMessagingTokens(
           },
         })
         .returning({ id: channels.id });
-      out.push({ platformId: account.platformId, channelId: channel.id, recovered: false, isNew: true, displayName: account.displayName });
+      out.push({ platformId: account.platformId, channelId: channel.id, recovered: await recovery.enqueue(channel.id), isNew: true, displayName: account.displayName });
     }
     return out;
   });

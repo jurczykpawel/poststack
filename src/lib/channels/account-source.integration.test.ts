@@ -424,3 +424,20 @@ describe("managed accounts shared across workspaces", () => {
     expect(subscriptions()).toEqual([]);
   });
 });
+
+it.each(["paused", "disabled"] as const)("sync and source reconnect refresh a %s Page without releasing it", async status => {
+  if (!TEST_DB) return;
+  const { decryptTokens } = await import("@/lib/crypto");
+  mockGraph({ igPages: [] });
+  const { sourceId } = await svc.connectAccountSource(WS, "MASTER_TOKEN");
+  await db.update(s.channels).set({ status }).where(eq(s.channels.workspace_id, WS));
+  for (const action of ["sync", "reconnect"]) {
+    mockGraph({ igPages: [], fbPages: [{ id: "FB1", name: "Updated", access_token: action }] });
+    const result = action === "sync" ? await svc.syncAccountSource(sourceId) : await svc.connectAccountSource(WS, "MASTER_TOKEN");
+    expect(result.connected).toBe(1);
+    const page = await db.query.channels.findFirst({ where: eq(s.channels.workspace_id, WS) });
+    expect(page?.status).toBe(status);
+    expect(decryptTokens(page!.token_encrypted, [`ws:${WS}`, "channels.token_encrypted", "facebook", "FB1"]).access_token).toBe(action);
+    expect((await db.execute(sql`select 1 from graphile_worker.jobs where task_identifier in ('drain-channel', 'resume-channel-enrollments')`)).rows).toHaveLength(0);
+  }
+});
