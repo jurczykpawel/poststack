@@ -460,7 +460,9 @@ describe("publish worker (AUD27)", () => {
 
   const drains = async (id: string) => (await db.execute(sql`select key from graphile_worker.jobs where key = ${`drain-channel:${id}`}`)).rows;
 
-  it.each(["active", "paused"] as const)("rejects an old token after the channel becomes %s", async (state) => {
+  it.each([
+    ["active", false], ["active", true], ["paused", false],
+  ] as const)("rejects an old token after the channel becomes %s (drain interrupted: %s)", async (state, interrupted) => {
     if (!TEST_DB) return;
     const { postId, channelId } = await scenario();
     const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
@@ -469,13 +471,26 @@ describe("publish worker (AUD27)", () => {
         await db.update(schema.channels).set(state === "paused" ? { status: state } : { token_encrypted: encryptTokens({ access_token: "replacement" }) }).where(eq(schema.channels.id, channelId));
         throw new errs.TokenInvalidError("old");
       }).mockResolvedValue({ providerHandle: "once" });
+    const drain = vi.spyOn(await import("@/lib/channels/drain"), "drainIfActive");
     try {
+      if (interrupted) {
+        drain.mockRejectedValueOnce(new Error("drain interrupted"));
+        await expect(processPublish({ postId }, helpers)).rejects.toThrow("drain interrupted");
+        expect(await status(postId)).toBe("held");
+        expect(await drains(channelId)).toHaveLength(0);
+      }
       await processPublish({ postId }, helpers);
       expect(await status(postId)).toBe("held");
       expect((await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) }))?.status).toBe(state);
       expect(alert).not.toHaveBeenCalled();
       expect(await drains(channelId)).toHaveLength(state === "paused" ? 0 : 1);
-      if (state === "paused") return;
+      if (state === "paused") {
+        await processPublish({ postId }, helpers);
+        expect(await status(postId)).toBe("held");
+        expect(await drains(channelId)).toHaveLength(0);
+        expect(publish).toHaveBeenCalledTimes(1);
+        return;
+      }
       await (await import("@/lib/channels/drain")).drainChannel(channelId);
       expect(await status(postId)).toBe("scheduled");
       await processPublish({ postId }, helpers);
@@ -484,6 +499,7 @@ describe("publish worker (AUD27)", () => {
       expect(publish).toHaveBeenCalledTimes(2);
       expect(publish.mock.calls[1]![0].tokens.accessToken).toBe("replacement");
     } finally {
+      drain.mockRestore();
       publish.mockRestore();
       alert.mockRestore();
     }
@@ -1077,6 +1093,23 @@ describe("TikTok delivery lifecycle", () => {
     await db.delete(schema.posts).where(eq(schema.posts.delivery_id, postId));
     expect(await deliveryPostCard(WS, postId)).toMatchObject({ url: "https://www.tiktok.com/@test_creator/video/7300000000000000000" });
   });
+  it("requires verification after channel removal during TikTok processing", async () => {
+    const { postId, channelId } = await direct();
+    const calls = http();
+    await processPublish({ postId }, helpers);
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))
+      .toMatchObject({ status: "processing", provider_handle: "tt-publish-1" });
+    const channel = eq(schema.channels.id, channelId);
+    await db.update(schema.channels).set({ deleted_at: new Date() }).where(channel);
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    await db.update(schema.channels).set({ deleted_at: null }).where(channel);
+    const { retryPost } = await import("./service");
+    await expect(retryPost(postId, WS)).rejects.toMatchObject({ status: 409 });
+    await processPublish({ postId }, helpers);
+    expect(calls.mock.calls.filter(([url]) => String(url).includes("video/init"))).toHaveLength(1);
+  });
+
   it("keeps accepted media processing, then records publication without another init", async () => {
     const { postId } = await direct();
     http();

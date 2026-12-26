@@ -7,12 +7,12 @@ import { emitPostEvent } from "./post-events";
 vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/notifications/alert", () => ({ dispatchAlert: vi.fn(async () => {}) }));
 vi.mock("./post-events", () => ({ emitPostEvent: vi.fn(async () => {}) }));
-const delivery = vi.hoisted(() => ({ status: "scheduled", set: vi.fn() }));
+const delivery = vi.hoisted(() => ({ removed: false, status: "scheduled", set: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   db: {
     query: {
       deliveries: { findFirst: async () => ({ id: "p", workspace_id: "w", channel_id: "c", status: delivery.status, scheduled_at: new Date(0), payload: {} }) },
-      channels: { findFirst: async () => ({ id: "c", platform: "tiktok", status: "disabled" }) },
+      channels: { findFirst: async () => delivery.removed ? undefined : ({ id: "c", platform: "tiktok", status: "disabled" }) },
       posts: { findFirst: async () => undefined },
     },
     update: () => ({ set: (values: unknown) => { delivery.set(values); return { where: () => ({ returning: async () => [] }) }; } }),
@@ -32,6 +32,18 @@ it("requests manual verification for an uncertain send and skips events if cance
     expect(delivery.set).toHaveBeenLastCalledWith(expect.objectContaining({ status: "unknown" }));
     expect(emitPostEvent).not.toHaveBeenCalled();
   } finally {
+    delivery.status = "scheduled";
+  }
+});
+
+it("requests manual verification when the channel disappears during processing", async () => {
+  delivery.status = "processing";
+  delivery.removed = true;
+  try {
+    await processPublish({ postId: "p" }, {} as JobHelpers);
+    expect(delivery.set).toHaveBeenLastCalledWith(expect.objectContaining({ status: "unknown" }));
+  } finally {
+    delivery.removed = false;
     delivery.status = "scheduled";
   }
 });

@@ -139,9 +139,9 @@ async function alertFailed(deliveryId: string, workspaceId: string, detail: stri
 }
 
 /** Land a delivery in `unknown` (indeterminate), but OBSERVABLE (PSA3): event + editorial needs_attention. */
-async function markUnknown(deliveryId: string, workspaceId: string, reason: string): Promise<void> {
+async function markUnknown(deliveryId: string, workspaceId: string, reason: string, expected: "sending" | "processing" = "sending"): Promise<void> {
   reason = redactSecrets(reason); // PSA13
-  if (!await setStatus(deliveryId, workspaceId, "unknown")) return;
+  if (!await setStatus(deliveryId, workspaceId, "unknown", {}, expected)) return;
   await reflectEditorial(deliveryId, workspaceId, "needs_attention");
   await emitPostEvent(workspaceId, "post.unknown", deliveryId, { reason }).catch(() => {});
 }
@@ -281,10 +281,14 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   const channel = await db.query.channels.findFirst({
     where: and(eq(channels.id, post.channel_id), eq(channels.workspace_id, ws), isNull(channels.deleted_at)),
   });
+  if (post.status === "held" && channel?.status === "active") {
+    await drainIfActive(channel.id, ws);
+    return;
+  }
   const encryptedSession = (post.payload as Record<string, unknown>)._youtubeUploadSession;
   function channelUnavailable(blocked?: { id: string; platform: string; status: string }) {
-    if (post.status === "sending" && typeof encryptedSession !== "string") {
-      return markUnknown(postId, ws, "The channel is unavailable. Check the platform to see whether this post was published.");
+    if ((post.status === "sending" || post.status === "processing") && typeof encryptedSession !== "string") {
+      return markUnknown(postId, ws, "The channel is unavailable. Check the platform to see whether this post was published.", post.status);
     }
     return blocked
       ? holdForChannel(postId, ws, post.status, blocked)
