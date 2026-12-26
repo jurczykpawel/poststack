@@ -35,7 +35,7 @@ export const DRAIN_BATCH_SIZE = 300;
  *
  * The standard 24h messaging window is anchored on the recipient's last inbound message
  * (`conversations.last_inbound_at`). Operations that window doesn't describe — a public
- * comment, a comment-to-DM private reply, a follow-gate re-check — use a window anchored on
+ * comment, a comment-to-DM private reply, a follow-gate re-check, a Story — use a window anchored on
  * when the operation was parked instead.
  */
 type WindowAnchor = "last_inbound_at" | "parked_at";
@@ -44,6 +44,7 @@ const DRAIN_POLICY: Record<string, { windowMs: number; anchor: WindowAnchor }> =
   "outgoing-private-reply": { windowMs: 7 * DAY_MS, anchor: "parked_at" },
   "outgoing-comment": { windowMs: 7 * DAY_MS, anchor: "parked_at" },
   "follow-gate": { windowMs: DAY_MS, anchor: "parked_at" },
+  "publish-story": { windowMs: DAY_MS, anchor: "parked_at" },
 };
 
 export interface DrainResult {

@@ -17,7 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - The inbox now tells you when a channel was removed before you start typing a reply.
-- If an automatic Story loses access to your account, you’ll get one alert asking you to reconnect the channel.
+- If an automatic Story loses access to your account, you’ll get one alert asking you to reconnect the channel. A Story held for up to 24 hours is published once the channel works again; an older one is not.
 - Retrying a message after a channel error no longer sends a second copy if another attempt already delivered it.
 - Reconnecting a channel now puts held posts back on the schedule. Overdue posts publish immediately. When a Meta token or OAuth login covers multiple accounts, other paused or disabled channels stay that way until you select Resume or Enable. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
 - Pressing Enter after an account switch closes the warning and keeps your draft. Reaction details now say when names were removed. Insights explains which platforms support statistics, and removing a channel tells you what happens to past statistics.

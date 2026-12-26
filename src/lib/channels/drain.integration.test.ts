@@ -56,7 +56,7 @@ afterAll(async () => {
 /** Park a held delivery on the ledger, optionally with a linked inbox `held` message row. */
 async function seedHeld(opts: {
   key: string;
-  task: "outgoing-message" | "outgoing-comment" | "outgoing-private-reply" | "follow-gate";
+  task: "outgoing-message" | "outgoing-comment" | "outgoing-private-reply" | "follow-gate" | "publish-story";
   payload: Record<string, unknown>;
   withMessageRow?: boolean;
 }): Promise<{ heldMessageId?: string }> {
@@ -176,6 +176,19 @@ describe("drainChannel (real Postgres) — park + drain end to end", () => {
 
   // a comment-triggered DM lives on a conversation with no inbound DM (last_inbound_at
   // NULL). It must not be expired the instant it drains: the window falls back to parked_at.
+  it("publishes a held Story within 24h of parking and expires an older one", async () => {
+    if (!TEST_DB) return;
+    const payload = { channelId: CH, deliveryId: "bbbbbbbb-0000-0000-0000-000000000001", storyClipHandles: ["clip-1"] };
+    await seedHeld({ key: "d-story", task: "publish-story", payload });
+    await seedHeld({ key: "d-story-old", task: "publish-story", payload });
+    await db.update(outboundDeliveries).set({ created_at: new Date(Date.now() - 25 * 60 * 60 * 1000) }).where(eq(outboundDeliveries.delivery_key, "d-story-old"));
+
+    expect(await drainChannel(CH)).toEqual({ enqueued: 1, expired: 1 });
+    expect((await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, "d-story-old") }))?.status).toBe("expired");
+    const jobs = await pool.query("select j.task_identifier, j.key, p.payload from graphile_worker.jobs j join graphile_worker._private_jobs p using (id)");
+    expect(jobs.rows).toEqual([{ task_identifier: "publish-story", key: "drain:d-story", payload: expect.objectContaining({ ...payload, idempotencyKey: "d-story" }) }]);
+  });
+
   it("does not expire an outgoing-message when last_inbound_at is NULL (within the parked window)", async () => {
     if (!TEST_DB) return;
     await setAnchor(null);
