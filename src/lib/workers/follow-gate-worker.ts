@@ -6,6 +6,7 @@ import { channels, contacts, outboundDeliveries } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
 import { TokenInvalidError, MessagingPolicyError } from "@/lib/platforms/errors";
+import { drainIfActive } from "@/lib/channels/drain";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { addJobTx } from "@/lib/queue/client";
 
@@ -46,9 +47,9 @@ export async function processFollowGate(
   const unlessResolved = ne(outboundDeliveries.status, "sent");
 
   // Park this gate on the ledger as `held` so a drain can replay it after recovery.
-  const parkHeld = async (workspaceId: string, lastError: string | null) => {
+  const parkHeld = async (workspaceId: string, lastError: string, rejectedToken?: string) => {
     const heldPayload = { ...payload, idempotencyKey: deliveryKey };
-    await db
+    const parked = await db
       .insert(outboundDeliveries)
       .values({
         delivery_key: deliveryKey,
@@ -65,7 +66,9 @@ export async function processFollowGate(
         target: outboundDeliveries.delivery_key,
         set: { status: "held", payload: heldPayload, last_error: lastError, updated_at: new Date() },
         setWhere: unlessResolved,
-      });
+      }).returning({ id: outboundDeliveries.id });
+    if (rejectedToken !== undefined) await markChannelNeedsReauth(channelId, lastError, undefined, rejectedToken);
+    if (parked.length) await drainIfActive(channelId, workspaceId);
   };
 
   const channel = await db.query.channels.findFirst({
@@ -118,8 +121,7 @@ export async function processFollowGate(
     }
   } catch (e) {
     if (e instanceof TokenInvalidError) {
-      await parkHeld(channel.workspace_id, e.message);
-      await markChannelNeedsReauth(channelId, e.message);
+      await parkHeld(channel.workspace_id, e.message, channel.token_encrypted);
       helpers.logger.info(`channel ${channelId} token invalid on follow check, gate held`);
       return;
     }

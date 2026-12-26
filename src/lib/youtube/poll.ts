@@ -73,10 +73,12 @@ export async function freshYouTubeAccessToken(channel: { id: string; token_encry
   const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
   if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel", true);
   const { accessToken, expiresAt: newExp } = await refreshYouTubeAccessToken(refreshToken);
+  const encrypted = encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp });
   await db
     .update(channels)
-    .set({ token_encrypted: encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp }), token_expires_at: new Date(newExp * 1000), needs_reauth_at: null })
+    .set({ token_encrypted: encrypted, token_expires_at: new Date(newExp * 1000), needs_reauth_at: null })
     .where(and(eq(channels.id, channel.id), isNull(channels.deleted_at)));
+  channel.token_encrypted = encrypted; // Match a subsequent 401 against this write.
   return accessToken;
 }
 
@@ -213,7 +215,7 @@ export async function pollYouTubeChannel(
     });
   } catch (err) {
     if (err instanceof YouTubeApiError && err.status === 401) {
-      await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+      await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
     console.error(`[youtube-poll] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);

@@ -11,6 +11,7 @@ import { provisionAutoReply } from "@/lib/autoreply/provision";
 import { hasFeature } from "@/lib/license/gate";
 import { ConfirmationRequiredError, TokenInvalidError, PermanentError, TransientError, RateLimitedError } from "@/lib/providers/errors";
 import { RETRY_PROMISE } from "@/lib/providers/http";
+import { drainIfActive } from "@/lib/channels/drain";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { tryConsume } from "@/lib/channels/rate-limit";
 import { addJob, addJobTx } from "@/lib/queue/client";
@@ -320,7 +321,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
       helpers.logger.error(redactSecrets(`publish status check failed for post ${postId}: ${errorText(err)}`));
       await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
         .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, "processing")));
-      if (err instanceof TokenInvalidError) await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+      if (err instanceof TokenInvalidError) await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
       if (err instanceof RateLimitedError) pollDelayMs = err.retryAfterSeconds * 1000;
     }
     await addJobTx(db, "publish", { postId }, { runAt: new Date(Date.now() + pollDelayMs), jobKey: `publish:${postId}` });
@@ -525,7 +526,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
       // AUD48: leave the post reattemptable FIRST; the channel flag + event are best-effort.
       if (!await setStatus(postId, ws, "held", { last_error: err.message }, attemptStatus)) return;
       await reflectEditorial(postId, ws, "held").catch(() => {}); // PSA3
-      await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+      await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
+      await drainIfActive(channel.id, ws);
       await emitPostEvent(ws, "post.held", postId, { reason: redactSecrets(err.message), platform: channel.platform }).catch(() => {});
       return; // reconnect + drain will retry
     }
@@ -566,5 +568,5 @@ async function holdForChannel(postId: string, ws: string, expected: DeliveryRow[
   if (!await setStatus(postId, ws, "held", { last_error: reason }, expected)) return;
   await reflectEditorial(postId, ws, "held"); // PSA3
   await emitPostEvent(ws, "post.held", postId, { reason, platform: channel.platform }).catch(() => {});
-  await dispatchAlert({ type: "delivery_held", workspaceId: ws, channelId: channel.id, platform: channel.platform, detail: reason }).catch(() => {});
+  if (!await drainIfActive(channel.id, ws)) await dispatchAlert({ type: "delivery_held", workspaceId: ws, channelId: channel.id, platform: channel.platform, detail: reason }).catch(() => {});
 }

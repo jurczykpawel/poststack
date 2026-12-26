@@ -139,6 +139,7 @@ async function deliverMessage(payload: OutgoingMessageJob, helpers: JobHelpers):
       // On-demand token refresh if near expiry (shared helper, also used by the email poll).
       const refresh = await refreshIfNearExpiry(channelId, provider, tokens);
       tokens = refresh.tokens;
+      if (refresh.tokenEncrypted) channel.token_encrypted = refresh.tokenEncrypted;
       if (refresh.refreshed) helpers.logger.info("Token refreshed on-demand before send");
 
       const sent = await provider.sendMessage(

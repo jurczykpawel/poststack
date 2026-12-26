@@ -231,6 +231,19 @@ describe("video title of a comment (real Postgres)", () => {
 });
 
 describe("freshYouTubeAccessToken", () => {
+  it.each([false, true])("checks a comment 401 against the refreshed token (reconnected=%s)", async (reconnected) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ username: "known", token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+    globalThis.fetch = vi.fn(async () => Response.json({ access_token: "fresh", expires_in: 3600 })) as typeof fetch;
+    const fetchImpl = vi.fn(async () => {
+      if (reconnected) await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "replacement" }) }).where(eq(s.channels.id, CH));
+      return new Response(null, { status: 401 });
+    });
+    await poll.pollYouTubeChannel(CH, { fetchImpl: fetchImpl as typeof fetch });
+    expect(fetchImpl).toHaveBeenCalled();
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe(reconnected ? "active" : "needs_reauth");
+  });
+
   it("refreshes + persists when the stored token is near expiry", async () => {
     if (!TEST_DB) return;
     await db.update(s.channels)

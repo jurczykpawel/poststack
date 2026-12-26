@@ -16,21 +16,22 @@ export async function refreshIfNearExpiry(
   channelId: string,
   provider: SocialProvider,
   tokens: TokenData,
-): Promise<{ tokens: TokenData; refreshed: boolean }> {
+): Promise<{ tokens: TokenData; refreshed: boolean; tokenEncrypted?: string }> {
   if (!provider.requiresTokenRefresh() || typeof tokens.expires_at !== "number") return { tokens, refreshed: false };
   if (Date.now() / 1000 < tokens.expires_at - provider.refreshBufferSeconds()) return { tokens, refreshed: false };
   try {
     const fresh = await provider.refreshToken(tokens);
+    const tokenEncrypted = encryptTokens(fresh);
     await db
       .update(channels)
       .set({
         needs_reauth_at: null,
-        token_encrypted: encryptTokens(fresh),
+        token_encrypted: tokenEncrypted,
         token_expires_at:
           typeof fresh.expires_at === "number" && fresh.expires_at > 0 ? new Date(fresh.expires_at * 1000) : null,
       })
       .where(and(eq(channels.id, channelId), isNull(channels.deleted_at)));
-    return { tokens: fresh, refreshed: true };
+    return { tokens: fresh, refreshed: true, tokenEncrypted };
   } catch (err) {
     if (provider.platform === "gmail" && err instanceof TokenInvalidError) throw err;
     return { tokens, refreshed: false };

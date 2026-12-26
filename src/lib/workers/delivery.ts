@@ -3,6 +3,7 @@ import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, conversations, messages, outboundDeliveries, type Platform } from "@/db/schema";
 import { TokenInvalidError, MessagingPolicyError, RateLimitError, isAmbiguousSendError, noteSendError, deliveryErrorText } from "@/lib/platforms/errors";
+import { drainIfActive } from "@/lib/channels/drain";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { addJob } from "@/lib/queue/client";
@@ -231,7 +232,7 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
   // drain can re-dispatch the exact operation later, and run the worker's local park
   // (e.g. an inbox `held` row). The stored payload pins `idempotencyKey` to this delivery key
   // (so the replay reuses this very row) and points back at the parked local row.
-  const markHeld = async (workspaceId: string, lastError: string | null): Promise<boolean> => {
+  const markHeld = async (workspaceId: string, lastError: string | null, rejectedToken?: string): Promise<boolean> => {
     const heldPayload: Record<string, unknown> = { ...payload, idempotencyKey: deliveryKey };
     const parked = await db.transaction(async (tx) => {
       const state = { status: "held" as const, payload: heldPayload, last_error: lastError };
@@ -256,8 +257,9 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
       }
       return true;
     });
+    if (rejectedToken !== undefined) await markChannelNeedsReauth(channelId, lastError!, undefined, rejectedToken);
     // The send is parked awaiting a drain — surface it (throttled per channel).
-    if (parked) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
+    if (parked && !await drainIfActive(channelId, workspaceId)) await dispatchAlert({ type: "delivery_held", channelId, workspaceId, detail: lastError ?? undefined });
     return parked;
   };
 
@@ -420,13 +422,12 @@ async function attemptDelivery(args: RunDeliveryArgs, keepQuiet: () => void): Pr
       // `failed` (reattemptable) and rethrow so the retry re-sends — otherwise the retry would
       // see a stuck `sending` and drop the message as an `unknown` crash.
       try {
-        await markHeld(channel.workspace_id, e.message);
-        await markChannelNeedsReauth(channelId, e.message);
+        await markHeld(channel.workspace_id, e.message, channel.token_encrypted);
       } catch (markErr) {
         await recordFailure(e.message);
         throw markErr;
       }
-      helpers.logger.info(`channel ${channelId} token invalid on ${taskName} — held + needs_reauth`);
+      helpers.logger.info(`channel ${channelId} token invalid on ${taskName} — held`);
       return "held";
     }
     if (e instanceof MessagingPolicyError) {

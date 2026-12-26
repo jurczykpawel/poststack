@@ -458,6 +458,37 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  const drains = async (id: string) => (await db.execute(sql`select key from graphile_worker.jobs where key = ${`drain-channel:${id}`}`)).rows;
+
+  it.each(["active", "paused"] as const)("rejects an old token after the channel becomes %s", async (state) => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await scenario();
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish")
+      .mockImplementationOnce(async () => {
+        await db.update(schema.channels).set(state === "paused" ? { status: state } : { token_encrypted: encryptTokens({ access_token: "replacement" }) }).where(eq(schema.channels.id, channelId));
+        throw new errs.TokenInvalidError("old");
+      }).mockResolvedValue({ providerHandle: "once" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("held");
+      expect((await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) }))?.status).toBe(state);
+      expect(alert).not.toHaveBeenCalled();
+      expect(await drains(channelId)).toHaveLength(state === "paused" ? 0 : 1);
+      if (state === "paused") return;
+      await (await import("@/lib/channels/drain")).drainChannel(channelId);
+      expect(await status(postId)).toBe("scheduled");
+      await processPublish({ postId }, helpers);
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(publish.mock.calls[1]![0].tokens.accessToken).toBe("replacement");
+    } finally {
+      publish.mockRestore();
+      alert.mockRestore();
+    }
+  });
+
   it("dead token during publish -> channel needs_reauth + post held", async () => {
     if (!TEST_DB) return;
     const { postId, channelId } = await scenario();
@@ -468,6 +499,7 @@ describe("publish worker (AUD27)", () => {
       expect(await status(postId)).toBe("held");
       const ch = await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) });
       expect(ch!.status).toBe("needs_reauth");
+      expect(await drains(channelId)).toHaveLength(0);
       const held = (await db.query.events.findMany({ where: eq(schema.events.type, "post.held") }))[0];
       expect(held.payload).toMatchObject({ workspaceId: WS, channelId, platform: "tiktok", status: "held", reason: "token dead" });
     } finally {

@@ -1,8 +1,19 @@
-import { and, eq, asc, gt, inArray, ne } from "drizzle-orm";
+import { and, eq, isNull, asc, gt, inArray, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, messages, conversations, outboundDeliveries, deliveries, posts } from "@/db/schema";
 import { addJob, addJobTx } from "@/lib/queue/client";
 import type { TaskName, TaskPayloadMap } from "@/lib/queue/types";
+
+/** Recovery may have drained the channel before the hold committed. */
+export async function drainIfActive(channelId: string, workspaceId: string) {
+  const channel = await db.query.channels.findFirst({
+    where: and(eq(channels.id, channelId), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)),
+    columns: { status: true },
+  });
+  if (channel?.status !== "active") return false;
+  await addJob("drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
+  return true;
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
