@@ -84,7 +84,7 @@ export async function upsertChannels(
      */
     augmentMessagingToken?: { token: string; expiresAt: Date };
   } = {}
-): Promise<{ recoveredChannelIds: string[] }> {
+): Promise<{ recoveredChannelIds: string[]; savedPlatformIds: string[] }> {
   const connectionMode = opts.connectionMode ?? "oauth";
   const sourceId = opts.sourceId ?? null;
   const dataAccessExpiresAt = opts.dataAccessExpiresAt ?? null;
@@ -131,7 +131,7 @@ export async function upsertChannels(
     const ordered = [...accounts].sort((a, b) =>
       a.platformId < b.platformId ? -1 : a.platformId > b.platformId ? 1 : 0,
     );
-    const out: { channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
+    const out: { platformId: string; channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
     for (const account of ordered) {
       const lockKey = `channel:${platform}:${account.platformId}`;
       // Plaintext token-death clock for the badge + proactive expiry cron (no decrypt needed).
@@ -160,6 +160,7 @@ export async function upsertChannels(
         columns: { id: true, status: true, workspace_id: true, token_encrypted: true },
       });
       if (live && live.workspace_id !== workspaceId) {
+        if (sourceId) continue;
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
@@ -236,7 +237,7 @@ export async function upsertChannels(
 
       if (!channel) continue;
       const recovered = live?.status === "needs_reauth";
-      out.push({ channelId: channel.id, recovered, isNew: !live, displayName: account.displayName });
+      out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live, displayName: account.displayName });
 
       // Reconnecting a broken channel recovers it — drain anything parked while it was down
       //. Enqueue the drain in the SAME transaction as the recovery (a transactional
@@ -271,7 +272,7 @@ export async function upsertChannels(
   }
 
   const recoveredChannelIds = results.filter((r) => r.recovered).map((r) => r.channelId);
-  return { recoveredChannelIds };
+  return { recoveredChannelIds, savedPlatformIds: results.map(r => r.platformId) };
 }
 
 /**
@@ -288,7 +289,7 @@ async function augmentMessagingTokens(
   accounts: ConnectedAccount[],
   augment: { token: string; expiresAt: Date },
   connectionMode: ChannelConnectionMode,
-): Promise<{ recoveredChannelIds: string[] }> {
+): Promise<{ recoveredChannelIds: string[]; savedPlatformIds: string[] }> {
   const expiresAtUnix = Math.floor(augment.expiresAt.getTime() / 1000);
 
   const ordered = [...accounts].sort((a, b) =>
@@ -296,7 +297,7 @@ async function augmentMessagingTokens(
   );
 
   const results = await db.transaction(async (tx) => {
-    const out: { channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
+    const out: { platformId: string; channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
     for (const account of ordered) {
       const lockKey = `channel:${platform}:${account.platformId}`;
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
@@ -335,7 +336,7 @@ async function augmentMessagingTokens(
         if (!updated) continue;
 
         const recovered = live.status === "needs_reauth";
-        out.push({ channelId: live.id, recovered, isNew: false, displayName: account.displayName });
+        out.push({ platformId: account.platformId, channelId: live.id, recovered, isNew: false, displayName: account.displayName });
         if (recovered) {
           await addJobTx(tx, "drain-channel", { channelId: live.id }, { jobKey: `drain-channel:${live.id}` });
         }
@@ -382,7 +383,7 @@ async function augmentMessagingTokens(
           },
         })
         .returning({ id: channels.id });
-      out.push({ channelId: channel.id, recovered: false, isNew: true, displayName: account.displayName });
+      out.push({ platformId: account.platformId, channelId: channel.id, recovered: false, isNew: true, displayName: account.displayName });
     }
     return out;
   });
@@ -401,5 +402,5 @@ async function augmentMessagingTokens(
   }
 
   const recoveredChannelIds = results.filter((r) => r.recovered).map((r) => r.channelId);
-  return { recoveredChannelIds };
+  return { recoveredChannelIds, savedPlatformIds: results.map(r => r.platformId) };
 }

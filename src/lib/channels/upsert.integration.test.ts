@@ -276,6 +276,11 @@ describe("upsertChannels (real Postgres)", () => {
         upsertChannels(WS2, "facebook", [{ platformId: PAGE, displayName: "Hijack", tokens: { access_token: "evil" } }]),
       ).rejects.toThrow(/another workspace/);
 
+      await expect(upsertChannels(WS2, "facebook", [
+        { ...account("Free"), platformId: "A-Free" }, account("Taken"),
+      ], { connectionMode: "manual_token" })).rejects.toThrow(/another workspace/);
+      expect(await db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS2) })).toHaveLength(0);
+
       const after = await getChannel();
       expect(after?.id).toBe(before?.id);
       expect(after?.token_encrypted).toBe(before?.token_encrypted); // not clobbered

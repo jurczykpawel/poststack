@@ -238,8 +238,10 @@ describe("syncAccountSource (real Postgres)", () => {
     expect((await listChannels({ workspaceId: WS })).items).toHaveLength(0);
     expect((await listChannels({ workspaceId: WS, showHidden: true })).items).toHaveLength(0);
 
-    if (action === "sync") await svc.syncAccountSource(sourceId);
-    else await svc.connectAccountSource(WS, "MASTER_TOKEN");
+    mockGraph();
+    const result = action === "sync" ? await svc.syncAccountSource(sourceId) : await svc.connectAccountSource(WS, "MASTER_TOKEN");
+    expect(result).toMatchObject({ connected: 0, byPlatform: { facebook: 0, instagram: 0 } });
+    expect(subscriptions()).toEqual([]);
 
     const after = await db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS) });
     expect(after.map((c) => c.id).sort()).toEqual(before.map((c) => c.id).sort());
@@ -361,4 +363,64 @@ it("refreshes the Facebook video carousel state on managed connect, sync and rec
   mockGraph({ debug, fbPages: [{ ...page, tasks: undefined }], igPages: [] });
   await svc.connectAccountSource(WS, "MASTER_TOKEN");
   expect(await state()).toBe("unknown");
+});
+
+function subscriptions() {
+  return vi.mocked(globalThis.fetch).mock.calls.flatMap(([input]) =>
+    String(input).match(/\/([^/]+)\/subscribed_apps/)?.slice(1) ?? []);
+}
+
+describe("managed accounts shared across workspaces", () => {
+  const other = "dddddddd-0000-0000-0000-0000000000d2";
+  const pages = (...ids: string[]) => ({ igPages: [], fbPages: ids.map(id => ({ id, name: id, access_token: "PT" })) });
+  const source = () => db.query.accountSources.findFirst({ where: eq(s.accountSources.workspace_id, WS) });
+  const owner = () => db.query.channels.findFirst({ where: eq(s.channels.workspace_id, other) });
+
+  beforeEach(async () => {
+    await db.insert(s.workspaces).values({ id: other, name: "Other", slug: other });
+    const { upsertChannels } = await import("./upsert");
+    await upsertChannels(other, "facebook", [{ platformId: "FB1", displayName: "X", tokens: { access_token: "original" } }]);
+  });
+
+  afterEach(async () => {
+    await db.delete(s.workspaces).where(eq(s.workspaces.id, other));
+  });
+
+  it.each(["connect", "sweep"])("%s keeps available Pages active", async action => {
+    const before = await owner();
+    if (action === "sweep") {
+      mockGraph(pages("Y"));
+      await svc.connectAccountSource(WS, "MASTER");
+    }
+    mockGraph(pages("FB1", "Y", "Z"));
+    if (action === "sweep") expect(await svc.sweepAccountSources()).toMatchObject({ failed: 0 });
+    else expect(await svc.connectAccountSource(WS, "MASTER")).toMatchObject({ connected: 2, byPlatform: { facebook: 2, instagram: 0 } });
+    expect(subscriptions().sort()).toEqual(["Y", "Z"]);
+    expect(await owner()).toEqual(before);
+    expect((await source())?.status).toBe("active");
+    const rows = await db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS) });
+    expect(rows.map(c => [c.platform_id, c.status]).sort()).toEqual([["Y", "active"], ["Z", "active"]]);
+  });
+
+  it("subscribes the available Instagram account via its taken Page", async () => {
+    mockGraph();
+    expect(await svc.connectAccountSource(WS, "MASTER")).toMatchObject({ connected: 1, byPlatform: { facebook: 0, instagram: 1 } });
+    expect(subscriptions()).toEqual(["FB1"]);
+  });
+
+  it("rejects fully taken connects before writing the source and still allows sync", async () => {
+    mockGraph(pages("FB1"));
+    await expect(svc.connectAccountSource(WS, "NEW")).rejects.toBeInstanceOf(MetaTokenError);
+    expect(await source()).toBeUndefined();
+    mockGraph(pages("Y"));
+    const { sourceId } = await svc.connectAccountSource(WS, "OLD");
+    mockGraph(pages("FB1"));
+    expect((await svc.syncAccountSource(sourceId)).connected).toBe(0);
+    expect((await source())?.status).toBe("active");
+    await svc.markSourceNeedsReauth(sourceId, "expired");
+    const before = await source();
+    await expect(svc.connectAccountSource(WS, "NEW")).rejects.toBeInstanceOf(MetaTokenError);
+    expect(await source()).toEqual(before);
+    expect(subscriptions()).toEqual([]);
+  });
 });

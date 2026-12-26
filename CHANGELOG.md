@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
 
 ### Fixed
+- Managed connections now skip accounts already connected in another workspace so your other channels keep working.
 - Reconnecting a channel now keeps it connected even if an earlier token check or refresh finishes later.
 - Compose hides media inputs for text posts and wraps long words in every channel preview.
 - Canceled posts stay canceled when a channel goes offline during publishing.

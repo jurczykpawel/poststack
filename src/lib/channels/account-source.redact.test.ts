@@ -24,6 +24,10 @@ vi.mock("@/lib/db", () => {
           findFirst: async () => ({ status: "active", workspace_id: "ws-1", display_name: "Acme" }),
         },
       },
+      transaction: (run: (tx: unknown) => Promise<unknown>) => run({
+        execute: async () => undefined,
+        query: { channels: { findFirst: async () => ({ workspace_id: "ws-2" }) } },
+      }),
       update: () => chain,
     },
   };
@@ -81,5 +85,14 @@ describe("markSourceNeedsReauth — secret redaction [A2]", () => {
     expect(alertCalls.length).toBe(1);
     expect(String(alertCalls[0].detail)).not.toContain(SECRET);
     expect(String(alertCalls[0].detail)).toContain("[REDACTED]");
+  });
+});
+
+it("a managed sync skips a Page owned by another workspace", async () => {
+  const { upsertChannels } = await import("./upsert");
+  await expect(upsertChannels("ws-1", "facebook", [
+    { platformId: "X", displayName: "Page", tokens: { access_token: "page" } },
+  ], { sourceId: "source", connectionMode: "derived" })).resolves.toEqual({
+    savedPlatformIds: [], recoveredChannelIds: [],
   });
 });
