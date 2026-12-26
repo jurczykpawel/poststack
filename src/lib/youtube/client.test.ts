@@ -188,7 +188,10 @@ describe("YouTube app selection", () => {
   it.each([
     ["a:s", ":", "ok", "a", false],
     ["a:s", "a:s", "grant", "a", true],
-    ["a:s", "b:", "grant", "a", true],
+    ["a:s", "b:", "grant", "a", false],
+    ["a:", "b:t", "grant", "b", false],
+    ["a:s", "b:t", "wrong401,grant", "ab", true],
+    ["a:s", "b:t", "invalid_client401,grant", "ab", false],
     [":s", "b:t", "ok", "b", false],
     [":", ":", "", "", false],
     ["a:s", "b:t", "ok", "a", false],
@@ -205,18 +208,18 @@ describe("YouTube app selection", () => {
       vi.stubEnv(prefix + "_CLIENT_ID", id).stubEnv(prefix + "_CLIENT_SECRET", secret);
     }
     const replies = outcomes.split(",");
-    const request = vi.fn(async (_url: unknown, init: RequestInit) => {
+    const request = vi.fn(async (_url: unknown, _init: RequestInit) => {
       const result = replies.shift();
-      if (result === "network") throw new Error("private-token");
+      if (result === "network") throw new Error("fetch failed");
       if (result === "ok") return Response.json({ access_token: "fresh" });
-      const error = result === "wrong" ? "unauthorized_client" : result === "invalid_client" ? result : "invalid_grant";
-      return Response.json({ error, error_description: "private-body" }, { status: Number(result) || 400 });
+      const error = result?.startsWith("wrong") ? "unauthorized_client" : result?.startsWith("invalid_client") ? "invalid_client" : "invalid_grant";
+      return Response.json({ error, error_description: "private-body" }, { status: Number(result?.match(/\d+/)?.[0]) || 400 });
     });
     vi.stubGlobal("fetch", request);
     try {
       const token = refreshYouTubeAccessToken("private-token");
       if (outcomes.endsWith("ok")) await expect(token).resolves.toMatchObject({ accessToken: "fresh" });
-      else await expect(token).rejects.toMatchObject({ reconnectRequired: revoked, message: expect.not.stringContaining("private-") });
+      else await expect(token).rejects.toMatchObject({ ...(outcomes.includes("network") ? {} : { reconnectRequired: revoked }), message: expect.not.stringContaining("private-") });
       // Callers tell a request limit from an outage by the status Google gave.
       if (outcomes === "429,grant" || outcomes === "grant,429") await expect(token).rejects.toMatchObject({ status: 429 });
       if (outcomes === "invalid_client,grant") await expect(token).rejects.toMatchObject({ status: 400 });

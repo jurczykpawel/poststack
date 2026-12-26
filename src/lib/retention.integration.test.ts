@@ -443,6 +443,21 @@ describe("YouTube data lifetime (prune-old-messages, real Postgres)", () => {
     }
   });
 
+  it("keeps comments when the app that may own the token has no secret", async () => {
+    if (!TEST_DB) return;
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "").stubEnv("YOUTUBE_CLIENT_ID", "direct").stubEnv("YOUTUBE_CLIENT_SECRET", "secret");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "invalid_grant" }, { status: 400 })));
+    try {
+      const c = await commenter(10);
+      await lost(ago(7));
+      await sweep();
+      expect((await left(c)).logs).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("purges after 6 days in needs_reauth when Google answers invalid_grant", async () => {
     if (!TEST_DB) return;
     const c = await commenter(10);

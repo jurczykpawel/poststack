@@ -9,7 +9,12 @@ export async function refreshYouTubeAccessToken(refreshToken: string) {
   let refused: YouTubeApiError | undefined;
   let uncertain: unknown;
   for (const app of [dashboard, direct]) {
-    if (!app.clientId || !app.clientSecret) continue;
+    if (!app.clientId && !app.clientSecret) continue;
+    if (!app.clientId || !app.clientSecret) {
+      // This may be the app that owns the token, so another app's refusal proves nothing.
+      uncertain ??= new YouTubeApiError(503, "Google app settings are incomplete");
+      continue;
+    }
     if (app === direct && app.clientId === dashboard.clientId && app.clientSecret === dashboard.clientSecret) continue;
     try {
       return await refreshGoogleAccessToken({ ...app, refreshToken });
@@ -20,6 +25,5 @@ export async function refreshYouTubeAccessToken(refreshToken: string) {
     }
   }
   // A transient failure may have come from the only app that owns the token.
-  const failure = uncertain ?? revoked ?? refused;
-  throw failure instanceof YouTubeApiError ? failure : new YouTubeApiError(503, "Google token refresh failed");
+  throw uncertain ?? revoked ?? refused ?? new YouTubeApiError(503, "Google app settings are missing");
 }

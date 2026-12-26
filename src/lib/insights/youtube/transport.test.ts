@@ -66,8 +66,9 @@ describe("account", () => {
     await expect(connector.fetch(credential, query)).rejects.toEqual({ kind: "rate_limited", retryAfterSeconds: 12 * 3600 });
   });
   it.each([
-    [new YouTubeApiError(401, "No refresh token stored"), "invalid_token"],
-    [new YouTubeApiError(400, 'Google token refresh 400: {"error": "invalid_grant"}'), "invalid_token"],
+    [new YouTubeApiError(401, "No refresh token stored", true), "invalid_token"],
+    [new YouTubeApiError(400, 'Google token refresh 400: {"error": "invalid_grant"}', true), "invalid_token"],
+    [new YouTubeApiError(401, "Google token refresh 401"), "transient"],
     [new YouTubeApiError(503, "Google token refresh 503"), "transient"],
   ])("classifies a failed token refresh", async (error, kind) => {
     const http = stub();
