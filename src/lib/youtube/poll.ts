@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
 import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
