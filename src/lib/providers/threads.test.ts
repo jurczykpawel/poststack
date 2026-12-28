@@ -108,6 +108,7 @@ describe("threads comment on an own post", () => {
     ["an answer without a container id", { create: { status: 200, body: {} } }],
     ["a 500 on the status read", { status: { status: 500, body: {} } }],
     ["an abort while waiting", { status: abort() }],
+    ["a status answer that cannot be read", { status: { status: 200, body: {} } }],
     ["processing that takes too long", { status: th.containerInProgress }],
   ])("may start again after %s, as nothing was published", async (_name, steps) => {
     const fetcher = stub(steps);

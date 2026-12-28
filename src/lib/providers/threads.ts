@@ -171,7 +171,9 @@ async function prepareComment(tokens: TokenSet, postId: string, text: string): P
     const id = asString((await call("me/threads", { media_type: "TEXT", text, reply_to_id: postId })).id);
     if (!id) throw notReady;
     for (let attempt = 0; ; attempt++) {
-      if (containerStatus(await call(`${encodeURIComponent(id)}?fields=status,error_message`)) === "FINISHED") return id;
+      const json = await call(`${encodeURIComponent(id)}?fields=status,error_message`);
+      if (!json.status) throw notReady;
+      if (containerStatus(json) === "FINISHED") return id;
       const wait = COMMENT_WAITS_MS[attempt];
       if (!wait) throw notReady;
       await new Promise((resolve) => setTimeout(resolve, wait));
