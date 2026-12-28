@@ -8,9 +8,10 @@ import { safeFetch, SsrfError } from "./ssrf";
 import { casKey, SHA256_HEX } from "./cas";
 import { ingestStage, ingestStream } from "./ingest-stream";
 import { withIngestSlot } from "./ingest-limit";
+import { cleanFileName, fileNameFromUrl, PDF_RE, UNNAMED_DOCUMENT, type MediaKind } from "./kinds";
 
 export interface ProbeResult {
-  kind: "video" | "image";
+  kind: MediaKind;
   mime?: string;
   width?: number;
   height?: number;
@@ -40,6 +41,7 @@ export interface RegisterByUrlDeps {
   probe: Prober;
   resolve?: (host: string) => Promise<string[]>;
   handleId?: string;
+  fileName?: string | null;
 }
 
 /**
@@ -76,7 +78,7 @@ export async function registerByUrl(
           height: existing.height ?? undefined, durationSec: existing.duration_sec ?? undefined }
         : await ingestStage("probe", () => deps.probe(prefix, headerMime, file));
       return ingestStage("upload", () => registerKnownMedia(
-        { ...probe, checksum, size, mime: probe.mime ?? headerMime },
+        { ...probe, checksum, size, mime: probe.mime ?? headerMime, fileName: deps.fileName ?? fileNameFromUrl(url) },
         { storage: deps.storage, temporary, handleId: deps.handleId }, workspaceId,
       ));
     });
@@ -94,6 +96,13 @@ export async function getMedia(id: string, workspaceId: string): Promise<MediaRo
   return canonical ? { ...canonical, id: row.id, created_at: row.created_at, source_url: row.source_url, canonical_id: row.canonical_id } : row;
 }
 
+/** The name to show when this media address is a PDF document, else undefined. */
+export async function documentName(url: string, workspaceId: string): Promise<string | undefined> {
+  const row = await db.query.media.findFirst({ where: and(eq(media.workspace_id, workspaceId), or(eq(media.url, url), eq(media.source_url, url))), columns: { id: true } });
+  const asset = row && await getMedia(row.id, workspaceId);
+  if (asset?.kind === "document" || (!asset?.kind && PDF_RE.test(url))) return asset?.file_name ?? UNNAMED_DOCUMENT;
+}
+
 // ---------------------------------------------------------------------------
 // registerKnownMedia — link a content-addressed object by reference (no re-upload)
 // ---------------------------------------------------------------------------
@@ -101,11 +110,13 @@ export async function getMedia(id: string, workspaceId: string): Promise<MediaRo
 export interface KnownMedia {
   checksum: string;
   mime?: string;
-  kind: "video" | "image";
+  kind: MediaKind;
   size?: number;
   width?: number;
   height?: number;
   durationSec?: number;
+  /** Kept from the first registration of these bytes. */
+  fileName?: string | null;
 }
 
 export interface RegisterKnownDeps {
@@ -169,6 +180,7 @@ export async function registerKnownMedia(
         width: m.width ?? null,
         height: m.height ?? null,
         duration_sec: m.durationSec ?? null,
+        file_name: cleanFileName(m.fileName),
         status: "ready",
       }).onConflictDoNothing({ target: [media.workspace_id, media.checksum] }).returning();
       row = inserted ?? (await tx.query.media.findFirst({ where: byChecksum }))!;
@@ -204,7 +216,7 @@ export async function lockDeliveryMedia(tx: MediaTx, workspaceId: string, mediaI
 }
 
 export function listReadyMedia(workspaceId: string) {
-  return db.query.media.findMany({ where: and(eq(media.workspace_id, workspaceId), eq(media.status, "ready"), isNull(media.canonical_id)), orderBy: [desc(media.created_at), desc(media.id)], limit: 100, columns: { id: true, url: true, kind: true } });
+  return db.query.media.findMany({ where: and(eq(media.workspace_id, workspaceId), eq(media.status, "ready"), isNull(media.canonical_id)), orderBy: [desc(media.created_at), desc(media.id)], limit: 100, columns: { id: true, url: true, kind: true, file_name: true } });
 }
 
 export async function deleteMedia(requestedId: string, deps: { storage: Storage }, workspaceId: string) {

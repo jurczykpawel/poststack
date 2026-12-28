@@ -19,6 +19,7 @@ import { publishPosts } from "@/lib/content/publish-batch";
 import { resolveFormat } from "@/lib/content/publish";
 import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
+import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
 import { sequences as sequencesTbl, channels } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { renderPage } from "../layout";
@@ -41,6 +42,7 @@ const CONTENT_TYPES = [
   ["story", "Story"],
   ["article", "LinkedIn article"],
   ["carousel", "Carousel"],
+  ["document", "Document (PDF)"],
   ["text", "Text"],
 ] as const;
 
@@ -98,6 +100,11 @@ export const composeSchema = z.object({
     if (input.mediaUrl || input.mediaUrls?.length) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: TEXT_MEDIA_MSG });
     if (!draft && input.posts.some(p => !(p.description?.trim() || input.baseDescription?.trim() || input.baseHashtags?.trim()))) ctx.addIssue({ code: "custom", path: ["baseDescription"], message: CAPTION_MSG });
   } else if (!input.mediaUrl && !draft) ctx.addIssue({ code: "custom", path: ["mediaUrl"], message: ADD_MEDIA_MSG });
+  if (input.contentType === "document") {
+    const others = input.posts.filter(p => p.platform !== "linkedin").map(p => platformLabel(p.platform));
+    if (others.length) ctx.addIssue({ code: "custom", path: ["posts"], params: { fixable: true }, message: `${DOCUMENT_LINKEDIN_ONLY} Turn off ${others.join(", ")}.` });
+    if ((input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], params: { fixable: true }, message: DOCUMENT_ONE_FILE });
+  }
   if (input.contentType === "story" && (input.mediaUrls?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["mediaUrls"], message: "Story allows one image or video" });
   if (input.contentType === "story" && input.posts.some(p => !["facebook", "instagram"].includes(p.platform))) ctx.addIssue({ code: "custom", path: ["posts"], message: "Stories require Facebook or Instagram" });
 });
@@ -122,7 +129,7 @@ function captionLimits(platform: string): Record<string, number> {
   const max = (format: string) => Math.min(caps.find(c => c.format === format)?.caption?.maxLength ?? LIMITS.text, LIMITS.text);
   const media = (type: string) => max(resolveFormat(platform, type, "").format);
   return { text: max("text"), article: max("article"), carousel: caps.some(c => c.format === "carousel") ? max("carousel") : media("image"),
-    ...Object.fromEntries(["image", "video", "reel", "short", "story"].map(type => [type, media(type)])) };
+    ...Object.fromEntries(["image", "video", "reel", "short", "story", "document"].map(type => [type, media(type)])) };
 }
 
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
@@ -171,6 +178,9 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
   return out;
 }
 
+/** Alpine version of the document chip for the media chosen in the form. */
+const docThumb = (url: string) => html`<span class="doc-chip" data-document>${icon("file", "ico", 22)}<span class="doc-name" x-text="docName(${url})"></span></span>`;
+
 function composeScript(): Html {
   return html`<script>
     function psCompose() {
@@ -189,6 +199,7 @@ function composeScript(): Html {
           this.title = d.title || ""; this.type = d.contentType || "video";
           this.mediaUrl = d.mediaUrls?.[0] || d.mediaUrl || ""; this.extraMedia = (d.mediaUrls || []).slice(1); this.coverUrl = d.coverUrl || "";
           this.language = d.language || "";
+          if (this.type === "document") this.loadLibrary();
           this.baseDescription = d.baseDescription || ""; this.baseHashtags = d.baseHashtags || "";
           this.publishMode = d.publish?.mode || "draft";
           if (typeof d.publish?.at === "string") {
@@ -218,14 +229,24 @@ function composeScript(): Html {
         licAutoStory: seqCfg.canAutoStory,
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
-        extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
+        extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNames: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },
-        setMedia(urls) { var chosen = this.type === "carousel" && !this.allMedia().length; this.mediaUrl = urls[0] || ""; this.extraMedia = urls.slice(1); this.slideMenu = -1; if (urls.length > 1) this.type = "carousel"; else if (urls.length === 1 && !chosen) this.type = this.mediaVideo(urls[0]) ? "video" : "image"; },
+        setMedia(urls) { var chosen = this.type === "carousel" && !this.allMedia().length; this.mediaUrl = urls[0] || ""; this.extraMedia = urls.slice(1); this.slideMenu = -1; if (urls.length > 1) this.type = "carousel"; else if (urls.length === 1 && !chosen) this.type = this.mediaDocument(urls[0]) ? "document" : this.mediaVideo(urls[0]) ? "video" : "image"; },
         mediaLimit() { var targets = this.selectedPlatforms().filter(p => p.carouselMax); return targets.length ? Math.min(...targets.map(p => p.carouselMax)) : 20; },
-        addMedia(url, kind) {
+        addMedia(url, kind, name) {
           if (!url || this.allMedia().length >= this.mediaLimit()) return;
           if (kind) this.mediaKinds[url] = kind;
+          if (name) this.mediaNames[url] = name;
           this.setMedia([...this.allMedia(), url.trim()]); this.addOpen = false; this.additionalUrl = ""; this.mediaNotice = "";
+          this.suggestTitle(url.trim());
+        },
+        mediaDocument(url) { return this.mediaKinds[url] ? this.mediaKinds[url] === "document" : /\\.pdf([?#]|$)/i.test(url); },
+        urlName(url) { var last = url.split(/[?#]/)[0].split("/").pop(); try { return decodeURIComponent(last); } catch (e) { return last; } },
+        docName(url) { return this.mediaNames[url] || ${raw(JSON.stringify(UNNAMED_DOCUMENT))}; },
+        suggestTitle(url) {
+          if (!url || !this.mediaDocument(url) || this.title.trim()) return;
+          var name = this.mediaNames[url] || (/\\.pdf([?#]|$)/i.test(url) ? this.urlName(url) : "");
+          this.title = name.replace(/\\.pdf$/i, "").slice(0, 200);
         },
         moveMedia(i, step) { var urls = this.allMedia(), j = i + step; if (j < 0 || j >= urls.length) return; [urls[i], urls[j]] = [urls[j], urls[i]]; this.setMedia(urls); },
         removeMedia(i) { this.setMedia(this.allMedia().filter((_, n) => n !== i)); },
@@ -249,7 +270,7 @@ function composeScript(): Html {
         },
         async loadLibrary() {
           this.mediaBusy = true; this.mediaNotice = "";
-          try { var r = await fetch("/api/v1/media"); if (!r.ok) throw new Error("Could not load media library."); var b = await r.json(); this.library = b.data; this.libraryLoaded = true; this.library.forEach(m => this.mediaKinds[m.url] = m.kind); }
+          try { var r = await fetch("/api/v1/media"); if (!r.ok) throw new Error("Could not load media library."); var b = await r.json(); this.library = b.data; this.libraryLoaded = true; this.library.forEach(m => { this.mediaKinds[m.url] = m.kind; if (m.fileName) this.mediaNames[m.url] = m.fileName; }); }
           catch (e) { this.mediaNotice = e.message; } finally { this.mediaBusy = false; }
         },
         async deleteLibraryMedia(item) {
@@ -272,7 +293,7 @@ function composeScript(): Html {
         },
         async uploadMedia(file) {
           if (!file) return; this.mediaBusy = true;
-          try { var r = await fetch("/api/v1/media", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file }); var b = await r.json(); if (!r.ok) throw new Error(b.error?.message || "Upload failed."); this.addMedia(b.data.url, b.data.kind); }
+          try { var r = await fetch("/api/v1/media?fileName=" + encodeURIComponent(file.name || ""), { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file }); var b = await r.json(); if (!r.ok) throw new Error(b.error?.message || "Upload failed."); this.addMedia(b.data.url, b.data.kind, b.data.fileName); }
           catch (e) { this.mediaNotice = e.message; } finally { this.mediaBusy = false; }
         },
         brand: "", title: "", language: "", type: "video", mediaUrl: "", coverUrl: "", baseDescription: "", baseHashtags: "",
@@ -327,7 +348,7 @@ function composeScript(): Html {
           return { n: t.length, lim: lim, over: t.length > lim };
         },
         selectedPlatforms() { return this.availPlatforms.filter((p) => this.sel[p.platform] && this.sel[p.platform].on); },
-        previewImg() { var first = this.allMedia()[0]; return this.allMedia().length > 1 ? (this.mediaImage(first) ? first : "") : this.coverUrl || (this.mediaImage(first) ? first : ""); },
+        previewImg() { var first = this.allMedia()[0]; if (this.type === "document") return ""; return this.allMedia().length > 1 ? (this.mediaImage(first) ? first : "") : this.coverUrl || (this.mediaImage(first) ? first : ""); },
         pvPlatform() { var sp = this.selectedPlatforms(); return sp.find((p) => p.platform === this.pvTab) || sp[0]; },
         pvKey() { var pp = this.pvPlatform(); return pp ? pp.platform : ""; },
         hasOverride(p) { return !!(this.sel[p] && (this.sel[p].override || "").length); },
@@ -354,6 +375,13 @@ function composeScript(): Html {
           if (!this.title.trim()) b.push("Add a title");
           if (this.mediaBusy) b.push("Wait for the media upload to finish");
           if (!draft && !["article", "text"].includes(this.type) && !this.mediaUrl.trim()) b.push("Add media");
+          if (this.type === "document" || media.some(u => this.mediaDocument(u))) {
+            var others = sp.filter(p => p.platform !== "linkedin").map(p => p.name);
+            if (others.length) b.push("A PDF works only on LinkedIn. Turn off " + others.join(", "));
+            if (media.length > 1) b.push("A document post takes exactly one PDF");
+            else if (this.type !== "document") b.push("Set the content type to Document (PDF)");
+            else if (media.length && (this.mediaKinds[media[0]] ? !this.mediaDocument(media[0]) : this.mediaImage(media[0]) || this.mediaVideo(media[0]))) b.push("A document post takes one PDF file");
+          }
           if (this.type === "text") {
             var unsupported = sp.filter(p => !p.text).map(p => p.name);
             if (unsupported.length) b.push("Turn off " + unsupported.join(", ") + ": text-only posts are not supported there");
@@ -389,7 +417,7 @@ function composeScript(): Html {
             articleUrl: this.type === "article" ? this.articleUrl.trim() || undefined : undefined,
             brand: this.brand, title: this.title.trim(), contentType: this.allMedia().length > 1 ? "carousel" : this.type,
             mediaUrls: this.allMedia().length > 1 || this.type === "carousel" ? this.allMedia() : undefined,
-            mediaUrl: this.mediaUrl.trim(), coverUrl: this.type === "text" ? undefined : this.coverUrl.trim() || undefined,
+            mediaUrl: this.mediaUrl.trim(), coverUrl: ["text", "document"].includes(this.type) ? undefined : this.coverUrl.trim() || undefined,
             language: this.language || undefined,
             baseDescription: this.baseDescription || undefined, baseHashtags: this.baseHashtags || undefined,
             posts: this.selectedPlatforms().map((p) => {
@@ -508,23 +536,24 @@ async function composePage(
               <div class="media-row">
                 <div x-show="type !== 'text'" class="media-thumb">
                   <template x-if="previewImg()"><img :src="previewImg()" alt="" onerror="this.style.display='none'" /></template>
-                  <template x-if="!previewImg()">${icon("image", "ico", 22)}</template>
+                  <template x-if="!previewImg() &amp;&amp; !mediaDocument(mediaUrl.trim())">${icon("image", "ico", 22)}</template>
+                  <template x-if="!previewImg() &amp;&amp; mediaDocument(mediaUrl.trim())">${docThumb("mediaUrl.trim()")}</template>
                 </div>
                 <div class="media-fields">
                   <div class="fld-row">
                     <label class="fld" x-show="allMedia().length&lt;2"><span>Type</span><select x-model="type" x-ref="contentType" x-effect="type; $nextTick(() => $refs.contentType.dispatchEvent(new Event('change', {bubbles:true})))" aria-label="Content type">${typeOpts}</select></label>
                     <div class="fld" x-show="allMedia().length>1" x-cloak><span>Type</span><strong x-text="'Carousel (2–' + mediaLimit() + ' media)'"></strong></div>
                     <label class="fld" x-show="type === 'article'"><span>Article URL</span><input type="url" x-model="articleUrl" :required="type === 'article' &amp;&amp; publishMode !== 'draft'" placeholder="https://example.com/article" /></label>
-                    <label x-show="type !== 'text'" class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" :disabled="type === 'text'" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="!['article','text'].includes(type) &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
+                    <label x-show="type !== 'text'" class="fld grow"><span>Media URL</span><input type="url" x-model="mediaUrl" @change="suggestTitle(mediaUrl.trim())" :disabled="type === 'text'" aria-invalid="${mediaError ? "true" : "false"}" aria-describedby="compose-media-error" placeholder="https://cdn…/reel.mp4" :required="!['article','text'].includes(type) &amp;&amp; publishMode !== 'draft'" />${mediaError ? html`<span id="compose-media-error" role="alert" class="notice-err">${error}</span>` : ""}</label>
                   </div>
-                  <label x-show="type !== 'text'" class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" :disabled="type === 'text'" placeholder="https://cdn…/cover.png" /></label>
+                  <label x-show="type !== 'text' &amp;&amp; type !== 'document'" class="fld"><span>Cover URL <small>(optional)</small></span><input type="url" x-model="coverUrl" :disabled="type === 'text'" placeholder="https://cdn…/cover.png" /></label>
                 </div>
               </div>
               <div class="carousel-slides" role="list" aria-label="Media order" @keydown.escape.window="slideMenu=-1">
                 <template x-for="(url, i) in allMedia()" :key="i">
                   <div class="carousel-slide" role="listitem" data-compose-slide>
-                    <span class="media-thumb"><template x-if="mediaImage(url)"><img :src="url" alt="" /></template><template x-if="!mediaImage(url)">${icon("video", "ico", 22)}</template></span>
-                    <span class="carousel-url"><b x-text="'Media ' + (i+1)"></b><small x-text="url"></small></span>
+                    <span class="media-thumb"><template x-if="mediaImage(url)"><img :src="url" alt="" /></template><template x-if="!mediaImage(url) &amp;&amp; !mediaDocument(url)">${icon("video", "ico", 22)}</template><template x-if="mediaDocument(url)">${icon("file", "ico", 22)}</template></span>
+                    <span class="carousel-url"><b x-text="'Media ' + (i+1)"></b><small x-text="mediaDocument(url) ? docName(url) : url"></small></span>
                     <div class="carousel-actions" @click.outside="if (slideMenu===i) slideMenu=-1" :class="slideMenu===i ? 'open' : ''">
                       <button type="button" class="btn btn-sm carousel-more" aria-label="Media actions" :aria-expanded="slideMenu===i" @click="slideMenu=slideMenu===i ? -1 : i">⋯</button>
                       <div class="carousel-controls">
@@ -540,14 +569,14 @@ async function composePage(
               <div x-show="type !== 'text' &amp;&amp; addOpen" x-cloak class="compose-media-add">
                 <label class="fld"><span>Additional media URL</span><input type="url" x-model="additionalUrl" /></label>
                 <button type="button" class="btn btn-sm" :disabled="!additionalUrl.trim() || mediaBusy" @click="addMedia(additionalUrl)">Add URL</button>
-                <label class="fld"><span>Upload media</span><input type="file" :accept="fbVideoBlocked() ? 'image/*' : 'image/*,video/*'" :disabled="mediaBusy" @change="uploadMedia($event.target.files[0]); $event.target.value=''" /></label>
+                <label class="fld"><span>Upload media</span><input type="file" :accept="(fbVideoBlocked() ? 'image/*' : 'image/*,video/*') + ',application/pdf,.pdf'" :disabled="mediaBusy" @change="uploadMedia($event.target.files[0]); $event.target.value=''" /></label>
                 <button type="button" class="btn btn-sm" x-ref="mediaLibrary" :disabled="mediaBusy" @click="loadLibrary()">Media library</button>
                 <p class="card-hint" x-show="fbVideoBlocked()" x-text="videoCarouselHint"></p>
                 <p class="card-hint" role="status" x-show="libraryLoaded &amp;&amp; !library.length">No media in your library.</p>
                 <div class="carousel-library">
                   <template x-for="m in library" :key="m.id">
                     <div class="carousel-library-item">
-                      <button type="button" class="btn btn-sm" data-library-media :disabled="mediaBusy || allMedia().length>=mediaLimit() || (m.kind==='video' &amp;&amp; fbVideoBlocked())" :title="m.kind==='video' &amp;&amp; fbVideoBlocked() ? videoCarouselHint : ''" @click="addMedia(m.url,m.kind)"><span x-text="m.kind + ': ' + m.url"></span></button>
+                      <button type="button" class="btn btn-sm" data-library-media :disabled="mediaBusy || allMedia().length>=mediaLimit() || (m.kind==='video' &amp;&amp; fbVideoBlocked())" :title="m.kind==='video' &amp;&amp; fbVideoBlocked() ? videoCarouselHint : ''" @click="addMedia(m.url,m.kind)"><span x-text="m.kind + ': ' + (m.kind === 'document' ? docName(m.url) : m.url)"></span></button>
                       <button type="button" class="btn btn-sm btn-danger" :aria-label="'Delete media ' + m.url" :disabled="mediaBusy"
                         @click="$store.ui.ask({ title: 'Delete media?', body: 'Permanently delete this file from your media library?', label: 'Delete media' }, () => deleteLibraryMedia(m))">Delete</button>
                     </div>
@@ -564,7 +593,7 @@ async function composePage(
           <section class="panel" x-show="brand" x-cloak>
             <div class="panel-head"><h3>Caption</h3><span class="panel-sub" x-text="capSub()"></span></div>
             <div class="compose-body">
-              <label class="fld"><span>Title <small x-text="isOn('tiktok') &amp;&amp; ['image','carousel'].includes(type) ? '(TikTok photo title, max 90)' : '(internal)'">(internal)</small></span><input type="text" x-model="title" maxlength="200" placeholder="Internal title" required /></label>
+              <label class="fld"><span>Title <small x-text="type === 'document' ? '(document title on LinkedIn)' : isOn('tiktok') &amp;&amp; ['image','carousel'].includes(type) ? '(TikTok photo title, max 90)' : '(internal)'">(internal)</small></span><input type="text" x-model="title" maxlength="200" placeholder="Internal title" required /></label>
               <label class="fld"><span>Post language</span><select x-model="language" aria-label="Post language">
                 <option value="">Not set</option><option value="pl">Polski</option><option value="en">English</option>
               </select></label>
@@ -684,10 +713,11 @@ async function composePage(
                 <div class="pv-media" x-show="type !== 'text' || allMedia().length">
                   <template x-if="previewImg()"><img :src="previewImg()" alt="" onerror="this.style.display='none'" /></template>
                   <template x-if="allMedia().length>1 &amp;&amp; mediaVideo(allMedia()[0])"><video :src="allMedia()[0]" controls muted playsinline preload="metadata"></video></template>
-                  <template x-if="!previewImg() &amp;&amp; mediaUrl &amp;&amp; !(allMedia().length>1 &amp;&amp; mediaVideo(allMedia()[0]))">${icon("video", "ico", 30)}</template>
+                  <template x-if="!previewImg() &amp;&amp; mediaUrl &amp;&amp; !mediaDocument(mediaUrl.trim()) &amp;&amp; !(allMedia().length>1 &amp;&amp; mediaVideo(allMedia()[0]))">${icon("video", "ico", 30)}</template>
+                  <template x-if="!previewImg() &amp;&amp; mediaDocument(mediaUrl.trim())">${docThumb("mediaUrl.trim()")}</template>
                   <template x-if="!previewImg() && !mediaUrl">${icon("image", "ico", 30)}</template>
                 </div>
-                <div class="carousel-preview" x-show="allMedia().length>1"><span data-carousel-count x-text="'1 / ' + allMedia().length"></span><div class="carousel-strip"><template x-for="(url,i) in allMedia()" :key="i"><span class="media-thumb"><template x-if="mediaImage(url)"><img :src="url" alt="" /></template><template x-if="!mediaImage(url)">${icon("video", "ico", 16)}</template></span></template></div></div>
+                <div class="carousel-preview" x-show="allMedia().length>1"><span data-carousel-count x-text="'1 / ' + allMedia().length"></span><div class="carousel-strip"><template x-for="(url,i) in allMedia()" :key="i"><span class="media-thumb"><template x-if="mediaImage(url)"><img :src="url" alt="" /></template><template x-if="!mediaImage(url) &amp;&amp; !mediaDocument(url)">${icon("video", "ico", 16)}</template><template x-if="mediaDocument(url)">${icon("file", "ico", 16)}</template></span></template></div></div>
                 <p class="pv-cap" x-text="captionFor(pvKey()) || 'No caption'"></p>
                 <div class="pv-foot">${heartGlyph}${icon("comment", "ico", 17)}${icon("send", "ico", 17)}<span class="compose-counter ct" :class="over(pvKey()) ? 'over' : ''"><span x-text="count(pvKey())"></span> / <span x-text="limit(pvKey())"></span></span></div>
               </article>

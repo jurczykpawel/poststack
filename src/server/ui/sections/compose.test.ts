@@ -46,3 +46,19 @@ it("wraps unbroken words in the shared channel preview", () => {
   const caption = css.match(/\.pv-cap\s*\{([^}]+)\}/)?.[1];
   expect(caption).toMatch(/overflow-wrap:\s*anywhere/);
 });
+
+describe("compose PDF document", () => {
+  const issues = (platforms: string[], extra: object = {}) => composeSchema.safeParse({
+    brand: "b", title: "t", contentType: "document", mediaUrl: "https://cdn.example/a.pdf",
+    posts: platforms.map((platform) => ({ platform })), ...extra,
+  }).error?.issues.map((i) => i.message) ?? [];
+
+  it("takes one PDF for LinkedIn", () => {
+    expect(issues(["linkedin"])).toEqual([]);
+  });
+
+  it("refuses other platforms and several files", () => {
+    expect(issues(["linkedin", "facebook"])).toEqual(["A PDF works only on LinkedIn. Turn off Facebook."]);
+    expect(issues(["linkedin"], { mediaUrls: ["https://cdn.example/a.pdf", "https://cdn.example/b.pdf"] })).toEqual(["A document post takes exactly one PDF."]);
+  });
+});

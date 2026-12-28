@@ -5,6 +5,8 @@ import { getCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import { retryPost, cancelDelivery, publishDeliveryNow, rescheduleDelivery, type DeliveryRow } from "@/lib/deliveries/service";
 import { getMedia, type MediaRow } from "@/lib/media/service";
+import { UNNAMED_DOCUMENT } from "@/lib/media/kinds";
+import { documentChip } from "../components/document-chip";
 import { ApiError } from "@/lib/api/response";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
@@ -80,6 +82,7 @@ function mediaPreview(media: MediaRow): Html {
   const imgSrc = media.kind === "image" ? safeHttpUrl(media.url) : null;
   const thumb = imgSrc
     ? html`<img class="media-thumb" src="${imgSrc}" alt="" loading="lazy" />`
+    : media.kind === "document" ? documentChip(media.file_name ?? UNNAMED_DOCUMENT)
     : html`<div class="media-thumb media-thumb-video" aria-hidden="true">${icon("play", "ico", 18)}</div>`;
   return html`<div class="media-item">
     ${thumb}

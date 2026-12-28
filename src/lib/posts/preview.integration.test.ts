@@ -255,6 +255,17 @@ describe("deliveryPostCard (a post PostStack published)", () => {
     expect(await preview.deliveryPostCard(WS, DELIVERY)).toMatchObject({ url: `https://x.com/i/web/status/${id}` });
   });
 
+  it("names a PDF document instead of showing a picture", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.media).set({ kind: "document", file_name: "Guide <1>.pdf" }).where(eq(s.media.workspace_id, WS));
+    const { postPreview } = await import("@/server/ui/components/post-preview");
+    const card = await preview.deliveryPostCard(WS, DELIVERY);
+    expect(card).toMatchObject({ imageUrl: null, documentName: "Guide <1>.pdf" });
+    expect(String(await postPreview(card!))).toContain("Guide &lt;1&gt;.pdf");
+    await db.update(s.media).set({ file_name: null }).where(eq(s.media.workspace_id, WS));
+    expect(await preview.deliveryPostCard(WS, DELIVERY)).toMatchObject({ documentName: "PDF document" });
+  });
+
   it("builds the card from our own rows without calling the platform", async () => {
     if (!TEST_DB) return;
     graph(500, {});

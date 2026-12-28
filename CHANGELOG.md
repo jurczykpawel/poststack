@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- LinkedIn: publish a PDF as a scrollable document from your profile or Company Page. Choose the “Document (PDF)” type, pick a PDF from your library or computer and give it a title. PDFs up to 100 MB and 300 pages; the media library also accepts them through the API, with an optional file name.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

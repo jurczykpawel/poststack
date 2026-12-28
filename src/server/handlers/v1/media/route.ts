@@ -7,6 +7,7 @@ import { deleteMedia, getMedia, registerKnownMedia, listReadyMedia } from "@/lib
 import { SHA256_HEX } from "@/lib/media/cas";
 import { getStorage } from "@/lib/storage";
 import { enqueueIngest } from "@/lib/media/async-ingest";
+import { MEDIA_KINDS } from "@/lib/media/kinds";
 import { setTimeout as delay } from "node:timers/promises";
 import { LIMITS } from "@/lib/api/limits";
 import { readJsonBody } from "@/lib/api/body-limit";
@@ -18,7 +19,8 @@ const registerBody = z
     url: z.string().url().max(LIMITS.url),
     sha256: z.string().regex(SHA256_HEX).optional(),
     mime: z.string().max(128).optional(),
-    kind: z.enum(["video", "image"]).optional(),
+    kind: z.enum(MEDIA_KINDS).optional(),
+    fileName: z.string().max(LIMITS.url).optional(),
     size: z.number().int().positive().optional(),
     durationSec: z.number().int().positive().optional(),
     width: z.number().int().positive().optional(),
@@ -37,20 +39,20 @@ const registerBody = z
 export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateWithScope(request, "media:write");
   if (!auth) return ApiErrors.unauthorized();
-  if (/^(image\/|video\/|application\/octet-stream)/i.test(request.headers.get("content-type") ?? "")) {
+  if (/^(image\/|video\/|application\/(pdf|octet-stream))/i.test(request.headers.get("content-type") ?? "")) {
     return created(camelizeKeys(await uploadMedia(request, auth.workspaceId)));
   }
   const body = await readJsonBody(request, {});
   const parsed = registerBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
-  const { url, sha256, mime, kind, size, durationSec, width, height } = parsed.data;
+  const { url, sha256, mime, kind, size, durationSec, width, height, fileName } = parsed.data;
   const storage = getStorage();
 
   // `sha256 && kind && mime` is always true once sha256 is present (superRefine guarantees it); the
   // explicit conjunction also narrows kind/mime to non-undefined for TS.
   if (sha256 && kind && mime) {
     try {
-      const row = await registerKnownMedia({ checksum: sha256, mime, kind, size, durationSec, width, height }, { storage }, auth.workspaceId);
+      const row = await registerKnownMedia({ checksum: sha256, mime, kind, size, durationSec, width, height, fileName }, { storage }, auth.workspaceId);
       return created(camelizeKeys(row));
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "not_present")) throw e;
@@ -58,7 +60,7 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  let row = await enqueueIngest(url, auth.workspaceId);
+  let row = await enqueueIngest(url, auth.workspaceId, fileName);
   if (new URL(request.url).searchParams.get("wait") === "true") {
     const deadline = Date.now() + 60_000;
     while (row.status === "ingesting" && Date.now() < deadline && !request.signal.aborted) {
@@ -87,7 +89,7 @@ export async function GET(request: Request, id: string): Promise<Response> {
 export async function LIST(request: Request): Promise<Response> {
   const auth = await authenticateWithScope(request, "media:write");
   if (!auth) return ApiErrors.unauthorized();
-  return ok(await listReadyMedia(auth.workspaceId));
+  return ok((await listReadyMedia(auth.workspaceId)).map(camelizeKeys));
 }
 
 

@@ -1,10 +1,11 @@
 import { FACEBOOK_VIDEO_CAROUSEL_HINT, type VideoCarouselChannel } from "@/lib/platforms/facebook-video-carousel";
 import type { FormatCapability, Provider, PublishRequest } from "./types";
+import type { MediaKind } from "@/lib/media/kinds";
 
 export type ValidateResult = { ok: true } | { ok: false; errors: string[] };
 
-type CarouselMedia = { min: number; max: number; kinds: readonly ("image" | "video")[] };
-const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos" })[kind]).join(" or ");
+type CarouselMedia = { min: number; max: number; kinds: readonly MediaKind[] };
+const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos", document: "PDFs" })[kind]).join(" or ");
 export const carouselMinMessage = ({ min, kinds }: Omit<CarouselMedia, "max">) => `Add at least ${min} ${carouselItems(kinds)} for a carousel.`;
 export const carouselMaxMessage = ({ max, kinds }: Omit<CarouselMedia, "min">) => `A carousel can have up to ${max} ${carouselItems(kinds)}.`;
 

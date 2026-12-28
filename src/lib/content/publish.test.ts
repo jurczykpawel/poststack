@@ -168,3 +168,10 @@ describe("prependDisclosureNote", () => {
     );
   });
 });
+
+describe("PDF content", () => {
+  it.each(["linkedin", "facebook"])("resolves a PDF on %s to the document format", (platform) => {
+    expect(resolveFormat(platform, null, "https://cdn.example/a.pdf?x=1")).toEqual({ format: "document", kind: "document" });
+    expect(resolveFormat(platform, "document", "https://cdn.example/a")).toEqual({ format: "document", kind: "document" });
+  });
+});
