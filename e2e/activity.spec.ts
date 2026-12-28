@@ -123,7 +123,8 @@ test("webhooks and AI log fit the phone, details take the screen", async ({ page
     await gotoOk(page, `/activity?source=${source}`);
     await expect(rows(page)).toHaveCount(50);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    expect((await rows(page).first().boundingBox())!.height).toBeLessThan(90);
+    // The list may still be swapped once after the page opens.
+    await expect.poll(async () => (await rows(page).first().boundingBox())?.height).toBeLessThan(90);
     await shoot(page, testInfo.outputPath(`${source}-phone`));
     await rows(page).first().locator("a.dl-rowlink").click();
     const box = (await page.locator(".dl-detail").boundingBox())!;
