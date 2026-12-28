@@ -74,8 +74,14 @@ export function isKnownPlatform(platform: string): boolean {
   return isPublishablePlatform(platform) || inboundPlatforms().has(platform) || providerIdForPlatform(platform) !== platform;
 }
 
+/** The scopes recorded for a channel; undefined = never read. */
+export function grantedScopes(metadata: unknown): string[] | undefined {
+  const scopes = (metadata as { granted_scopes?: unknown } | null | undefined)?.granted_scopes;
+  return Array.isArray(scopes) && scopes.length ? scopes as string[] : undefined;
+}
+
 export function missingPublishScopes(ctx: ChannelCapabilityCtx): string[] {
   const required = ctx.platform === "facebook" ? "pages_manage_posts" : ctx.platform === "instagram" ? "instagram_content_publish" : null;
-  const scopes = ctx.metadata && typeof ctx.metadata === "object" && "granted_scopes" in ctx.metadata ? ctx.metadata.granted_scopes : undefined;
-  return required && Array.isArray(scopes) && scopes.length && !scopes.includes(required) ? [required] : [];
+  const scopes = grantedScopes(ctx.metadata);
+  return required && scopes && !scopes.includes(required) ? [required] : [];
 }

@@ -28,7 +28,7 @@ import {
 } from "@/lib/channels/service";
 import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
-import { can, missingPublishScopes } from "@/lib/channels/capabilities";
+import { can, missingPublishScopes, grantedScopes } from "@/lib/channels/capabilities";
 import { getProviderForPlatform, getProvider as getPublishProvider } from "@/lib/providers";
 import { renderSourcesManager, countSources } from "./sources";
 import { registerChannelPick } from "./channel-pick";
@@ -48,7 +48,7 @@ import { statusBadge, pill, dot, type Tone } from "../components/status";
 import { platformCell, platformLabel, platformColor, platformGlyph } from "../components/platform";
 import { btn } from "../components/button";
 import { icon } from "../components/icons";
-import { reconnectHref } from "../components/reconnect";
+import { allowCommentsHref, reconnectHref } from "../components/reconnect";
 import { SERVICE_SECRET_ATTRS } from "../components/secret-field";
 import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader, type ToastTone } from "../components/toast";
@@ -756,8 +756,12 @@ function firstCommentPanel(ch: PublicChannel, licensed: boolean, upgradeUrl: str
   if (!commenter) return html``;
   // Same out-of-band pattern as the Auto-Story panel: the control lives here, not in #ch-detail-head,
   // so the save action re-renders this panel in place (reflecting the saved value), no page reload.
+  const allow = commenter.scope && ch.connection_mode === "oauth" && !grantedScopes(ch.metadata)?.includes(commenter.scope)
+    ? html`<p class="set-lead">Comments need one more Threads permission. Allow it once, then reconnecting keeps it.</p>
+      <p><a class="btn btn-secondary btn-sm" href="${allowCommentsHref(ch.platform)}">Allow comments on Threads</a></p>`
+    : "";
   const body = licensed
-    ? html`<p class="set-lead">
+    ? html`${allow}<p class="set-lead">
         Auto-posted as the first comment under every post published to this channel
         (e.g. “link in the comments 👇”). Leave empty to turn it off.
         ${commenter.limit ? `Up to ${commenter.limit.max} characters.` : ""} ${commenter.note ?? ""}

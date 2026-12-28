@@ -156,6 +156,10 @@ export interface Provider {
   commentOnPost?(tokens: TokenSet, postId: string, message: string): Promise<{ platformMessageId: string }>;
   /** Optional: what the operator should know before using `commentOnPost`. */
   commentNotice?: string;
+  /** Optional: an opt-in OAuth scope `commentOnPost` needs; asked for only when the operator chooses. */
+  commentScope?: string;
+  /** Optional: the scopes the token was granted; undefined = could not be read. */
+  inspectScopes?(tokens: TokenSet): Promise<string[] | undefined>;
   publishStatus?(tokens: TokenSet, handle: PublishHandle, saveHandle?: (handle: string) => Promise<void>): Promise<PublishStatus>;
   /** Optional crash-recovery: did a prior attempt land? Engine prefers it; absence -> unknown. */
   reconcile?(tokens: TokenSet, handle: PublishHandle): Promise<"sent" | "not_sent" | "unknown">;

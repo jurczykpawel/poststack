@@ -208,7 +208,7 @@ async function withinDailyCap(channelId: string, perDay: number): Promise<boolea
  * failures so a first-comment hiccup never affects the published post.
  */
 async function enqueueFirstComment(
-  channel: { id: string; platform: Platform; default_first_comment: string | null },
+  channel: { id: string; platform: Platform; default_first_comment: string | null; metadata: unknown },
   request: PublishRequest,
   providerPostId: string,
   deliveryId: string,

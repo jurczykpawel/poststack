@@ -665,7 +665,8 @@ directly, subject to each platform's own developer-app setup and API access tier
 publish as your profile or as Company Pages you administer — see
 [DEPLOY → LinkedIn Company Pages](docs/DEPLOY.md#linkedin-company-pages).
 
-The automatic first comment (PRO) works on Facebook, Instagram, YouTube and X. On X it is a reply to
+The automatic first comment (PRO) works on Facebook, Instagram, YouTube, X and Threads. On Threads it needs one more permission (see
+[DEPLOY → Comments on Threads](docs/DEPLOY.md#comments-on-threads)). On X it is a reply to
 your post of up to 280 characters; X charges the app owner for each one, and more when it has a link.
 
 A YouTube video is published as a Short when it is square or vertical and up to 3 minutes long.

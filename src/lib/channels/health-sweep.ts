@@ -21,10 +21,11 @@ function providerReauthReason(platform: string): string {
 }
 
 /** Return a reconnect reason, false for healthy, or null for inconclusive checks. */
-export async function checkProviderHealth(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<string | false | null> {
+export async function checkProviderHealth(channel: { id: string; workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<string | false | null> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-    const info = await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
+    const provider = getProviderForPlatform(channel.platform);
+    const info = await provider.healthCheck(toTokenSet(blob));
     if (channel.platform === "discord" && info.accountId !== channel.platform_id)
       return "This webhook now points to a different Discord channel. Connect a webhook for the correct channel.";
     const meta = channel.metadata as Record<string, unknown> | undefined;
@@ -34,6 +35,8 @@ export async function checkProviderHealth(channel: { workspace_id: string; platf
           eq(channels.platform_id, channel.platform_id), eq(channels.token_encrypted, channel.token_encrypted),
           isNull(channels.deleted_at), eq(channels.status, "active"), sql`${channels.metadata}->>'memberId' is null`));
     }
+    const scopes = await provider.inspectScopes?.(toTokenSet(blob));
+    await recordGrantedScopes(channel.id, scopes, channel.workspace_id, channel.token_encrypted).catch(() => {});
     return false;
   } catch (err) {
     return err instanceof TokenInvalidError ? providerReauthReason(channel.platform) : null;

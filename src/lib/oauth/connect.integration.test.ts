@@ -404,3 +404,44 @@ describe("LinkedIn member grants", () => {
     expect(scope.split(" ")).toContain("w_organization_social");
   });
 });
+
+describe("Threads permissions", () => {
+  const redirectUri = "https://app/cb";
+  const BASE = "threads_basic,threads_content_publish";
+  let scopes: string[] | null;
+  async function connectThreads(opts: { comments?: boolean } = {}) {
+    await licenseInstance("pro");
+    const flow = await connect.startPublishOAuth("threads", redirectUri, AUTH, opts);
+    const params = new URL(flow.url).searchParams;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/debug_token")) return scopes ? Response.json({ data: { is_valid: true, scopes } }) : new Response(null, { status: 500 });
+      if (url.includes("/me?")) return Response.json({ id: "th-acc", username: "member" });
+      return Response.json({ access_token: `AT-${Math.random()}`, expires_in: 86400 });
+    }) as typeof fetch;
+    await connect.completePublishOAuth({ platform: "threads", redirectUri, auth: AUTH, code: "C", state: params.get("state")!,
+      cookieHeader: flow.cookies.map(c => c.split(";")[0]).join("; ") });
+    const row = await db.query.channels.findFirst({ where: eq(s.channels.workspace_id, WS) });
+    return { requested: params.get("scope"), metadata: row!.metadata as Record<string, unknown> | null };
+  }
+
+  it("asks for the same two permissions as before, and for replies only when asked", async () => {
+    scopes = BASE.split(",");
+    expect((await connectThreads()).requested).toBe(BASE);
+    expect((await connectThreads({ comments: true })).requested).toBe(`${BASE},threads_manage_replies`);
+    await expect(connect.startPublishOAuth("tiktok", redirectUri, AUTH, { comments: true })).rejects.toThrow("comment");
+  });
+
+  it("records what Threads granted and keeps the earlier record when it cannot be read", async () => {
+    scopes = [...BASE.split(","), "threads_manage_replies"];
+    expect((await connectThreads({ comments: true })).metadata).toMatchObject({ granted_scopes: scopes });
+    const granted = scopes;
+    scopes = null;
+    expect((await connectThreads()).metadata).toMatchObject({ granted_scopes: granted });
+  });
+
+  it("connects without a record when the read fails the first time", async () => {
+    scopes = null;
+    expect((await connectThreads()).metadata?.granted_scopes).toBeUndefined();
+  });
+});
