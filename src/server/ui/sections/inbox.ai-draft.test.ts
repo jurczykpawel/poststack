@@ -78,3 +78,32 @@ describe("renderThread — on-demand AI draft control", () => {
     expect(out).toContain("&lt;script&gt;");
   });
 });
+
+describe("renderThread — channel removal", () => {
+  const error = "This channel was removed. Connect it again to reply.";
+  const channel = { ...makeConv().channel, deleted_at: new Date() };
+  const removed = makeConv({ channel, last_inbound_at: new Date() });
+
+  it.each(["dm", "comment"])("locks %s replies and hides generation", async (thread_type) => {
+    const out = s(await renderThread(makeConv({ ...removed, thread_type }), [], { canAiDraft: true }));
+    expect(out).toContain(error);
+    expect(out).toContain('placeholder="Reply unavailable" disabled');
+    expect(out).not.toContain("/ai-draft");
+    expect(out).not.toContain('/reply"');
+  });
+
+  it("keeps a stale tab's text copyable with one notice", async () => {
+    const out = s(await renderThread(removed, [], { draft: "Keep me", error, clearReply: true }));
+    expect(out).toContain("readonly>Keep me</textarea>");
+    expect(out.split(error)).toHaveLength(2);
+  });
+
+  it("keeps the FREE upgrade prompt", async () => {
+    expect(s(await renderThread(removed, [], { canReply: false }))).toContain("PRO feature");
+  });
+
+  it.each(["active", "disabled", "paused", "needs_reauth"])("keeps replies available with status=%s", async (status) => {
+    const conv = makeConv({ channel: { ...channel, deleted_at: null, status }, last_inbound_at: new Date() });
+    expect(s(await renderThread(conv, [], { canAiDraft: true }))).toContain('/reply"');
+  });
+});

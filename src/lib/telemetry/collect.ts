@@ -96,10 +96,10 @@ const truthy = (v: string) => ["true", "1", "yes", "on"].includes(v.trim().toLow
  *  available (token-paste platforms like Telegram). */
 function configuredPlatforms(): string[] {
   const envRec = env as unknown as Record<string, string | undefined>;
-  return getSupportedPlatforms().filter((p) => {
+  return [...getSupportedPlatforms().filter((p) => {
     const required = getProvider(p).appConfigEnvVar;
     return !required || !!envRec[required];
-  });
+  }), "discord"];
 }
 
 /**

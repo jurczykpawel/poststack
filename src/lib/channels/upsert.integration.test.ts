@@ -154,6 +154,7 @@ describe("upsertChannels (real Postgres)", () => {
     expect(after?.display_name).toBe("Renamed");
     expect(after?.webhook_secret).toBe(before?.webhook_secret);
     expect(after?.id).toBe(before?.id);
+    expect((await db.execute(sql`select 1 from graphile_worker.jobs where task_identifier in ('drain-channel', 'resume-channel-enrollments')`)).rows).toHaveLength(0);
   });
 
   it("emits channel.created on first connect and channel.reconnected on a later connect", async () => {
@@ -179,10 +180,11 @@ describe("upsertChannels (real Postgres)", () => {
     expect(jobs.rows.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("deferDrain returns the recovered channels without enqueuing the drain (caller drains after confirming)", async () => {
+  it.each(["needs_reauth", "paused", "disabled", "removed"] as const)("defers the drain after %s", async state => {
     if (!TEST_DB) return;
     await upsertChannels(WS, "facebook", [account("X")]);
-    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.platform_id, PAGE));
+    await db.update(s.channels).set(state === "removed" ? { status: "disabled", deleted_at: new Date() } : { status: state })
+      .where(eq(s.channels.workspace_id, WS));
     const before = await db.execute(sql`select count(*)::int as n from graphile_worker.jobs where task_identifier = 'drain-channel'`);
     const { recoveredChannelIds } = await upsertChannels(WS, "facebook", [account("X")], { deferDrain: true });
     const c = await getChannel();
@@ -275,6 +277,11 @@ describe("upsertChannels (real Postgres)", () => {
       await expect(
         upsertChannels(WS2, "facebook", [{ platformId: PAGE, displayName: "Hijack", tokens: { access_token: "evil" } }]),
       ).rejects.toThrow(/another workspace/);
+
+      await expect(upsertChannels(WS2, "facebook", [
+        { ...account("Free"), platformId: "A-Free" }, account("Taken"),
+      ], { connectionMode: "manual_token" })).rejects.toThrow(/another workspace/);
+      expect(await db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS2) })).toHaveLength(0);
 
       const after = await getChannel();
       expect(after?.id).toBe(before?.id);

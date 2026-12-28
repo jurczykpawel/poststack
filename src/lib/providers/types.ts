@@ -8,6 +8,7 @@ import type { InsightsConnector } from "@/lib/insights/types";
 
 /** Publish-side token shape. The engine decrypts the channel token into this before calling publish. */
 export interface TokenSet {
+  grantedScopes?: string[];
   accessToken: string;
   refreshToken?: string;
   issuerClientKey?: string;

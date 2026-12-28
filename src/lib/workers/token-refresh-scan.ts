@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, lte, or } from "drizzle-orm";
+import { and, eq, gt, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { addJob } from "@/lib/queue/client";
@@ -115,8 +115,8 @@ export async function scanExpiringTokens(): Promise<{ enqueued: number }> {
     });
     await db
       .update(channels)
-      .set({ metadata: { ...meta, finalReauthReminderForExpiry: expiresAtIso } })
-      .where(eq(channels.id, ch.id));
+      .set({ metadata: sql`coalesce(${channels.metadata}, '{}'::jsonb) || ${JSON.stringify({ finalReauthReminderForExpiry: expiresAtIso })}::jsonb` })
+      .where(and(eq(channels.id, ch.id), eq(channels.workspace_id, ch.workspace_id)));
   }
 
   return { enqueued };

@@ -59,9 +59,9 @@ describe("threads provider", () => {
     expect(JSON.parse(h.providerHandle)).toMatchObject({ accountId: "th_1", format: "text" });
   });
 
-  it("all seven v1 providers are registered", () => {
+  it("all publish providers are registered", () => {
     expect(listProviders().map((p) => p.id).sort()).toEqual(
-      ["linkedin", "meta", "telegram", "threads", "tiktok", "x", "youtube"],
+      ["discord", "linkedin", "meta", "telegram", "threads", "tiktok", "x", "youtube"],
     );
   });
 });

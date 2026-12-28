@@ -1,5 +1,5 @@
 import { authenticateWithScope } from "@/lib/auth";
-import { ok, noContent, ApiErrors, zodDetails } from "@/lib/api/response";
+import { ok, noContent, ApiErrors, strictBodyDetails } from "@/lib/api/response";
 import { proGate } from "@/lib/api/pro-gate";
 import { getEndpoint, updateEndpoint, deleteEndpoint } from "@/lib/webhooks/endpoints";
 import { serializeEndpoint } from "../serialize";
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ webhookId: string }> };
 
-const patchSchema = z.object({
+const patchSchema = z.strictObject({
   url: z.string().min(1).max(2000).optional(),
   event_types: z.array(z.string().min(1).max(100)).max(50).optional(),
   active: z.boolean().optional(),
@@ -43,7 +43,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
   const { webhookId } = await ctx.params;
   const body = await readJsonBody(request, null);
   const parsed = patchSchema.safeParse(body);
-  if (!parsed.success) return ApiErrors.validationError(zodDetails(parsed.error));
+  if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, { events: "Use event_types instead." }));
 
   // updateEndpoint throws ApiError(404) for an unknown/cross-tenant id, 422 for a bad url/type.
   const ep = await updateEndpoint(auth.workspaceId, webhookId, {

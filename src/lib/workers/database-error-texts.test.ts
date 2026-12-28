@@ -9,11 +9,16 @@ const { stored, dispatchAlert, failure } = vi.hoisted(() => {
 vi.mock("@/lib/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/db")>()),
   db: {
+    insert: () => ({ values: (values: Record<string, unknown>) => ({
+      onConflictDoUpdate: () => ({ returning: async () => { stored.push(values); return [{ id: "row" }]; } }),
+    }) }),
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn((await import("@/lib/db")).db),
     query: {
-      channels: { findFirst: async () => ({ id: "ch", workspace_id: "ws", platform: "facebook", status: "active", platform_id: "page" }) },
+      outboundDeliveries: { findFirst: async () => undefined },
+      channels: { findFirst: async () => ({ id: "ch", workspace_id: "ws", platform: "facebook", status: "active", platform_id: "page", token_encrypted: "opaque" }) },
       webhookEvents: { findFirst: async () => undefined },
     },
-    update: () => ({ set: (values: Record<string, unknown>) => { stored.push(values); return { where: async () => {} }; } }),
+    update: () => ({ set: (values: Record<string, unknown>) => { stored.push(values); return { where: () => ({ returning: async () => [{ id: "row" }] }) }; } }),
   },
 }));
 vi.mock("@/lib/notifications/alert", () => ({ dispatchAlert }));
@@ -41,4 +46,22 @@ describe("event failure texts", () => {
   it("keeps the text of other errors", async () => {
     expect(await finalAttempt(new Error("Provider refused"))).toEqual({ alert: "Provider refused", column: "Provider refused" });
   });
+});
+
+vi.mock("@/lib/channels/health", () => ({ markChannelNeedsReauth: vi.fn() }));
+vi.mock("@/lib/channels/drain", () => ({ drainIfActive: async () => false }));
+
+it("holds an automatic Story when the publishing provider rejects its token", async () => {
+  const { runDelivery } = await import("./delivery");
+  const { TokenInvalidError } = await import("@/lib/providers/errors");
+  const { markChannelNeedsReauth } = await import("@/lib/channels/health");
+  stored.length = 0;
+  await expect(runDelivery({
+    channelId: "ch", deliveryKey: "auto-story:post", taskName: "publish-story", payload: {},
+    helpers: { job: { id: "job" }, logger: { info() {} } } as never,
+    send: async () => { throw new TokenInvalidError("reconnect"); },
+    onSent: async () => {},
+  })).resolves.toBe("held");
+  expect(stored.at(-1)?.status).toBe("held");
+  expect(markChannelNeedsReauth).toHaveBeenCalledOnce();
 });

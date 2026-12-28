@@ -120,7 +120,7 @@ describe("pre-publish freshness guard", () => {
     expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, p!.id) }))!.status).toBe("sent");
   });
 
-  it("a channel removed during the refresh keeps the disconnected reason", async () => {
+  it.each(["scheduled", "sending"] as const)("handles channel removal during refresh for a %s post", async (initial) => {
     if (!TEST_DB) return;
     const [c] = await db
       .insert(schema.channels)
@@ -145,7 +145,7 @@ describe("pre-publish freshness guard", () => {
         workspace_id: WS,
         channel_id: c!.id,
         format: "video",
-        status: "scheduled",
+        status: initial,
         payload: { format: "video", media: [{ mediaId: m!.id }] },
         scheduled_at: sql`now()`,
         run_at: sql`now()`,
@@ -161,7 +161,7 @@ describe("pre-publish freshness guard", () => {
     await processPublish({ postId: p!.id }, helpers);
 
     expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, p!.id) }))
-      .toMatchObject({ status: "held", last_error: "The channel is disconnected. Connect it again to publish this post." });
+      .toMatchObject(initial === "sending" ? { status: "unknown" } : { status: "held", last_error: "The channel is disconnected. Connect it again to publish this post." });
   });
 });
 

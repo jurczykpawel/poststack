@@ -48,6 +48,7 @@ export async function exchangeCodeForToken(
   }
   return {
     accessToken: json.access_token,
+    grantedScopes: typeof json.scope === "string" ? json.scope.split(/[,\s]+/).filter(Boolean) : undefined,
     refreshToken: json.refresh_token,
     expiresAt:
       typeof json.expires_in === "number"

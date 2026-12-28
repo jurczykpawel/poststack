@@ -13,6 +13,7 @@ import { channels, channelRateState, insightConnections, type Platform } from "@
 import { getProvider } from "@/lib/platforms/registry";
 import type { TelegramProvider } from "@/lib/platforms/telegram";
 import { telegramWebhookUrl } from "@/lib/channels/telegram-webhook";
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
 import { MetaTokenError, inspectMetaToken } from "@/lib/platforms/meta-token";
 import { decryptTokens } from "@/lib/crypto";
 import { revokeGoogleToken } from "@/lib/youtube/client";
@@ -20,7 +21,7 @@ import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegr
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
-import { threadsTokenDead } from "@/lib/channels/health-sweep";
+import { checkProviderHealth } from "@/lib/channels/health-sweep";
 import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/channels/subscription-status";
 import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig-connection";
 import { recordGrantedScopes } from "./granted-scopes";
@@ -246,6 +247,7 @@ async function ownChannelOr404(workspaceId: string, id: string): Promise<Channel
 export async function connectManualToken(
   workspaceId: string,
   input: { platform: string; token: string },
+  reconnectPlatformId?: string,
 ): Promise<{ connected: number }> {
   if (input.platform !== "facebook" && input.platform !== "instagram") {
     throw new ApiError("invalid_request", "Manual token connect supports facebook / instagram", 400);
@@ -263,7 +265,7 @@ export async function connectManualToken(
   }
   if (accounts.length === 0) throw new ApiError("invalid_request", "No pages or accounts are accessible with this token", 400);
   await assertChannelsAllowed(workspaceId, input.platform as Platform, accounts);
-  await upsertChannels(workspaceId, input.platform as Platform, accounts, { connectionMode: "manual_token" });
+  await upsertChannels(workspaceId, input.platform as Platform, accounts, { connectionMode: "manual_token", reconnectPlatformId });
   return { connected: accounts.length };
 }
 
@@ -273,7 +275,7 @@ export async function reconnectManualToken(workspaceId: string, id: string, toke
   if (ch.connection_mode !== "manual_token") {
     throw new ApiError("invalid_request", "This channel does not reconnect via a pasted token", 400);
   }
-  await connectManualToken(workspaceId, { platform: ch.platform, token });
+  await connectManualToken(workspaceId, { platform: ch.platform, token }, ch.platform_id);
 }
 
 /** Apply settings or a status change to a channel; shared by the API and the dashboard. */
@@ -568,46 +570,49 @@ async function removeTelegramWebhook(workspaceId: string, id: string, channel: {
  * Run an on-demand health check for a channel: validate the stored Meta token via debug_token and
  * flip the channel healthy / needs_reauth on a CONFIRMED bad token. A transient/inconclusive result
  * (network hiccup, no app creds) leaves the channel as-is — never flips a healthy channel down.
- * Non-Meta channels have no debug_token check → treated as healthy. Returns the resulting status.
+ * Threads, LinkedIn and Discord use their provider health checks. Returns the resulting status.
  * Mirrors `sweepChannelHealth`, scoped to one workspace-owned channel.
  */
 export async function runHealthCheck(workspaceId: string, id: string): Promise<ChannelStatus> {
   const ch = await ownChannelOr404(workspaceId, id);
-  if (ch.platform === "threads" && await threadsTokenDead(ch)) {
-    await markChannelNeedsReauth(id, "Threads access token expired — reconnect required");
-    return "needs_reauth";
+  const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
+  if (ch.status === "paused" || ch.status === "disabled") return ch.status;
+  if (["threads", "linkedin", "discord"].includes(ch.platform)) {
+    const reason = await checkProviderHealth(ch);
+    if (reason === null) return currentStatus();
+    if (reason) {
+      if (await markChannelNeedsReauth(id, reason, undefined, ch.token_encrypted) === false) return currentStatus();
+      return "needs_reauth";
+    }
+  } else if (ch.status !== "active" && !META_HEALTH_PLATFORMS.has(ch.platform)) {
+    return ch.status;
   }
   if (!META_HEALTH_PLATFORMS.has(ch.platform)) {
-    await markChannelHealthy(id);
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
     return "active";
   }
   try {
     const blob = decryptTokens(ch.token_encrypted, [`ws:${ch.workspace_id}`, "channels.token_encrypted", ch.platform, ch.platform_id]);
     const token = blob.access_token;
-    // A10: an IG-Login-only channel (no FB access_token, but a messaging_token) has NO FB token to
-    // validate — its access_token is "" and inspectMetaToken("") only returns null by luck. Its
-    // inbound health is owned by the messaging-token refresh worker (which flips needs_reauth on a
-    // refresh failure). Skip the FB-token inspection entirely; just keep the channel healthy and
-    // re-apply the per-account IG-Login subscription (reconcile now handles IG-Login per-account).
-    const isIgLoginOnly = !token && typeof blob.messaging_token === "string" && blob.messaging_token.length > 0;
-    if (!isIgLoginOnly) {
-      const info = token ? await inspectMetaToken(token) : null;
-      await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
-    }
-    await markChannelHealthy(id);
+    // Instagram Login alone has no Facebook token to inspect.
+    const info = token ? await inspectMetaToken(token) : null;
+    if (!info?.isValid && ch.status !== "active") return currentStatus();
+    if (!await messagingTokenAllowsRecovery(ch, blob.messaging_token)) return currentStatus();
+    if (token) await recordGrantedScopes(id, info?.scopes, workspaceId, ch.token_encrypted).catch(() => {});
+    if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
     // WEBHOOKSUB1: keep the inbound subscription auto-configured to the complete field set on every
     // healthy check, so a self-hosted instance never silently drifts to a partial subscription.
     if (isSubscribablePlatform(ch.platform)) {
       await reconcileChannelSubscription(workspaceId, id).catch(() => {});
     }
-    return "active";
+    return currentStatus();
   } catch (err) {
     if (err instanceof MetaTokenError) {
-      await markChannelNeedsReauth(id, err.message);
+      if (await markChannelNeedsReauth(id, err.message, undefined, ch.token_encrypted) === false) return currentStatus();
       return "needs_reauth";
     }
     // Transient / decrypt error → don't flip; report the current status.
-    return ch.status as ChannelStatus;
+    return currentStatus();
   }
 }
 

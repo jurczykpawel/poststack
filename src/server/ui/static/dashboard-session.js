@@ -36,6 +36,26 @@
       window.addEventListener("hashchange", mark);
       window.addEventListener("popstate", mark);
       mark();
+
+      // The reply field arrives after native form restoration, in the thread fragment.
+      if (window.location.pathname === "/inbox") {
+        var field = function () { return document.querySelector('#thread textarea[id^="reply-text-"]'); };
+        window.addEventListener("pagehide", function () {
+          var reply = field();
+          if (!reply) return;
+          var state = { ...history.state };
+          if (reply.value) state.psReply = { id: reply.id, text: reply.value };
+          else delete state.psReply;
+          history.replaceState(state, "");
+        });
+        window.addEventListener("htmx:afterSwap", function (event) {
+          if (event.target.id !== "thread" || !history.state?.psReply) return;
+          var { psReply, ...state } = history.state;
+          history.replaceState(state, "");
+          var reply = field();
+          if (reply?.id === psReply.id && !reply.value) reply.value = psReply.text;
+        });
+      }
     }
   }
   var notices = {
@@ -56,8 +76,9 @@
       dialog.innerHTML = '<div class="confirm-card"><h2 class="confirm-title" id="' + id + '-title">' + notice[1] + '</h2>' +
         '<p class="confirm-body" id="' + id + '-body">' + notice[2] + '</p>' +
         '<div class="confirm-acts"><button type="button" class="btn btn-ghost btn-md">Close</button>' +
-        '<button type="button" class="btn btn-primary btn-md" autofocus>' + notice[3] + '</button></div></div>';
+        '<button type="button" class="btn btn-primary btn-md">' + notice[3] + '</button></div></div>';
       var buttons = dialog.querySelectorAll("button");
+      buttons[kind === "account" ? 0 : 1].autofocus = true;
       buttons[0].onclick = function () { dialog.close(); };
       buttons[1].onclick = function () { notice[4](dialog); };
       document.body.append(dialog);

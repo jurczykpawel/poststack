@@ -386,6 +386,7 @@ const CHANNEL_ERRORS: Record<string, string> = {
   youtube_not_configured: "YouTube isn’t configured on this instance. Ask the instance administrator to set it up.",
   gmail_not_configured: "Gmail isn’t configured on this instance. Ask the instance administrator to set it up.",
   yt_no_channel: "No YouTube channel was found for this Google account.",
+  linkedin_limit: "LinkedIn can refresh at most 50 channels per connection, including existing channels. Pause, disable or remove some LinkedIn channels, then reconnect.",
   oauth_failed: "Connection failed. Please try again.",
   scope_unavailable: "The provider's app does not allow the requested permissions. For LinkedIn Company Pages, add the Community Management API product to the LinkedIn app, or connect your profile instead.",
   pro_required: "That channel needs a PRO license.",
@@ -485,21 +486,31 @@ function connectTile(t: ConnectTile, upgradeUrl: string): Html {
 }
 
 /** Telegram has no OAuth: the tile unfolds the BotFather steps and the bot-token form in place. */
-function telegramTile(o: ConnectOpts): Html {
-  const t: ConnectTile = { platform: "telegram", name: "Telegram bot", does: "Messages to your bot", href: "", locked: !o.canNonMeta };
+function tokenTile(o: ConnectOpts, discord = false): Html {
+  const t: ConnectTile = discord ? { platform: "discord", name: "Discord", does: "Publish to a text channel", href: "", locked: !o.canNonMeta } : { platform: "telegram", name: "Telegram bot", does: "Messages to your bot", href: "", locked: !o.canNonMeta };
   if (t.locked) return connectTile(t, o.upgradeUrl);
   return html`<div class="ct-tg" x-data="{ open: false }" :class="{ 'is-open': open }">
     <button class="ct-tile" type="button" @click="open = !open" :aria-expanded="open">${tileAvatar(t.platform)}<span><b>${t.name}</b><small>${t.does}</small></span></button>
     <div class="ct-tg-body" x-show="open" x-cloak>
-      <p>In Telegram, message <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> → <code>/newbot</code> → copy the bot token. We set up the webhook for you.</p>
+      ${discord ? discordForm() : html`<p>In Telegram, message <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> → <code>/newbot</code> → copy the bot token. We set up the webhook for you.</p>
       <form class="ct-form" hx-post="/channels/telegram/connect" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML"
         @htmx:before-send="$el.elements.token.value = ''">
         <label class="label">Bot token<input class="input" type="password" name="token" placeholder="123456789:AA..." ${SERVICE_SECRET_ATTRS} required /></label>
         <button class="btn btn-primary btn-sm" type="submit">Connect Telegram</button>
         <div class="ct-err" role="alert"></div>
-      </form>
+      </form>`}
     </div>
   </div>`;
+}
+
+function discordForm(): Html {
+  return html`<p>In Discord, open Edit Channel → Integrations → Webhooks → Copy Webhook URL.</p>
+    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''">
+      <input type="hidden" name="platform" value="discord" />
+      <label class="label">Webhook URL<input class="input" type="password" name="token" ${SERVICE_SECRET_ATTRS} required /></label>
+      <button class="btn btn-primary btn-sm" type="submit">Connect Discord</button>
+      <div class="ct-err" role="alert"></div>
+    </form>`;
 }
 
 function tiktokTokenForm(): Html {
@@ -545,7 +556,7 @@ async function connectGroups(o: ConnectOpts): Promise<Html> {
       ${o.canNonMeta ? tiktokTokenForm() : html`<a href="${o.upgradeUrl}" target="_blank" rel="noopener">Requires a PRO license</a>`}
     </details>`)}
     ${group("Messaging and email", [
-      telegramTile(o),
+      tokenTile(o), tokenTile(o, true),
       tile({ platform: "gmail", name: "Gmail", does: "Inbox and replies by email", href: "/api/oauth/gmail", locked: !o.canNonMeta }),
     ])}`;
 }
@@ -657,7 +668,9 @@ export function reconnectNote(ch: PublicChannel): Html {
 
 function actionBar(ch: PublicChannel, waiting: number): Html {
   const back = `/channels/${ch.id}`;
-  const remove = actionForm(`${back}/remove`, "Remove", "danger", `Remove this channel? It stops publishing and leaves the list.${waiting
+  const statistics = !can(ch, "insights") ? "" : ch.platform === "youtube" ? " Its statistics are deleted within 7 days."
+    : " We stop collecting statistics and keep past data.";
+  const remove = actionForm(`${back}/remove`, "Remove", "danger", `Remove this channel? It stops publishing and leaves the list.${statistics}${waiting
     ? ` ${waiting} scheduled ${waiting === 1 ? "post" : "posts"} on it will not be published while it is removed.` : ""}`);
   const hideToggle = ch.hidden_at ? actionForm(`${back}/unhide`, "Unhide", "secondary") : actionForm(`${back}/hide`, "Hide", "secondary");
   if (ch.status === "disabled") {
@@ -922,6 +935,7 @@ function gmailFilterPanel(ch: PublicChannel, oob = false): Html {
 
 function manualReconnectForm(ch: PublicChannel): Html {
   if (ch.connection_mode !== "manual_token") return html``;
+  if (ch.platform === "discord") return html`<section class="panel"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
   if (ch.platform === "tiktok") return html`<section class="panel"><div class="panel-head"><h3>Reconnect TikTok</h3></div><div class="set-body">${tiktokTokenForm()}</div></section>`;
   return html`<section class="panel">
     <div class="panel-head"><h3>Reconnect</h3></div>

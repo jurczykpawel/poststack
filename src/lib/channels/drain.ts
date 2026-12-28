@@ -1,8 +1,19 @@
-import { and, eq, asc, gt, inArray, ne } from "drizzle-orm";
+import { and, eq, isNull, asc, gt, inArray, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, messages, conversations, outboundDeliveries, deliveries, posts } from "@/db/schema";
 import { addJob, addJobTx } from "@/lib/queue/client";
 import type { TaskName, TaskPayloadMap } from "@/lib/queue/types";
+
+/** Recovery may have drained the channel before the hold committed. */
+export async function drainIfActive(channelId: string, workspaceId: string) {
+  const channel = await db.query.channels.findFirst({
+    where: and(eq(channels.id, channelId), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)),
+    columns: { status: true },
+  });
+  if (channel?.status !== "active") return false;
+  await addJob("drain-channel", { channelId }, { jobKey: `drain-channel:${channelId}` });
+  return true;
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -24,7 +35,7 @@ export const DRAIN_BATCH_SIZE = 300;
  *
  * The standard 24h messaging window is anchored on the recipient's last inbound message
  * (`conversations.last_inbound_at`). Operations that window doesn't describe — a public
- * comment, a comment-to-DM private reply, a follow-gate re-check — use a window anchored on
+ * comment, a comment-to-DM private reply, a follow-gate re-check, a Story, a first comment — use a window anchored on
  * when the operation was parked instead.
  */
 type WindowAnchor = "last_inbound_at" | "parked_at";
@@ -33,6 +44,8 @@ const DRAIN_POLICY: Record<string, { windowMs: number; anchor: WindowAnchor }> =
   "outgoing-private-reply": { windowMs: 7 * DAY_MS, anchor: "parked_at" },
   "outgoing-comment": { windowMs: 7 * DAY_MS, anchor: "parked_at" },
   "follow-gate": { windowMs: DAY_MS, anchor: "parked_at" },
+  "publish-story": { windowMs: DAY_MS, anchor: "parked_at" },
+  "outgoing-first-comment": { windowMs: DAY_MS, anchor: "parked_at" },
 };
 
 export interface DrainResult {

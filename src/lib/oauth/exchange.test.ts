@@ -23,6 +23,12 @@ function captureFetch(body: unknown, status = 200) {
 }
 
 describe("exchangeCodeForToken", () => {
+  it.each([" ", ","])("reads granted scopes separated by %j", async separator => {
+    captureFetch({ access_token: "AT", scope: "openid" + separator + "w_organization_social" });
+    const tokens = await exchangeCodeForToken(base, { code: "CODE", redirectUri: "https://app/cb" });
+    expect(tokens.grantedScopes).toEqual(["openid", "w_organization_social"]);
+  });
+
   it("posts the authorization_code grant as form-encoded and maps the token response to a TokenSet", async () => {
     const calls = captureFetch({ access_token: "AT", refresh_token: "RT", expires_in: 3600 });
     const tokens = await exchangeCodeForToken(base, { code: "CODE", redirectUri: "https://app/cb" });

@@ -24,6 +24,10 @@ vi.mock("@/lib/db", () => {
           findFirst: async () => ({ status: "active", workspace_id: "ws-1", display_name: "Acme" }),
         },
       },
+      transaction: (run: (tx: unknown) => Promise<unknown>) => run({
+        execute: async () => undefined,
+        query: { channels: { findFirst: async () => ({ workspace_id: "ws-2" }) } },
+      }),
       update: () => chain,
     },
   };
@@ -82,4 +86,36 @@ describe("markSourceNeedsReauth — secret redaction [A2]", () => {
     expect(String(alertCalls[0].detail)).not.toContain(SECRET);
     expect(String(alertCalls[0].detail)).toContain("[REDACTED]");
   });
+});
+
+it("a managed sync skips a Page owned by another workspace", async () => {
+  const { upsertChannels } = await import("./upsert");
+  await expect(upsertChannels("ws-1", "facebook", [
+    { platformId: "X", displayName: "Page", tokens: { access_token: "page" } },
+  ], { sourceId: "source", connectionMode: "derived" })).resolves.toEqual({
+    savedPlatformIds: [], recoveredChannelIds: [],
+  });
+});
+
+it.each(["managed", "multi-account"])("%s refresh keeps Pages paused", async mode => {
+  const { db } = await import("@/lib/db");
+  const { upsertChannels } = await import("./upsert");
+  const page = { id: "page", workspace_id: "ws-1", status: "paused" };
+  const write = vi.fn().mockReturnValue({ returning: async () => [page] });
+  const transaction = vi.spyOn(db, "transaction").mockImplementationOnce(async run => run({
+    execute: vi.fn(),
+    query: { channels: { findFirst: async () => page } },
+    select: () => ({ from: () => ({ where: () => ({ for: async () => [page] }) }) }),
+    insert: () => ({ values: () => ({ onConflictDoUpdate: write }) }),
+  } as unknown as Parameters<Parameters<typeof db.transaction>[0]>[0]));
+  try {
+    const ids = mode === "managed" ? ["X"] : ["X", "Y"];
+    const result = await upsertChannels("ws-1", "facebook", ids.map(platformId => ({
+      platformId, displayName: "Page", tokens: { access_token: "fresh" },
+    })), mode === "managed" ? { sourceId: "source", connectionMode: "derived" } : {});
+    expect(write.mock.calls[0][0].set.status).toBe("paused");
+    expect(result).toEqual({ savedPlatformIds: ids, recoveredChannelIds: [] });
+  } finally {
+    transaction.mockRestore();
+  }
 });

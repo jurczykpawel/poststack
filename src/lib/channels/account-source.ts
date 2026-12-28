@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { accountSources, channels } from "@/db/schema";
 import { encryptTokens, decryptTokens } from "@/lib/crypto";
@@ -81,6 +81,17 @@ export async function connectAccountSource(
     throw new MetaTokenError("No Pages or Instagram accounts are accessible with this token.");
   }
 
+  const taken = await db.select({ id: channels.id }).from(channels).where(and(
+    ne(channels.workspace_id, workspaceId), ne(channels.status, "disabled"),
+    or(
+      and(eq(channels.platform, "facebook"), inArray(channels.platform_id, facebook.map(a => a.platformId))),
+      and(eq(channels.platform, "instagram"), inArray(channels.platform_id, instagram.map(a => a.platformId))),
+    ),
+  ));
+  if (taken.length === facebook.length + instagram.length) {
+    throw new MetaTokenError("All Pages and Instagram accounts are already connected in another workspace on this instance.");
+  }
+
   const dataAccessExpiresAt = info?.dataAccessExpiresAt ? new Date(info.dataAccessExpiresAt * 1000) : null;
   const encrypted = encryptTokens({ access_token: token });
   const stamp = {
@@ -104,31 +115,21 @@ export async function connectAccountSource(
     })
     .returning({ id: accountSources.id });
 
-  if (facebook.length > 0) {
-    await upsertChannels(workspaceId, "facebook", facebook, {
-      connectionMode: "derived",
-      sourceId: source.id,
-      dataAccessExpiresAt,
-    });
-    // A managed-connection channel is a FULL dual-capability channel: it publishes AND receives. Mint
-    // sets webhook_secret (in upsertChannels); subscribe the inbound webhook too (same path as OAuth).
-    await subscribeChannelWebhooks(workspaceId, "facebook", facebook);
-  }
-  if (instagram.length > 0) {
-    await upsertChannels(workspaceId, "instagram", instagram, {
-      connectionMode: "derived",
-      sourceId: source.id,
-      dataAccessExpiresAt,
-    });
-    await subscribeChannelWebhooks(workspaceId, "instagram", instagram);
-  }
+  return { sourceId: source.id, kind, ...await saveDerived(workspaceId, source.id, { facebook, instagram }, dataAccessExpiresAt) };
+}
 
-  return {
-    sourceId: source.id,
-    kind,
-    connected: facebook.length + instagram.length,
-    byPlatform: { facebook: facebook.length, instagram: instagram.length },
-  };
+async function saveDerived(workspaceId: string, sourceId: string, accounts: Awaited<ReturnType<typeof enumerateAll>>, dataAccessExpiresAt: Date | null) {
+  const byPlatform = { facebook: 0, instagram: 0 };
+  for (const platform of ["facebook", "instagram"] as const) {
+    if (!accounts[platform].length) continue;
+    const { savedPlatformIds } = await upsertChannels(workspaceId, platform, accounts[platform], {
+      connectionMode: "derived", sourceId, dataAccessExpiresAt,
+    });
+    const saved = accounts[platform].filter(a => savedPlatformIds.includes(a.platformId));
+    if (saved.length) await subscribeChannelWebhooks(workspaceId, platform, saved);
+    byPlatform[platform] = saved.length;
+  }
+  return { connected: byPlatform.facebook + byPlatform.instagram, byPlatform };
 }
 
 export interface SyncSourceResult {
@@ -153,26 +154,7 @@ export async function syncAccountSource(sourceId: string): Promise<SyncSourceRes
   const token = decryptTokens(source.token_encrypted, [`ws:${source.workspace_id}`, "account_sources.token_encrypted", source.provider, source.provider_account_id]).access_token;
   const info = await inspectMetaToken(token); // throws MetaTokenError if the master went invalid
   const dataAccessExpiresAt = info?.dataAccessExpiresAt ? new Date(info.dataAccessExpiresAt * 1000) : null;
-  const { facebook, instagram } = await enumerateAll(token);
-
-  if (facebook.length > 0) {
-    await upsertChannels(source.workspace_id, "facebook", facebook, {
-      connectionMode: "derived",
-      sourceId: source.id,
-      dataAccessExpiresAt,
-    });
-    // Re-subscribe on every sync so a newly-added Page starts receiving inbound immediately (the
-    // subscribe is idempotent on Meta's side).
-    await subscribeChannelWebhooks(source.workspace_id, "facebook", facebook);
-  }
-  if (instagram.length > 0) {
-    await upsertChannels(source.workspace_id, "instagram", instagram, {
-      connectionMode: "derived",
-      sourceId: source.id,
-      dataAccessExpiresAt,
-    });
-    await subscribeChannelWebhooks(source.workspace_id, "instagram", instagram);
-  }
+  const result = await saveDerived(source.workspace_id, source.id, await enumerateAll(token), dataAccessExpiresAt);
 
   await db
     .update(accountSources)
@@ -185,10 +167,7 @@ export async function syncAccountSource(sourceId: string): Promise<SyncSourceRes
     })
     .where(eq(accountSources.id, source.id));
 
-  return {
-    connected: facebook.length + instagram.length,
-    byPlatform: { facebook: facebook.length, instagram: instagram.length },
-  };
+  return result;
 }
 
 /**

@@ -157,3 +157,18 @@ describe("channel health (real Postgres)", () => {
     expect((await status())?.status).toBe("paused");
   });
 });
+
+it.each(["facebook", "tiktok"] as const)("keeps paused %s silent on token rejection", async (platform) => {
+  if (!TEST_DB) return;
+  await db.update(s.channels).set({ platform, status: "paused" }).where(eq(s.channels.id, CH));
+  process.env.CHANNEL_ALERT_WEBHOOK_URL = "https://example.com/alert-hook";
+  safeFetchWebhookMock.mockReset();
+  try {
+    await health.markChannelNeedsReauth(CH, "expired");
+    expect(await status()).toEqual({ status: "paused", last_error: null });
+    expect(safeFetchWebhookMock).not.toHaveBeenCalled();
+    expect(await db.query.events.findMany({ where: eq(s.events.subject_id, CH) })).toHaveLength(0);
+  } finally {
+    delete process.env.CHANNEL_ALERT_WEBHOOK_URL;
+  }
+});

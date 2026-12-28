@@ -1,8 +1,8 @@
 import recordedWebhook from "../../../tests/fixtures/webhook-consumer.json";
-import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { onTestFinished, describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createHash } from "crypto";
-import { settledJobs } from "../../../tests/helpers/drain-queue";
+import { drainQueue, settledJobs } from "../../../tests/helpers/drain-queue";
 
 // Mock the network/crypto boundary; the DB is real.
 const provider = {
@@ -27,7 +27,7 @@ vi.mock("@/lib/platforms/registry", async (orig) => {
 // channel-token wrapper that the workers use is NOT mocked, so it maps that throw to a re-auth.
 const decryptTokens = vi.fn(() => ({ access_token: "x" }));
 vi.mock("@/lib/crypto", () => ({ decryptTokens, encryptTokens: () => "enc", encryptString: () => "enc", decryptString: (s: string) => s }));
-const health = { markChannelNeedsReauth: vi.fn(async () => {}), markChannelHealthy: vi.fn(async () => {}) };
+const health = { markChannelNeedsReauth: vi.fn<typeof import("@/lib/channels/health").markChannelNeedsReauth>(async () => {}), markChannelHealthy: vi.fn(async () => {}) };
 vi.mock("@/lib/channels/health", () => health);
 // dispatchAlert delivers via safeFetchWebhook (node:http(s) pinned connector — NOT globalThis.fetch),
 // so the alert-trigger block below captures the POSTs through this primitive, not a global fetch stub.
@@ -66,6 +66,11 @@ const CONV = "eeeeeeee-0000-0000-0000-0000000000f4";
 const PAGE = "PAGE-W";
 const PSID = "PSID-W";
 const helpers = { logger: { info: () => {} }, job: { id: "job-test" } } as never;
+
+async function useRealReauth() {
+  const real = await vi.importActual<typeof import("@/lib/channels/health")>("@/lib/channels/health");
+  health.markChannelNeedsReauth.mockImplementationOnce(real.markChannelNeedsReauth);
+}
 
 async function jobCount(task: string) {
   const r = await db.execute(sql`select count(*)::int as n from graphile_worker.jobs where task_identifier = ${task}`);
@@ -1736,6 +1741,49 @@ describe("outbound delivery state machine", () => {
     alerts.mockRestore();
   });
 
+  it("sends with the token connected during inline refresh", async () => {
+    if (!TEST_DB) return;
+    await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+    provider.requiresTokenRefresh.mockReturnValue(true);
+    decryptTokens.mockReturnValueOnce({ access_token: "old", expires_at: 1 } as { access_token: string })
+      .mockReturnValueOnce({ access_token: "replacement" });
+    provider.refreshToken.mockImplementationOnce(async () => {
+      await db.update(s.channels).set({ token_encrypted: "replacement" }).where(eq(s.channels.id, CH));
+      return { access_token: "late" };
+    });
+    await reply("reconnect", "one");
+    expect(provider.sendMessage.mock.calls[0]).toContainEqual({ access_token: "replacement" });
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.token_encrypted).toBe("replacement");
+  });
+
+  it.each(["replacement", "refresh", "current"])("handles a rejected message token after %s", async (mode) => {
+    if (!TEST_DB) return;
+    await useRealReauth();
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
+    onTestFinished(() => alerts.mockRestore());
+    await db.update(s.conversations).set({ last_inbound_at: new Date() }).where(eq(s.conversations.id, CONV));
+    if (mode === "refresh") {
+      provider.requiresTokenRefresh.mockReturnValue(true);
+      decryptTokens.mockReturnValueOnce({ access_token: "old", expires_at: 1 } as { access_token: string });
+      provider.refreshToken.mockResolvedValueOnce({ access_token: "fresh" });
+    }
+    provider.sendMessage.mockImplementationOnce(async () => {
+      if (mode === "replacement") await db.update(s.channels).set({ token_encrypted: "replacement" }).where(eq(s.channels.id, CH));
+      throw new TokenInvalidError("dead");
+    });
+    await reply("reconnect", "one");
+    expect((await delivery("reconnect"))?.status).toBe("held");
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe(mode === "replacement" ? "active" : "needs_reauth");
+    expect(await jobCount("drain-channel")).toBe(mode === "replacement" ? 1 : 0);
+    if (mode === "replacement") expect(alerts).not.toHaveBeenCalled();
+    if (mode === "refresh") expect(provider.refreshToken).toHaveBeenCalledOnce();
+    if (mode !== "replacement") return;
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    await runQueue(true);
+    expect(provider.sendMessage).toHaveBeenCalledTimes(2);
+    expect((await thread()).map(m => m.status)).toEqual(["sent"]);
+  });
+
   it("parks its own send on a dead token and the drain sends it once", async () => {
     if (!TEST_DB) return;
     provider.sendMessage.mockRejectedValueOnce(new TokenInvalidError("dead"));
@@ -2212,8 +2260,8 @@ describe("token-refresh worker", () => {
     await w.processTokenRefresh({ channelId: CH } as never, helpers);
     expect(provider.refreshToken).toHaveBeenCalled();
     // The token write + health flip now share a transaction, so the flip is called with the tx
-    // executor (CH, now, tx) rather than just the id.
-    expect(health.markChannelHealthy).toHaveBeenCalledWith(CH, expect.any(Date), expect.anything());
+    // executor and the token just written (CH, now, tx, token).
+    expect(health.markChannelHealthy).toHaveBeenCalledWith(CH, expect.any(Date), expect.anything(), "enc");
   });
 });
 
@@ -2267,6 +2315,30 @@ describe("follow-gate worker", () => {
     await w.processFollowGate(fgJob() as never, helpers);
     expect(provider.checkFollowsBusiness).not.toHaveBeenCalled();
     expect(await jobCount("outgoing-message")).toBe(0);
+  });
+
+  it.each([false, true])("recovers a rejected follow check only after reconnect (%s)", async (reconnected) => {
+    if (!TEST_DB) return;
+    await useRealReauth();
+    const alerts = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
+    onTestFinished(() => alerts.mockRestore());
+    provider.checkFollowsBusiness.mockImplementationOnce(async () => {
+      if (reconnected) await db.update(s.channels).set({ token_encrypted: "replacement" }).where(eq(s.channels.id, CH));
+      throw new TokenInvalidError("dead");
+    });
+    await w.processFollowGate(fgJob() as never, helpers);
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe(reconnected ? "active" : "needs_reauth");
+    expect(await jobCount("drain-channel")).toBe(reconnected ? 1 : 0);
+    expect(alerts).toHaveBeenCalledTimes(reconnected ? 0 : 1);
+    if (!reconnected) return;
+    await (await import("@/lib/channels/drain")).drainChannel(CH);
+    expect(await jobCount("follow-gate")).toBe(1);
+    await drainQueue({ connectionString: TEST_DB, taskList: {
+      "follow-gate": w.processFollowGate as never,
+      "outgoing-message": w.processOutgoingMessage as never,
+    } }, db.$client);
+    expect(provider.checkFollowsBusiness).toHaveBeenCalledTimes(2);
+    expect(provider.sendMessage).toHaveBeenCalledOnce();
   });
 
   it("flags needs_reauth when the follow check hits an invalid token", async () => {
@@ -2535,6 +2607,35 @@ describe("alert triggers (real Postgres)", () => {
   const tryNo = (attempts: number) => ({ logger: { info: () => {} }, job: { id: `try-${attempts}`, attempts, max_attempts: 3 } }) as never;
   const reply = (key: string) => ({ channelId: CH, conversationId: CONV, contactId: CONTACT, recipientPlatformId: PSID, content: { text: "hi" }, idempotencyKey: key }) as never;
   const APPROVED = "approval:eeeeeeee-0000-4000-8000-0000000000a3";
+
+  describe.each(["ordinary", APPROVED])("parking failure for %s", (key) => {
+    it.each(["sent", "sending", "held"] as const)("respects the current %s row", async (state) => {
+      if (!TEST_DB) return;
+      const { runDelivery } = await import("./delivery");
+      const where = and(eq(s.outboundDeliveries.workspace_id, WS), eq(s.outboundDeliveries.delivery_key, key));
+      const read = () => db.query.outboundDeliveries.findFirst({ where });
+      const send = vi.fn(async () => ({ platformMessageId: "ok" }))
+        .mockRejectedValueOnce(new TokenInvalidError("dead"));
+      const run = (attempt: number) => runDelivery({
+        deliveryKey: key, channelId: CH, taskName: "outgoing-message", payload: { contactId: CONTACT },
+        helpers: tryNo(attempt), send, onSent: async () => {},
+      });
+      health.markChannelNeedsReauth.mockImplementationOnce(async () => {
+        expect((await read())?.status).toBe("held");
+        if (state !== "held") await db.update(s.outboundDeliveries)
+          .set({ status: state, payload: { claimJobId: "other" } }).where(where);
+        throw new Error("database down");
+      });
+      await expect(run(state === "held" ? 1 : 3)).rejects.toThrow("database down");
+      expect(alerts).toEqual([]);
+      if (state !== "held") expect(await read()).toMatchObject({ status: state, payload: { claimJobId: "other" } });
+      if (state === "sending") return;
+      await run(2);
+      await run(3);
+      expect(send).toHaveBeenCalledTimes(state === "held" ? 2 : 1);
+      expect((await read())?.status).toBe("sent");
+    });
+  });
 
   it.each([["a reply", "retried"], ["an approved draft", APPROVED]])("raises no alert when %s goes out on a later try", async (_what, key) => {
     if (!TEST_DB) return;

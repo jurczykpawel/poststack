@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
+import { EDITORIAL_PLATFORMS } from "../src/lib/brands/platforms";
 import { setPro, gotoOk, watchConsole } from "./helpers";
 import { E2E_DATABASE_URL } from "./env";
 
@@ -118,14 +119,14 @@ test("phone: collapsed cards, expand to the same selects, no horizontal scroll",
   const card = page.locator(`#brand-${PREFIX}1`);
   await expect(card.locator(".bm-cells")).toBeHidden();
   await card.getByRole("button", { name: /Show channels/ }).click();
-  await expect(card.locator(".brand-slot select")).toHaveCount(8);
+  await expect(card.locator(".brand-slot select")).toHaveCount(EDITORIAL_PLATFORMS.length);
   await expect(card.locator(".brand-slot button.ps-trigger").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const box = await card.locator(".brand-slot button.ps-trigger").first().boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
   await shoot(page, testInfo.outputPath("brands-phone"), async () => {
     await card.getByRole("button", { name: /Show channels/ }).click();
-    await expect(card.locator(".brand-slot button.ps-trigger")).toHaveCount(8);
+    await expect(card.locator(".brand-slot button.ps-trigger")).toHaveCount(EDITORIAL_PLATFORMS.length);
     await expect(card.locator(".brand-slot button.ps-trigger").last()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });

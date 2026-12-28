@@ -471,6 +471,26 @@ describe.each(["dm", "comment"] as const)("Idempotency-Key reused (%s)", (kind) 
     await clearQueue();
   });
 
+  it.skipIf(!TEST_DB)("refuses new replies after removal without writing or queuing", async () => {
+    await db.update(s.channels).set({ deleted_at: new Date() }).where(eq(s.channels.id, CH));
+    for (const res of [await POST(postReq(), ctx), await send("new")]) {
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toMatchObject({ code: "reply_unavailable", message: "This channel was removed. Connect it again to reply." });
+    }
+    expect(await db.select().from(s.messages).where(eq(s.messages.conversation_id, CONV))).toHaveLength(0);
+    expect(addJobTx).not.toHaveBeenCalled();
+    expect(await queued()).toEqual([]);
+  });
+
+  it.skipIf(!TEST_DB)("recognizes a reply accepted before removal", async () => {
+    expect((await send("first")).status).toBe(201);
+    await db.update(s.channels).set({ deleted_at: new Date() }).where(eq(s.channels.id, CH));
+    expect((await send("first")).status).toBe(201);
+    await expectRefused(await send("other"));
+    expect(await queued()).toEqual(["first"]);
+    expect(await db.select().from(s.messages).where(eq(s.messages.conversation_id, CONV))).toHaveLength(1);
+  });
+
   it.skipIf(!TEST_DB)("refuses other text while the first is queued, and keeps the first", async () => {
     expect((await send("first")).status).toBe(201);
     await expectRefused(await send("second"));

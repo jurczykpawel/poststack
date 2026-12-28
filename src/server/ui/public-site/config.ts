@@ -12,9 +12,9 @@ export interface PublicIntegration { id: string; name: string; scopes: readonly 
 export async function publicSiteConfig() {
   const integrations: PublicIntegration[] = [];
   for (const provider of listProviders()) {
-    if (!provider.oauthConfig && provider.id !== "telegram") continue;
+    if (!provider.oauthConfig && !["telegram", "discord"].includes(provider.id)) continue;
     const oauth = await provider.oauthConfig?.();
-    if (!oauth && provider.id !== "telegram") continue;
+    if (!oauth && !["telegram", "discord"].includes(provider.id)) continue;
     integrations.push({ id: provider.id, name: provider.label, scopes: oauth?.scopes ?? [], formats: provider.capabilities(provider.id).map(c => c.format) });
   }
   const pair = async (id: string, secret: string) => (await Promise.all([getConfig(id), getConfig(secret)])).every(Boolean);

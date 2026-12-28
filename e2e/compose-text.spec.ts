@@ -5,6 +5,7 @@ import { watchConsole } from "./helpers";
 
 // Nothing is published: the publish button is never clicked and both direct requests are refused.
 test("Compose allows a text-only Telegram post and blocks channels without text posts", async ({ page }) => {
+  await page.route("https://example.com/file", route => route.fulfill({ status: 200, contentType: "video/mp4", body: "" }));
   const { errors } = watchConsole(page);
   const client = new Client({ connectionString: E2E_DATABASE_URL });
   await client.connect();
@@ -20,6 +21,24 @@ test("Compose allows a text-only Telegram post and blocks channels without text 
     await page.getByRole("button", { name: "Brand", exact: true }).click();
     await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
     await expect(page.locator("select[aria-label='Content type']")).toHaveValue("video");
+    const type = page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger");
+    const media = page.locator("input[x-model='mediaUrl']");
+    const cover = page.locator("input[x-model='coverUrl']");
+    const add = page.getByRole("button", { name: "Add media", exact: true, includeHidden: true });
+    await media.fill("https://example.com/file");
+    await cover.fill(new URL("/favicon.svg", page.url()).href);
+    await add.click();
+    await type.click();
+    await page.getByRole("option", { name: "Text", exact: true }).click();
+    for (const field of [media, cover, add, page.locator(".compose-media-add")]) await expect(field).toBeHidden();
+    for (const field of [media, cover]) await expect(field).toBeDisabled(); // a hidden invalid URL must not block saving
+    await type.click();
+    await page.getByRole("option", { name: "Video", exact: true }).click();
+    await expect(media).toHaveValue("https://example.com/file");
+    await expect(cover).toHaveValue(new URL("/favicon.svg", page.url()).href);
+    await add.click();
+    await media.clear();
+    await cover.clear();
     await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
     await page.getByRole("option", { name: "Text", exact: true }).click();
     const on = page.locator(".target.on");
@@ -83,6 +102,17 @@ test("Compose schedules a Facebook text post with the Facebook limit", async ({ 
       await expect(page.locator(".pv-cap")).toHaveText("News: https://example.com/a?b=1.");
       await expect(page.locator(".pv-media")).toBeHidden();
       await expect(page.locator(".pv-foot .compose-counter")).toHaveText("32 / 20000");
+      const caption = page.getByPlaceholder("Write the caption every channel shares…");
+      await caption.fill("W".repeat(150));
+      const preview = page.locator(".pv-cap");
+      await expect(preview).toHaveText("W".repeat(150));
+      expect(await preview.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight > 50)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+        await page.screenshot({ fullPage: true, animations: "disabled", path: `${process.env.E2E_SHOTS ?? testInfo.outputDir}/facebook-word-${width}-${theme}.png` });
+      }
+      await caption.fill("News: https://example.com/a?b=1.");
       await testInfo.attach(`facebook-text-${width}`, { body: await page.screenshot({ fullPage: true, path: `${process.env.E2E_SHOTS ?? testInfo.outputDir}/facebook-text-${width}.png` }), contentType: "image/png" });
     }
 

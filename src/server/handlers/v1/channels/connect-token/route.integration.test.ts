@@ -93,3 +93,38 @@ it.each(["access_token", "refresh_token", "client_key", "client_secret"])("requi
 it("requires channels:write before contacting TikTok", async () => {
   expect((await connect(input, WRONG)).status).toBe(403); expect(http).not.toHaveBeenCalled();
 });
+
+it("validates Discord URLs locally and reconnects one PRO webhook", async () => {
+  const log = vi.spyOn(console,"error").mockImplementation(()=>{});
+  const token = "https://ptb.discordapp.com/api/webhooks/123456789012345678/privateSecretToken123456789";
+  const add = (value:string)=>connect({platform:"discord",token:value});
+  for(const url of [token.replace("ptb.discordapp.com","example.org"),token+"/extra"]) {
+    const res = await add(url);
+    expect(res.status).toBe(422);
+    expect(await res.text()).not.toContain("privateSecret");
+  }
+  expect(http).not.toHaveBeenCalled();
+  http.mockImplementation(async ()=>Response.json({id:"123456789012345678",guild_id:"4",channel_id:"5",name:"News"}));
+  hasFeature.mockImplementation(async f=>f==="api_access");
+  expect((await add(token)).status).toBe(402);
+  expect(await read()).toBeUndefined();
+  hasFeature.mockResolvedValue(true);
+  for(const url of [token,token+"B"]) expect((await add(url)).status).toBe(201);
+  expect(http.mock.calls.at(-1)?.[0]).toBe(token.replace("ptb.discordapp","discord")+"B");
+  const rows = await db.select().from(s.channels).where(eq(s.channels.workspace_id,WS));
+  expect(rows).toHaveLength(1);
+
+  expect(JSON.stringify([rows,log.mock.calls])).not.toContain("privateSecret");
+  expect(crypto.decryptTokens(rows[0].token_encrypted).access_token).toBe(token.split("/webhooks/")[1]+"B");
+  http.mockImplementation(async () => Response.json({code:10015,message:token},{status:404}));
+  const {runHealthCheck} = await import("@/lib/channels/service");
+  expect(await runHealthCheck(WS,rows[0].id)).toBe("needs_reauth");
+  expect(JSON.stringify([await read(),log.mock.calls])).not.toContain("privateSecret");
+  const replacement = token.replace("123456789012345678", "123456789012345679") + "C";
+  http.mockImplementation(async () => Response.json({ id: "123456789012345679", guild_id: "4", channel_id: "5", name: "News" }));
+  expect((await add(replacement)).status).toBe(201);
+  const updated = await db.select().from(s.channels).where(eq(s.channels.workspace_id, WS));
+  expect(updated).toHaveLength(1);
+  expect(updated[0]).toMatchObject({ id: rows[0].id, platform_id: "5", status: "active" });
+  expect(crypto.decryptTokens(updated[0].token_encrypted).access_token).toBe(replacement.split("/webhooks/")[1]);
+});

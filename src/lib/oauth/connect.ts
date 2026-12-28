@@ -1,4 +1,4 @@
-import { and, eq, isNull, inArray, ne } from "drizzle-orm";
+import { and, eq, isNull, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, type Platform } from "@/db/schema";
 import type { ConnectedAccount } from "@/lib/platforms/base";
@@ -55,7 +55,12 @@ export async function startPublishOAuth(
     codeChallenge = challenge;
     cookies.push(pkceCookie(verifier));
   }
-  const scopes = opts.subAccounts ? [...config.scopes, ...config.subAccountScopes!] : config.scopes;
+  const includePages = opts.subAccounts || (platform === "linkedin" && await db.query.channels.findFirst({
+    columns: { id: true },
+    where: and(eq(channels.workspace_id, auth.workspaceId), eq(channels.platform, platform),
+      isNull(channels.deleted_at), ne(channels.status, "disabled"), sql`${channels.metadata}->>'subKind' = 'organization'`),
+  }));
+  const scopes = includePages ? [...config.scopes, ...config.subAccountScopes!] : config.scopes;
   return { url: buildAuthorizeUrl({ ...config, scopes }, { state, redirectUri, codeChallenge }), cookies };
 }
 
@@ -149,7 +154,10 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
   const platform = platformForConnectId(args.platform) as Platform;
   // License gate: a non-Meta channel needs `non_meta_channels` (throws ProRequiredError → 402).
   await assertChannelsAllowed(workspaceId, platform, [account]);
-  await upsertChannels(workspaceId, platform, [account], { connectionMode: "oauth" });
+  await upsertChannels(workspaceId, platform, [account], {
+    connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? info.accountId : undefined,
+    grantedScopes: tokens.grantedScopes,
+  });
 
   const ch = await db.query.channels.findFirst({
     where: and(

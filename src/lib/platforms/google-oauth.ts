@@ -1,3 +1,4 @@
+import { TokenInvalidError } from "./errors";
 import { getConfig } from "@/lib/settings/config";
 import type { TokenData } from "@/lib/platforms/base";
 
@@ -23,6 +24,9 @@ async function tokenRequest(body: URLSearchParams, fetchImpl = fetch): Promise<T
     method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body,
   });
   const j = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+  if (body.get("grant_type") === "refresh_token" && res.status === 400 && j.error === "invalid_grant") {
+    throw new TokenInvalidError("Gmail reconnect required");
+  }
   if (!res.ok || !j.access_token) throw new Error(`google token error: ${j.error ?? res.status}`);
   return {
     access_token: j.access_token,

@@ -98,6 +98,29 @@ function fakeRenderer() {
 }
 
 describe("publish-story worker (STORY1)", () => {
+  it("holds a Story after one rejected token and sends one reconnect alert", async () => {
+    if (!TEST_DB) return;
+    const { channelId, deliveryId } = await seed();
+    const idempotencyKey = `auto-story:${deliveryId}`;
+    const { TokenInvalidError } = await import("@/lib/providers/errors");
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue(undefined);
+    prepareStoryMedia.mockResolvedValue({ mediaUrls: ["https://cdn/story.jpg"] });
+    const publish = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockRejectedValue(new TokenInvalidError("reconnect"));
+
+    await processPublishStory({ channelId, deliveryId, idempotencyKey }, {
+      ...helpers, job: { id: "story", attempts: 1, max_attempts: 3 },
+    } as JobHelpers);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(await db.query.outboundDeliveries.findFirst({
+      where: eq(schema.outboundDeliveries.delivery_key, idempotencyKey),
+    })).toMatchObject({ status: "held", attempts: 1 });
+    expect(await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) }))
+      .toMatchObject({ status: "needs_reauth" });
+    expect(alert).toHaveBeenCalledOnce();
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ type: "channel_reauth", channelId }));
+  });
+
   it("renders the card, uploads it, publishes the Story, and records the ledger as sent", async () => {
     if (!TEST_DB) return;
     const { channelId, deliveryId } = await seed();
@@ -224,9 +247,11 @@ describe("publish-story worker (STORY1)", () => {
     vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
       .mockRejectedValue(classifyHttp(503, undefined, "pre_commit", { provider: "meta" }));
     const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
     await expect(processPublishStory(args, { ...helpers, job: { attempts, max_attempts: 3 } } as unknown as JobHelpers)).rejects.toThrow("Meta is temporarily");
     const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
     expect(row?.last_error).toBe(`Meta is temporarily unavailable (503).${promise}`);
+    expect(alert.mock.calls.map(([sent]) => sent.detail)).toEqual(attempts === 3 ? ["Meta is temporarily unavailable (503)."] : []);
   });
 
   it("keeps the published post sent when its Story fails", async () => {

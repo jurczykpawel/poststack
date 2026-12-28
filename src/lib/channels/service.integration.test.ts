@@ -1,5 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
+
+vi.mock("./subscription-status", async (orig) => ({
+  ...await orig<typeof import("./subscription-status")>(), reconcileChannelSubscription: vi.fn(async () => true),
+}));
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -199,11 +203,36 @@ describe("channels service — getChannel + mutations are workspace-scoped", () 
     await expect(svc.setChannelDefaultAutoStory(WS_A, idB, true)).rejects.toThrow();
   });
 
-  it("non-Meta health check marks the channel healthy", async () => {
+  it.each(["telegram", "youtube", "gmail", "tiktok", "instagram", "facebook"])("requires confirmation before draining %s", async (platform) => {
     if (!TEST_DB) return;
-    const id = await makeChannel(WS_A, { platform: "telegram", platformId: "TG", status: "needs_reauth" });
-    const status = await svc.runHealthCheck(WS_A, id);
-    expect(status).toBe("active");
+    const id = await makeChannel(WS_A, { platform, platformId: "check", status: "needs_reauth" });
+    const where = eq(schema.channels.id, id);
+    await db.update(schema.channels).set({
+      needs_reauth_reason: "expired",
+      token_encrypted: encryptTokens(platform === "instagram" ? { access_token: "", messaging_token: "IG" } : { access_token: "T" }),
+    }).where(where);
+    const drain = async () => (await db.execute(sql`select key from graphile_worker.jobs where key = ${`drain-channel:${id}`}`)).rows;
+    const inspect = vi.spyOn(await import("@/lib/platforms/meta-token"), "inspectMetaToken").mockResolvedValue(null);
+    try {
+      expect(await svc.runHealthCheck(WS_A, id)).toBe("needs_reauth");
+      expect(await db.query.channels.findFirst({ where })).toMatchObject({ status: "needs_reauth", needs_reauth_reason: "expired" });
+      expect(await drain()).toHaveLength(0);
+      if (platform === "facebook") {
+        inspect.mockResolvedValue({ kind: "page", isValid: true, scopes: [] });
+        expect(await svc.runHealthCheck(WS_A, id)).toBe("active");
+        expect(await db.query.channels.findFirst({ where })).toMatchObject({ status: "active", needs_reauth_reason: null });
+        expect(await drain()).toHaveLength(1);
+      }
+    } finally {
+      inspect.mockRestore();
+    }
+  });
+
+  it("records the check time on an active TikTok channel", async () => {
+    if (!TEST_DB) return;
+    const id = await makeChannel(WS_A, { platform: "tiktok", platformId: "active" });
+    expect(await svc.runHealthCheck(WS_A, id)).toBe("active");
+    expect((await db.query.channels.findFirst({ where: eq(schema.channels.id, id) }))?.last_health_at).toBeInstanceOf(Date);
   });
 });
 
@@ -243,7 +272,7 @@ describe("channels service — setChannelStatus to active", () => {
   it("a passing health check keeps a paused channel paused", async () => {
     if (!TEST_DB) return;
     const id = await makeChannel(WS_A, { platform: "telegram", platformId: "TG-PAUSED", status: "paused" });
-    await svc.runHealthCheck(WS_A, id);
+    expect(await svc.runHealthCheck(WS_A, id)).toBe("paused");
     expect((await svc.getChannel(WS_A, id))?.status).toBe("paused");
   });
 });

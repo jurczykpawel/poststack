@@ -14,6 +14,8 @@ export const en = {
   "insights.locked": "Account Insights are a PRO feature. Collected numbers stay on your instance.",
   "insights.noChannels.title": "Connect a channel that provides Insights",
   "insights.noChannels.body": "Connect one of: {platforms}. Instagram needs a professional account.",
+  "insights.platform.title": "Insights are unavailable for {platform}",
+  "insights.platform.body": "Choose a supported channel from the list above.",
   "insights.missing.title": "This channel is not available",
   "insights.missing.body": "It is not connected to this workspace. Pick a channel from the list above.",
   "insights.off.title": "Turn on Insights for {channel}",

@@ -155,7 +155,7 @@ describe("channel removal", () => {
       const provider = (await import("@/lib/platforms/registry")).getProvider("instagram");
       vi.spyOn(provider, "requiresTokenRefresh").mockReturnValue(true);
       vi.spyOn(provider, "refreshToken").mockImplementation(refreshToken);
-      await (await import("./refresh-if-near-expiry")).refreshIfNearExpiry(own.id, provider, { access_token: "old", expires_at: 1 });
+      await (await import("./refresh-if-near-expiry")).refreshIfNearExpiry(own, provider, { access_token: "old", expires_at: 1 });
     }
     await expectRemoved(own.id);
   });
@@ -170,7 +170,7 @@ describe("channel removal", () => {
     for (let sync = 0; sync < 2; sync++) {
       expect(await upsertChannels(ws, "instagram", [own, sibling].map(row => ({
         platformId: row.platform_id, displayName: "Synced", tokens: { access_token: "fresh-page-token" },
-      })), { sourceId: source.id })).toEqual({ recoveredChannelIds: [] });
+      })), { sourceId: source.id })).toEqual({ recoveredChannelIds: [], savedPlatformIds: [sibling.platform_id] });
       expect(await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) })).toEqual(removed);
       await expectRemoved(own.id);
       const updated = await db.query.channels.findFirst({ where: eq(s.channels.id, sibling.id) });
@@ -182,8 +182,8 @@ describe("channel removal", () => {
 
   it("keeps removal final when YouTube access refresh finishes afterwards", async () => {
     const own = await channel();
-    const client = await import("@/lib/youtube/client");
-    vi.spyOn(client, "refreshGoogleAccessToken").mockImplementation(async () => {
+    const client = await import("@/lib/youtube/refresh");
+    vi.spyOn(client, "refreshYouTubeAccessToken").mockImplementation(async () => {
       await svc.deleteChannel(ws, own.id);
       return { accessToken: "fresh-google-token", expiresAt: 2000000000 };
     });
@@ -215,7 +215,7 @@ describe("channel removal", () => {
     const { upsertChannels } = await import("./upsert");
     expect(await upsertChannels(ws, "instagram", [{ platformId: own.platform_id, displayName: "IG", tokens: { access_token: "" } }], {
       augmentMessagingToken: { token: "IGQW_new", expiresAt: new Date("2030-01-01") },
-    })).toEqual({ recoveredChannelIds: [] });
+    })).toEqual({ recoveredChannelIds: [], savedPlatformIds: [] });
     await expectRemoved(own.id);
   });
 

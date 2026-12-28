@@ -276,7 +276,7 @@ export const openApiSpec = {
           lastAttemptAt: { type: ["string", "null"], format: "date-time" },
           lastSuccessfulSyncAt: { type: ["string", "null"], format: "date-time" },
           nextRetryAt: { type: ["string", "null"], format: "date-time" },
-          reason: { type: "string", enum: ["none", "first_sync", "provider_unavailable", "rate_limited", "token_required", "permission_required", "channel_paused", "collection_off", "worker_delayed"] },
+          reason: { type: "string", description: "With collection on, channels needing sign-in report token_required. Paused and disabled channels report channel_paused.", enum: ["none", "first_sync", "provider_unavailable", "rate_limited", "token_required", "permission_required", "channel_paused", "collection_off", "worker_delayed"] },
           stale: { type: "boolean", description: "No successful collection in the last 48 hours." },
         },
       },
@@ -1110,9 +1110,10 @@ export const openApiSpec = {
       post: {
         ...requiresScope("channels:write"),
         tags: ["Channels"],
-        summary: "Connect a channel with a pasted Meta or TikTok token",
-        description: "TikTok normally connects through the instance app using OAuth. Advanced connections accept tokens and credentials from the issuing TikTok app, validate user info and refresh immediately to establish expiry. Credentials are stored encrypted and never returned. Requires PRO for a new TikTok channel. Gmail is not supported here (400): a Google refresh token is bound to the OAuth client that issued it, so the instance cannot refresh a pasted token; connect Gmail from the dashboard (Channels → Gmail tile).",
+        summary: "Connect a channel with a pasted Meta or TikTok token or Discord webhook URL",
+        description: "TikTok normally connects through the instance app using OAuth. Advanced connections accept tokens and credentials from the issuing TikTok app, validate user info and refresh immediately to establish expiry. Credentials are stored encrypted and never returned. Requires PRO for a new TikTok or Discord channel. Gmail is not supported here (400): a Google refresh token is bound to the OAuth client that issued it, so the instance cannot refresh a pasted token; connect Gmail from the dashboard (Channels → Gmail tile).",
         requestBody: { required: true, content: { "application/json": { schema: { oneOf: [
+          { type: "object", required: ["platform", "token"], properties: { platform: { type: "string", enum: ["discord"] }, token: { type: "string", format: "uri", description: "Discord text channel webhook URL (PRO, publishing only)", writeOnly: true } } },
           { type: "object", required: ["platform", "token"], properties: { platform: { type: "string", enum: ["facebook", "instagram"] }, token: { type: "string", minLength: 20, writeOnly: true } } },
           { type: "object", required: ["platform", "access_token", "refresh_token", "client_key", "client_secret"], properties: {
             platform: { type: "string", enum: ["tiktok"] },
@@ -1570,7 +1571,7 @@ export const openApiSpec = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },
           "404": { $ref: "#/components/responses/NotFound" },
-          "422": { description: "Validation error, `idempotency_key_reused` when the Idempotency-Key was already used with different text, `reply_unavailable` for an unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
+          "422": { description: "Validation error, `idempotency_key_reused` when the Idempotency-Key was already used with different text, `reply_unavailable` for a removed channel, unsupported reply or missing parent comment, or `messaging_window_closed`: a Facebook/Instagram DM more than 24h after the customer's last message (Meta only allows the HUMAN_AGENT tag after the operator sets `META_HUMAN_AGENT_APPROVED=true`)" },
         },
       },
     },
@@ -2057,7 +2058,7 @@ export const openApiSpec = {
         tags: ["Webhooks"],
         summary: "Register a webhook endpoint",
         description: "Subscribe a URL to events. Returns the HMAC signing secret ONCE. Requires a PRO license. contact.erased provides data.id, workspaceId and channels [{channelId, platform, platformSenderId}] captured before deletion; GET contact then returns 404. conversation.updated provides data.conversationId, contactId, channelId, workspaceId, updatedAt (UTC), previous and current states ({status: open|closed|snoozed, is_automation_paused, assigned_to}). State events include automatic reopening by an incoming message or comment, and exclude read receipts, unchanged values and message activity without a state change. Both types are selectable explicitly and included in wildcard subscriptions ([]). message.received and comment.received announce a message or comment from a contact (never our own sends or echoes) and carry identifiers only: data.id (also messageId or commentId), workspaceId, channelId, platform, conversationId, contactId, direction (inbound), createdAt, plus postId for comments. Read the content with GET /messages/{messageId} or GET /comments/{commentId}.",
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["url"], properties: { url: { type: "string", format: "uri" }, event_types: { type: "array", items: { type: "string" }, description: "Omit/empty for all events" }, headers: { type: "object", additionalProperties: { type: "string" }, description: "Custom HTTP headers merged into every delivery (e.g. an Authorization token). Transport-managed headers are rejected. Values are encrypted at rest." }, extra_payload_fields: { type: "object", additionalProperties: true, description: "Extra top-level fields merged into every delivered body." } } } } } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["url"], properties: { url: { type: "string", format: "uri" }, event_types: { type: "array", items: { type: "string" }, description: "Omit/empty for all events" }, headers: { type: "object", additionalProperties: { type: "string" }, description: "Custom HTTP headers merged into every delivery (e.g. an Authorization token). Transport-managed headers are rejected. Values are encrypted at rest." }, extra_payload_fields: { type: "object", additionalProperties: true, description: "Extra top-level fields merged into every delivered body." } } } } } },
         responses: {
           "201": { description: "Created (includes the signing secret once)", content: { "application/json": { schema: { type: "object", properties: { data: { $ref: "#/components/schemas/WebhookEndpoint" }, error: { type: "null" } } } } } },
           "401": { $ref: "#/components/responses/Unauthorized" },
@@ -2084,7 +2085,7 @@ export const openApiSpec = {
         tags: ["Webhooks"],
         summary: "Update a webhook endpoint",
         parameters: [{ name: "webhookId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { url: { type: "string", format: "uri" }, event_types: { type: "array", items: { type: "string" } }, active: { type: "boolean" }, headers: { type: "object", additionalProperties: { type: "string" }, description: "Replaces the configured custom headers. Omit to leave them untouched; {} clears them." }, extra_payload_fields: { type: "object", additionalProperties: true, description: "Replaces the extra payload fields." } } } } } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, properties: { url: { type: "string", format: "uri" }, event_types: { type: "array", items: { type: "string" } }, active: { type: "boolean" }, headers: { type: "object", additionalProperties: { type: "string" }, description: "Replaces the configured custom headers. Omit to leave them untouched; {} clears them." }, extra_payload_fields: { type: "object", additionalProperties: true, description: "Replaces the extra payload fields." } } } } } },
         responses: {
           "200": { description: "Updated", content: { "application/json": { schema: { type: "object", properties: { data: { $ref: "#/components/schemas/WebhookEndpoint" }, error: { type: "null" } } } } } },
           "401": { $ref: "#/components/responses/Unauthorized" },

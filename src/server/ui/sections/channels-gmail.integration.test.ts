@@ -156,7 +156,6 @@ describe("channel detail page — Resume / Enable", () => {
 
   it.each([
     ["paused", "Health check: the channel is paused. Resume it to publish."],
-    // An undecryptable Meta token leaves the check inconclusive, so the channel stays disabled.
     ["disabled", "Health check: the channel is disabled. Enable it to publish."],
   ] as const)("Health-check of a %s channel says how to turn it back on", async (state, message) => {
     if (!TEST_DB) return;

@@ -9,9 +9,35 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- PRO workspaces can schedule text, images, videos and mixed media for Discord text channels using a channel webhook. Health checks pause publishing if the webhook moves to another channel.
+
+### Changed
+- Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
+
 ### Fixed
+- The inbox now tells you when a channel was removed before you start typing a reply.
+- If an automatic Story loses access to your account, you’ll get one alert asking you to reconnect the channel. A Story held for up to 24 hours is published once the channel works again; an older one is not.
+- An automatic first comment held while a channel was unavailable is now posted once the channel works again, if it waited no longer than 24 hours.
+- Retrying a message after a channel error no longer sends a second copy if another attempt already delivered it.
+- Reconnecting a channel now puts held posts back on the schedule. Overdue posts publish immediately. When a Meta token or OAuth login covers multiple accounts, other paused or disabled channels stay that way until you select Resume or Enable. Syncing or reconnecting a managed connection keeps paused and disabled channels in their current state.
+- Pressing Enter after an account switch closes the warning and keeps your draft. Reaction details now say when names were removed. Insights explains which platforms support statistics, and removing a channel tells you what happens to past statistics.
+- Managed connections now skip accounts already connected in another workspace so your other channels keep working.
+- Posts held during a channel interruption now resume if the first recovery attempt fails.
+- If a channel is removed or becomes unavailable before we can confirm publication, we now ask you to check the platform so the post won’t be sent twice.
+- Health checks now keep posts on hold until the channel’s token is confirmed working, including the Instagram messaging token when present. Health checks and token refreshes now leave manually paused or disabled channels in their current state.
+- Reconnecting a channel now keeps it connected even if an earlier token check, refresh, send or poll finishes later. Posts and messages held during reconnect now resume automatically.
+- Compose hides media inputs for text posts and wraps long words in every channel preview.
+- Canceled posts stay canceled when a channel goes offline during publishing.
+- The alert for a message or Story that could not be sent, and the notice after choosing accounts to connect, no longer promise another automatic try when there will be none.
+- Connecting a LinkedIn profile or Company Page now refreshes the same member’s linked channels in the workspace. Check health also detects expired LinkedIn tokens.
+- YouTube comments, replies and access checks now work with channels connected through either configured Google app.
+- YouTube and Gmail channels now show “Needs reauth” and send one alert when Google rejects a refresh token.
+- The hourly channel check now flags LinkedIn profiles and Company Pages for reconnection when LinkedIn rejects their access token.
+- Returning to an Inbox conversation with the browser Back button restores the unsent reply for the same account.
 - When access to a channel cannot be renewed, or a post's media cannot be read, on every attempt, the post is now shown as failed with the reason and you get the usual alert, instead of staying scheduled and never going out.
 - LinkedIn: a post with several photos now publishes all of them, in the order you chose, from both the API and Compose. A list with more than 9 photos, or with photos and video together, is refused with a message instead of being cut to the first file.
+- Insights keeps saved readings visible when YouTube or Instagram needs a new sign-in. Links to unsupported platforms now explain which channel to choose.
 
 ## [0.29.0] - 2026-12-25
 

@@ -31,8 +31,7 @@ async function accessToken(credential: InsightCredential): Promise<string> {
   try {
     return await (credential.fresh?.() ?? credential.token);
   } catch (error) {
-    const status = error instanceof YouTubeApiError ? error.status : 0;
-    const revoked = status === 401 || (status === 400 && /"invalid_grant"/.test((error as Error).message));
+    const revoked = error instanceof YouTubeApiError && error.reconnectRequired;
     throw { kind: revoked ? "invalid_token" : "transient", retryAfterSeconds: null } satisfies InsightFailure;
   }
 }

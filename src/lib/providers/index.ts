@@ -1,3 +1,4 @@
+import { discordProvider } from "./discord";
 import { providers } from "./registry";
 import { metaProvider } from "./meta";
 import { youtubeProvider } from "./youtube";
@@ -17,6 +18,7 @@ providers.register(xProvider);
 providers.register(linkedinProvider);
 providers.register(threadsProvider);
 providers.register(telegramProvider);
+providers.register(discordProvider);
 
 import { getProvider, isProvider } from "./registry";
 

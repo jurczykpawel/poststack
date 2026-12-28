@@ -323,3 +323,84 @@ describe("completePublishOAuth (real Postgres)", () => {
     expect(chans).toHaveLength(0);
   });
 });
+
+describe("LinkedIn member grants", () => {
+  it.each(["paused", "needs_reauth"] as const)("preserves the %s Page during profile authorization", async status => {
+    await licenseInstance("pro");
+    const { encryptTokens } = await import("@/lib/crypto");
+    const { runHealthCheck } = await import("@/lib/channels/service");
+    const { sql } = await import("drizzle-orm");
+    const platform = "linkedin";
+    const redirectUri = "https://app/cb";
+    const start = () => connect.startPublishOAuth(platform, redirectUri, AUTH);
+    const pending = status === "needs_reauth" ? await start() : null;
+    const token = encryptTokens({ access_token: "old-page" });
+    const [page] = await db.insert(s.channels).values({
+      workspace_id: WS, platform, platform_id: "90000002", display_name: "Page", status, webhook_secret: "test-page",
+      token_encrypted: token, metadata: { subKind: "organization", memberId: "ABCdef123" },
+    }).returning();
+    if (!pending) {
+      globalThis.fetch = vi.fn(async () => new Response(null, { status: 401 })) as typeof fetch;
+      expect(await runHealthCheck(WS, page!.id)).toBe("paused");
+    }
+    const flow = pending ?? await start();
+    const params = new URL(flow.url).searchParams;
+    const scope = params.get("scope")!;
+    if (pending) expect(scope.split(" ").sort()).toEqual(["openid", "profile", "w_member_social"]);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes("/accessToken")
+      ? Response.json({ access_token: "profile", scope, expires_in: 86400 })
+      : Response.json({ sub: "ABCdef123", name: "Member" })) as typeof fetch;
+    await connect.completePublishOAuth({ platform, redirectUri, auth: AUTH, code: "C", state: params.get("state")!,
+      cookieHeader: flow.cookies.map(c => c.split(";")[0]).join("; ") });
+    const rows = await db.select().from(s.channels).where(eq(s.channels.workspace_id, WS));
+    expect(rows.find(r => r.platform_id === "ABCdef123")).toBeDefined();
+    expect(rows.find(r => r.id === page!.id)).toMatchObject({ status, token_encrypted: token });
+    expect((await db.execute(sql`select key from graphile_worker.jobs where key = ${"drain-channel:" + page!.id}`)).rows).toHaveLength(0);
+  });
+
+  it.each([false, true])("keeps both channels authorized (page first: %s)", async (pageFirst) => {
+    await licenseInstance("pro");
+    const { connectPicked, readPick } = await import("./pick");
+    const { default: pages } = await import("../../../tests/fixtures/provider-docs/linkedin-pages.json");
+    const valid = new Set<string>();
+    let scope = "";
+    let token = "";
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/accessToken")) return Response.json({ access_token: token, expires_in: 86400 });
+      if (url.includes("/userinfo")) return Response.json({ sub: "ABCdef123", name: "Member" });
+      if (url.includes("/organizationAcls")) return Response.json(pages.organizationAcls.body);
+      const id = url.split("/").pop() as keyof typeof pages.organizations;
+      return Response.json(pages.organizations[id].body);
+    }) as typeof fetch;
+
+    const platform = "linkedin";
+    const redirectUri = "https://app/cb";
+    for (const subAccounts of [pageFirst, !pageFirst]) {
+      const start = await connect.startPublishOAuth(platform, redirectUri, AUTH, { subAccounts });
+      const params = new URL(start.url).searchParams;
+      const requested = params.get("scope")!.split(" ").sort().join(" ");
+      if (!subAccounts && !pageFirst) expect(requested).toBe("openid profile w_member_social");
+      // LinkedIn invalidates prior grants for this member when scopes change.
+      if (requested !== scope) valid.clear();
+      scope = requested;
+      token = subAccounts ? "page-grant" : "member-grant";
+      valid.add(token);
+      const args = { platform, redirectUri, auth: AUTH, code: "C", state: params.get("state")!,
+        cookieHeader: start.cookies.map(c => c.split(";")[0]).join("; ") };
+      if (subAccounts) {
+        const pick = await connect.beginSubAccountPick(args);
+        const tokens = readPick(pick.cookies[0]!.split(";")[0]!, platform, AUTH)!;
+        await connectPicked(platform, tokens, AUTH, ["page:90000002"]);
+      } else {
+        await connect.completePublishOAuth(args);
+      }
+    }
+    const rows = await db.select().from(s.channels).where(eq(s.channels.workspace_id, WS));
+    expect(rows.map(r => r.platform_id).sort()).toEqual(["90000002", "ABCdef123"]);
+    for (const row of rows) {
+      expect(valid.has(decryptTokens(row.token_encrypted!).access_token), row.platform_id).toBe(true);
+    }
+    expect(scope.split(" ")).toContain("w_organization_social");
+  });
+});

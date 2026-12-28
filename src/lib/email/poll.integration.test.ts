@@ -467,3 +467,25 @@ describe("sweepEmailChannels", () => {
     expect(r.ingested).toBe(1);
   });
 });
+
+it.each(["revoked", "reconnected", "rotated"])("polls Gmail after refresh: %s", async (mode) => {
+  await db.update(s.channels).set({
+    token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }),
+  }).where(eq(s.channels.id, CH));
+  const replacement = encryptTokens({ access_token: "replacement" });
+  const list = vi.spyOn(GmailProvider.prototype, "listNewMessages").mockResolvedValue([]);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    if (mode !== "revoked") await db.update(s.channels).set({ token_encrypted: replacement }).where(eq(s.channels.id, CH));
+    if (mode === "rotated") return Response.json({ access_token: "late", expires_in: 3600 });
+    return Response.json({ error: "invalid_grant" }, { status: 400 });
+  });
+  if (mode === "revoked") {
+    await expect(poll.pollEmailChannel(CH)).rejects.toThrow("reconnect required");
+    expect(list).not.toHaveBeenCalled();
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe("needs_reauth");
+    return;
+  }
+  await poll.pollEmailChannel(CH);
+  expect(decryptTokens(list.mock.calls[0]![0].token_encrypted).access_token).toBe("replacement");
+  expect(await db.query.channels.findFirst({ where: eq(s.channels.id, CH) })).toMatchObject({ status: "active", token_encrypted: replacement });
+});

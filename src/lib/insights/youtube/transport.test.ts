@@ -21,6 +21,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("account", () => {
   it("reads lifetime totals as exact strings with one guarded request to a fixed host", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T20:00:00Z") });
     const http = stub(json(channel));
     const batch = await connector.fetch(credential, query);
     expect(values(batch.observations)).toEqual([["UCchannel0", "subscribers", "12300"], ["UCchannel0", "views", "90123456789012345678"]]);
@@ -65,8 +66,9 @@ describe("account", () => {
     await expect(connector.fetch(credential, query)).rejects.toEqual({ kind: "rate_limited", retryAfterSeconds: 12 * 3600 });
   });
   it.each([
-    [new YouTubeApiError(401, "No refresh token stored"), "invalid_token"],
-    [new YouTubeApiError(400, 'Google token refresh 400: {"error": "invalid_grant"}'), "invalid_token"],
+    [new YouTubeApiError(401, "No refresh token stored", true), "invalid_token"],
+    [new YouTubeApiError(400, 'Google token refresh 400: {"error": "invalid_grant"}', true), "invalid_token"],
+    [new YouTubeApiError(401, "Google token refresh 401"), "transient"],
     [new YouTubeApiError(503, "Google token refresh 503"), "transient"],
   ])("classifies a failed token refresh", async (error, kind) => {
     const http = stub();

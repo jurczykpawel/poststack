@@ -99,7 +99,7 @@ describe("OpenAPI spec ↔ v1 router parity", () => {
   it("lists the accepted post platforms on create and update", () => {
     const posts = (openApiSpec.paths as unknown as Record<string, Record<string, { requestBody: { content: { "application/json": { schema: { properties: { platform: { enum: string[] } } } } } } }>>);
     const platform = (path: string, method: string) => posts[path][method].requestBody.content["application/json"].schema.properties.platform;
-    const expected = ["instagram", "facebook", "tiktok", "youtube", "threads", "x", "linkedin", "telegram"];
+    const expected = ["instagram", "facebook", "tiktok", "youtube", "threads", "x", "linkedin", "discord", "telegram"];
     expect(platform("/posts", "post").enum).toEqual(expected);
     expect(platform("/posts/{postId}", "patch").enum).toEqual(expected);
   });

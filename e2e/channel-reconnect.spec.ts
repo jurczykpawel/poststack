@@ -29,7 +29,21 @@ test("publisher reconnect links agree in channels, detail and Needs attention", 
         await expect(link.first()).toBeVisible();
       }
     }
+    await gotoOk(page, `/channels/${ids[0]}`);
+    await page.getByRole("button", { name: "Health-check" }).click();
+    await expect(page.getByText("Health check: channel needs reauth", { exact: true })).toBeVisible();
+    await expect(page.getByText("Health check passed")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("publisher-reconnect.png"), animations: "disabled" });
+    const reason = "This webhook now points to a different Discord channel. Connect a webhook for the correct channel.";
+    const { rows: [discord] } = await client.query(
+      `INSERT INTO channels (workspace_id,platform,platform_id,display_name,token_encrypted,webhook_secret,status,connection_mode,needs_reauth_reason)
+       VALUES ($1,'discord','199737254929760256','News','unused','test','needs_reauth','manual_token',$2) RETURNING id`,
+      [workspace.workspace_id, reason],
+    );
+    ids.push(discord.id);
+    await gotoOk(page, `/channels/${discord.id}`);
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("discord-reconnect.png"), fullPage: true });
     expect(errors).toEqual([]);
   } finally {
     await client.query("DELETE FROM channels WHERE id=ANY($1::uuid[])", [ids]);

@@ -72,7 +72,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const helpers = { logger: { info() {}, error() {} } } as unknown as JobHelpers;
 
-async function scenario(channelStatus: "active" | "needs_reauth" | "disabled" = "active") {
+async function scenario(channelStatus: "active" | "paused" | "needs_reauth" | "disabled" = "active") {
   const [c] = await db
     .insert(schema.channels)
     .values({
@@ -203,6 +203,41 @@ function firstCommentCall(spy: ReturnType<typeof vi.fn>) {
 }
 
 describe("publish worker (AUD27)", () => {
+  it.each(["paused", "needs_reauth", "disabled", "removed"] as const)("does not resend after recovering a %s channel", async (state) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await scenario(state === "removed" ? "disabled" : state);
+    const channel = eq(schema.channels.id, channelId);
+    if (state === "removed") await db.update(schema.channels).set({ deleted_at: new Date() }).where(channel);
+    await db.update(schema.deliveries).set({ status: "sending" }).where(eq(schema.deliveries.id, postId));
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "unexpected" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("unknown");
+      await db.update(schema.channels).set({ status: "active", deleted_at: null }).where(channel);
+      await drainChannel(channelId);
+      expect(await status(postId)).toBe("unknown");
+      await processPublish({ postId }, helpers);
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it.each(["scheduled", "youtube"] as const)("holds a paused channel's %s post", async (kind) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await scenario("paused");
+    if (kind === "youtube") {
+      const session = (await import("@/lib/crypto")).encryptString("https://www.googleapis.com/upload/youtube/v3/videos?upload_id=example");
+      await db.update(schema.channels).set({ platform: "youtube" }).where(eq(schema.channels.id, channelId));
+      await db.update(schema.deliveries).set({
+        status: "sending",
+        payload: sql`${schema.deliveries.payload} || ${JSON.stringify({ _youtubeUploadSession: session })}::jsonb`,
+      }).where(eq(schema.deliveries.id, postId));
+    }
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("held");
+  });
+
   it("a post whose channel was removed before publishing shows failed too", async () => {
     if (!TEST_DB) return;
     const { channelId, postId } = await scenario();
@@ -423,6 +458,53 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  const drains = async (id: string) => (await db.execute(sql`select key from graphile_worker.jobs where key = ${`drain-channel:${id}`}`)).rows;
+
+  it.each([
+    ["active", false], ["active", true], ["paused", false],
+  ] as const)("rejects an old token after the channel becomes %s (drain interrupted: %s)", async (state, interrupted) => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await scenario();
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish")
+      .mockImplementationOnce(async () => {
+        await db.update(schema.channels).set(state === "paused" ? { status: state } : { token_encrypted: encryptTokens({ access_token: "replacement" }) }).where(eq(schema.channels.id, channelId));
+        throw new errs.TokenInvalidError("old");
+      }).mockResolvedValue({ providerHandle: "once" });
+    const drain = vi.spyOn(await import("@/lib/channels/drain"), "drainIfActive");
+    try {
+      if (interrupted) {
+        drain.mockRejectedValueOnce(new Error("drain interrupted"));
+        await expect(processPublish({ postId }, helpers)).rejects.toThrow("drain interrupted");
+        expect(await status(postId)).toBe("held");
+        expect(await drains(channelId)).toHaveLength(0);
+      }
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("held");
+      expect((await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) }))?.status).toBe(state);
+      expect(alert).not.toHaveBeenCalled();
+      expect(await drains(channelId)).toHaveLength(state === "paused" ? 0 : 1);
+      if (state === "paused") {
+        await processPublish({ postId }, helpers);
+        expect(await status(postId)).toBe("held");
+        expect(await drains(channelId)).toHaveLength(0);
+        expect(publish).toHaveBeenCalledTimes(1);
+        return;
+      }
+      await (await import("@/lib/channels/drain")).drainChannel(channelId);
+      expect(await status(postId)).toBe("scheduled");
+      await processPublish({ postId }, helpers);
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(publish.mock.calls[1]![0].tokens.accessToken).toBe("replacement");
+    } finally {
+      drain.mockRestore();
+      publish.mockRestore();
+      alert.mockRestore();
+    }
+  });
+
   it("dead token during publish -> channel needs_reauth + post held", async () => {
     if (!TEST_DB) return;
     const { postId, channelId } = await scenario();
@@ -433,6 +515,7 @@ describe("publish worker (AUD27)", () => {
       expect(await status(postId)).toBe("held");
       const ch = await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) });
       expect(ch!.status).toBe("needs_reauth");
+      expect(await drains(channelId)).toHaveLength(0);
       const held = (await db.query.events.findMany({ where: eq(schema.events.type, "post.held") }))[0];
       expect(held.payload).toMatchObject({ workspaceId: WS, channelId, platform: "tiktok", status: "held", reason: "token dead" });
     } finally {
@@ -1010,6 +1093,23 @@ describe("TikTok delivery lifecycle", () => {
     await db.delete(schema.posts).where(eq(schema.posts.delivery_id, postId));
     expect(await deliveryPostCard(WS, postId)).toMatchObject({ url: "https://www.tiktok.com/@test_creator/video/7300000000000000000" });
   });
+  it("requires verification after channel removal during TikTok processing", async () => {
+    const { postId, channelId } = await direct();
+    const calls = http();
+    await processPublish({ postId }, helpers);
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))
+      .toMatchObject({ status: "processing", provider_handle: "tt-publish-1" });
+    const channel = eq(schema.channels.id, channelId);
+    await db.update(schema.channels).set({ deleted_at: new Date() }).where(channel);
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    await db.update(schema.channels).set({ deleted_at: null }).where(channel);
+    const { retryPost } = await import("./service");
+    await expect(retryPost(postId, WS)).rejects.toMatchObject({ status: 409 });
+    await processPublish({ postId }, helpers);
+    expect(calls.mock.calls.filter(([url]) => String(url).includes("video/init"))).toHaveLength(1);
+  });
+
   it("keeps accepted media processing, then records publication without another init", async () => {
     const { postId } = await direct();
     http();
@@ -1452,6 +1552,31 @@ describe("problem alert for a failed post", () => {
     const { tiktokProvider } = await import("@/lib/providers/tiktok");
     return vi.spyOn(tiktokProvider, "publish").mockRejectedValue(new errs.PermanentError(message));
   }
+
+  it.each(["held", "failed"])("keeps a cancellation before the %s transition", async target => {
+    const { cancelPendingDelivery } = await import("./service");
+    const { postId, channelId } = await scenario("disabled");
+    if (target === "failed") {
+      await db.update(schema.channels).set({ deleted_at: new Date() }).where(eq(schema.channels.id, channelId));
+    }
+    const original = db.query.channels.findFirst.bind(db.query.channels);
+    const lookup = vi.spyOn(db.query.channels, "findFirst").mockImplementationOnce((...args) => {
+      const query = original(...args);
+      const execute = query.execute.bind(query);
+      query.execute = async () => {
+        const channel = await execute();
+        expect(await db.transaction(tx => cancelPendingDelivery(postId, WS, tx))).toBe(true);
+        return channel;
+      };
+      return query;
+    });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("canceled");
+      expect(alerts()).toEqual([]);
+      expect(await db.query.events.findMany({ where: eq(schema.events.workspace_id, WS) })).toEqual([]);
+    } finally { lookup.mockRestore(); }
+  });
 
   it("alerts once when the channel was removed, naming that channel", async () => {
     const { postId, channelId } = await scenario();

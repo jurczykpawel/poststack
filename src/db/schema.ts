@@ -38,9 +38,7 @@ export const messageDirection = pgEnum("message_direction", ['inbound', 'outboun
 // instead, so nothing writes it today (only referenced defensively, e.g. in retention prunableMessage).
 export const messageStatus = pgEnum("message_status", ['pending', 'sent', 'delivered', 'failed', 'held', 'expired'])
 export const outboundDeliveryStatus = pgEnum("outbound_delivery_status", ['pending', 'sending', 'sent', 'failed', 'held', 'expired', 'unknown'])
-// `tiktok`/`twitter`/`gmail`/`discord` are reserved enum values with NO provider in the registry —
-// getProvider() throws for them and OAuth/connect only ever writes facebook/instagram/telegram. They
-// are forward-looking placeholders, currently unreachable.
+// Publishing goes through src/lib/providers, inbox messaging through src/lib/platforms; a platform may support only one.
 export const platform = pgEnum("platform", ['facebook', 'instagram', 'telegram', 'tiktok', 'twitter', 'gmail', 'discord', 'youtube', 'linkedin', 'threads'])
 export type Platform = (typeof platform.enumValues)[number]
 // AIDISC1 (EU AI Act Art. 50): how much AI is in a post, in the ONE vocabulary that maps deterministically

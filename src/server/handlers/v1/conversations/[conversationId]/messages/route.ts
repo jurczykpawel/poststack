@@ -11,7 +11,7 @@ import { addJobTx } from "@/lib/queue/client";
 import { can } from "@/lib/channels/capabilities";
 import { z } from "zod";
 import { emailMeta } from "@/lib/conversations/email-meta";
-import { replyText } from "@/lib/messages/reply-text";
+import { CHANNEL_REMOVED_REPLY, replyText } from "@/lib/messages/reply-text";
 import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
@@ -96,8 +96,13 @@ export async function POST(
   const conversation = await db.query.conversations.findFirst({
     where: and(eq(conversations.id, conversationId), eq(conversations.workspace_id, auth.workspaceId)),
     columns: { id: true, channel_id: true, contact_id: true, platform: true, thread_type: true, last_inbound_at: true, last_message_at: true },
+    with: { channel: { columns: { deleted_at: true } } },
   });
   if (!conversation) return ApiErrors.notFound();
+
+  const idemHeader = request.headers.get("Idempotency-Key");
+  const removed = conversation.channel.deleted_at ? err("reply_unavailable", CHANNEL_REMOVED_REPLY, 422) : null;
+  if (removed && !idemHeader) return removed;
 
   // Meta DM past the 24h window: refuse up front (Human Agent only when the operator has Meta's approval).
   const win = messagingWindowState({
@@ -106,7 +111,7 @@ export async function POST(
     lastInboundAt: conversation.last_inbound_at,
     humanAgentApproved: env.META_HUMAN_AGENT_APPROVED,
   });
-  if (!win.canSend) return err("messaging_window_closed", win.label ?? "Messaging window closed", 422);
+  if (!win.canSend) return removed ?? err("messaging_window_closed", win.label ?? "Messaging window closed", 422);
 
   const body = await readJsonBody(request, {});
   const parsed = sendSchema.safeParse(body);
@@ -116,14 +121,14 @@ export async function POST(
 
   const publicReply = conversation.thread_type === "comment";
   if (!can({ platform: conversation.platform }, publicReply ? "comment_reply" : "dm")) {
-    return err("reply_unavailable", "This channel does not support this type of reply.", 422);
+    return removed ?? err("reply_unavailable", "This channel does not support this type of reply.", 422);
   }
   const parent = publicReply ? await db.query.commentLogs.findFirst({
     where: and(eq(commentLogs.workspace_id, auth.workspaceId), eq(commentLogs.conversation_id, conversation.id), eq(commentLogs.channel_id, conversation.channel_id)),
     orderBy: [desc(commentLogs.created_at), desc(commentLogs.id)],
     columns: { platform_comment_id: true },
   }) : undefined;
-  if (publicReply && !parent) return err("reply_unavailable", "The original comment is unavailable — reply on the platform.", 422);
+  if (publicReply && !parent) return removed ?? err("reply_unavailable", "The original comment is unavailable — reply on the platform.", 422);
 
   const contactChannel = await db.query.contactChannels.findFirst({
     where: and(
@@ -133,7 +138,7 @@ export async function POST(
     columns: { platform_sender_id: true },
   });
   if (!contactChannel) {
-    return ApiErrors.badRequest("No platform identity found for this contact");
+    return removed ?? ApiErrors.badRequest("No platform identity found for this contact");
   }
 
   // A client that retries after a timeout/lost response must not create a second reply.
@@ -141,7 +146,6 @@ export async function POST(
   // workspace+conversation) and use it as the graphile job key AND the outbound send key —
   // so a repeat enqueues at most one job and sends at most once. Without a key we
   // fall back to a fresh uuid (each call is independent).
-  const idemHeader = request.headers.get("Idempotency-Key");
   // graphile-worker hard-caps job_key at 512 chars; the key embeds two UUIDs + a prefix, so an
   // unbounded header would overflow it and surface as a 500. Bound it well under the limit.
   if (idemHeader && idemHeader.length > 200) {
@@ -153,7 +157,7 @@ export async function POST(
 
   // sentByUserId is null for api-key auth (it's a users.id FK).
   const userId = auth.userId.startsWith("api-key:") ? undefined : auth.userId;
-  const keyReused = await db.transaction(async (tx) => {
+  const refusal = await db.transaction(async (tx) => {
     let previous: { text: string | null; entry: string | null } | undefined;
     if (idemHeader) {
       // Requests sharing a key take turns, so each one sees what the previous one queued.
@@ -167,8 +171,9 @@ export async function POST(
           from graphile_worker._private_jobs where key = ${replyKey}
         order by source limit 1`);
       previous = rows[0] as typeof previous;
-      if (previous?.text != null && previous.text !== parsed.data.text) return true;
+      if (previous?.text != null && previous.text !== parsed.data.text) return err("idempotency_key_reused", "This Idempotency-Key was already used with different text.", 422);
     }
+    if (removed) return previous ? undefined : removed;
     // The reply is in the thread from the start; a repeated request stays on the entry it already has.
     const heldMessageId = previous ? previous.entry ?? undefined : (await tx.insert(messages).values({
       conversation_id: conversation.id, direction: "outbound", text: parsed.data.text, status: "pending", sent_by_user_id: userId,
@@ -199,6 +204,5 @@ export async function POST(
     }, { jobKey: idemHeader ? replyKey : undefined });
   });
 
-  if (keyReused) return err("idempotency_key_reused", "This Idempotency-Key was already used with different text.", 422);
-  return created({ queued: true });
+  return refusal ?? created({ queued: true });
 }

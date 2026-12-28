@@ -88,6 +88,7 @@ const PLATFORM_FORMAT: Record<string, { video: string; image: string }> = {
   // twitter video fell back to "reel", which the x provider rejects ("unsupported format 'reel'").
   twitter: { video: "video", image: "image" },
   linkedin: { video: "video", image: "image" },
+  discord: { video: "video", image: "image" },
   telegram: { video: "video", image: "image" },
 };
 

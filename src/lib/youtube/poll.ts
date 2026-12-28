@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels, commentLogs, contacts, conversations } from "@/db/schema";
-import { getConfig } from "@/lib/settings/config";
-import { encryptTokens, decryptTokens } from "@/lib/crypto";
+import { refreshYouTubeAccessToken } from "@/lib/youtube/refresh";
+import { refreshStoredTokens } from "@/lib/channels/refresh-if-near-expiry";
+import { decryptTokens } from "@/lib/crypto";
 import { truncateCodePoints } from "@/lib/text";
 import { resolveContactConversation } from "@/lib/workers/resolve-contact";
 import { evaluateRules } from "@/lib/rules/executor";
@@ -12,7 +13,7 @@ import { sanitizeForLog } from "@/lib/api/safe-log";
 import { handleRecentlyChecked, saveHandleResult } from "@/lib/channels/handle-backfill";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
-import { getMyChannel, listVideoTitles, pollCommentThreads, refreshGoogleAccessToken, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
+import { getMyChannel, listVideoTitles, pollCommentThreads, YouTubeApiError, YOUTUBE_DATA_DAYS, type YtComment } from "./client";
 import { errorText } from "@/lib/redact";
 
 interface PollCursor {
@@ -64,24 +65,20 @@ type YtChannel = {
  * one is within 2 min of expiry. Exported so the reply path can mint a fresh token at send time too —
  * Google access tokens live ~1h, far shorter than the poll/reply cadence.
  */
-export async function freshYouTubeAccessToken(channel: { id: string; token_encrypted: string; workspace_id?: string; platform?: string; platform_id?: string }): Promise<string> {
+export async function freshYouTubeAccessToken(channel: { id: string; token_encrypted: string; workspace_id: string; platform?: string; platform_id?: string }): Promise<string> {
   const tokens = decryptTokens(channel.token_encrypted, channel.workspace_id && channel.platform && channel.platform_id ? [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id] : undefined);
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = typeof tokens.expires_at === "number" ? tokens.expires_at : 0;
   if (tokens.access_token && expiresAt > now + 120) return tokens.access_token;
 
   const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
-  if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel");
-  const { accessToken, expiresAt: newExp } = await refreshGoogleAccessToken({
-    refreshToken,
-    clientId: await getConfig("GOOGLE_CLIENT_ID"),
-    clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
+  if (!refreshToken) throw new YouTubeApiError(401, "No refresh token stored — reconnect the YouTube channel", true);
+  const result = await refreshStoredTokens(channel, async () => {
+    const { accessToken, expiresAt } = await refreshYouTubeAccessToken(refreshToken);
+    return { ...tokens, access_token: accessToken, expires_at: expiresAt };
   });
-  await db
-    .update(channels)
-    .set({ token_encrypted: encryptTokens({ ...tokens, access_token: accessToken, expires_at: newExp }), token_expires_at: new Date(newExp * 1000), needs_reauth_at: null })
-    .where(and(eq(channels.id, channel.id), isNull(channels.deleted_at)));
-  return accessToken;
+  channel.token_encrypted = result.tokenEncrypted;
+  return result.tokens.access_token;
 }
 
 /** Titles of the videos under these comments: those already stored for the channel, the rest from
@@ -196,8 +193,8 @@ export async function pollYouTubeChannel(
   try {
     accessToken = await freshYouTubeAccessToken(channel);
   } catch (err) {
-    if (err instanceof YouTubeApiError && (err.status === 401 || err.status === 400)) {
-      await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+    if (err instanceof YouTubeApiError && err.reconnectRequired) {
+      await markChannelNeedsReauth(channel.id, "YouTube reconnect required", undefined, channel.token_encrypted).catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
     throw err;
@@ -217,7 +214,7 @@ export async function pollYouTubeChannel(
     });
   } catch (err) {
     if (err instanceof YouTubeApiError && err.status === 401) {
-      await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+      await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
       return { ingested: 0, quotaSpent: 0, notModified: false };
     }
     console.error(`[youtube-poll] channel ${channel.id}: ${sanitizeForLog(errorText(err))}`);

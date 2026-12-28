@@ -97,7 +97,7 @@ async function postDetail(workspaceId: string, key: PostKey, chans: Channel[]) {
         <dt>Reactions</dt><dd>${fmtCount(facts.total)}</dd>
         <dt>Breakdown</dt><dd>${breakdown(facts)}</dd>
         <dt>Latest</dt><dd>${localTime(facts.lastAt)}</dd>
-        <dt>Who</dt><dd>${who.length ? `${who.join(", ")}${others > 0 ? ` and ${fmtCount(others)} more` : ""}` : "Names are removed from older reactions"}</dd>
+        <dt>Who</dt><dd>${who.length ? `${who.join(", ")}${others > 0 ? ` and ${fmtCount(others)} more` : ""}` : facts.total === 1 ? "Name removed" : "Names removed"}</dd>
         <dt>Post id</dt><dd class="mono">${key.postId}</dd>
       </dl>
       ${linked?.contentId ? html`<a class="btn btn-secondary btn-sm dl-action" href="/content/${linked.contentId}">Open in Content</a>` : ""}`,

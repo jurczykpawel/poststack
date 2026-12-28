@@ -1,4 +1,5 @@
-import { and, inArray } from "drizzle-orm";
+import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
 import { decryptTokens } from "@/lib/crypto";
@@ -6,7 +7,7 @@ import { inspectMetaToken, MetaTokenError } from "@/lib/platforms/meta-token";
 import { markChannelNeedsReauth, markChannelHealthy } from "./health";
 import { recordGrantedScopes } from "./granted-scopes";
 import { sanitizeForLog } from "@/lib/api/safe-log";
-import { threadsProvider } from "@/lib/providers/threads";
+import { getProviderForPlatform } from "@/lib/providers";
 import { TokenInvalidError } from "@/lib/providers/errors";
 import { toTokenSet } from "@/lib/providers/token-codec";
 import { errorText } from "@/lib/redact";
@@ -14,14 +15,28 @@ import { errorText } from "@/lib/redact";
 /** Health-checked platforms (debug_token-backed). Non-Meta channels (e.g. Telegram) are skipped. */
 const META_PLATFORMS = ["facebook", "instagram"] as const;
 
-/** True only when Threads confirms the stored token is dead; transient/other errors are inconclusive. */
-export async function threadsTokenDead(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string }): Promise<boolean> {
+function providerReauthReason(platform: string): string {
+  return platform === "discord" ? "Reconnect Discord with a valid webhook"
+    : `${getProviderForPlatform(platform).label} access token expired — reconnect required`;
+}
+
+/** Return a reconnect reason, false for healthy, or null for inconclusive checks. */
+export async function checkProviderHealth(channel: { workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<string | false | null> {
   try {
     const blob = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-    await threadsProvider.healthCheck(toTokenSet(blob));
+    const info = await getProviderForPlatform(channel.platform).healthCheck(toTokenSet(blob));
+    if (channel.platform === "discord" && info.accountId !== channel.platform_id)
+      return "This webhook now points to a different Discord channel. Connect a webhook for the correct channel.";
+    const meta = channel.metadata as Record<string, unknown> | undefined;
+    if (channel.platform === "linkedin" && meta?.subKind === "organization" && !meta.memberId) {
+      await db.update(channels).set({ metadata: sql`${channels.metadata} || ${JSON.stringify({ memberId: info.accountId })}::jsonb` })
+        .where(and(eq(channels.workspace_id, channel.workspace_id), eq(channels.platform, "linkedin"),
+          eq(channels.platform_id, channel.platform_id), eq(channels.token_encrypted, channel.token_encrypted),
+          isNull(channels.deleted_at), eq(channels.status, "active"), sql`${channels.metadata}->>'memberId' is null`));
+    }
     return false;
   } catch (err) {
-    return err instanceof TokenInvalidError;
+    return err instanceof TokenInvalidError ? providerReauthReason(channel.platform) : null;
   }
 }
 
@@ -47,22 +62,22 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
   let recovered = 0;
   for (const channel of rows) {
     try {
-      const token = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]).access_token;
+      const { access_token: token, messaging_token } = decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
       if (!token) continue;
       const info = await inspectMetaToken(token); // throws MetaTokenError on confirmed-bad; null = transient
       await recordGrantedScopes(channel.id, info?.scopes, channel.workspace_id, channel.token_encrypted).catch(() => {});
       checked++;
       // Recover ONLY on a positive confirmation (info truthy = valid AND belongs to this app). A null
       // (inconclusive) result never flips a needs_reauth channel back — that would flap on a Meta hiccup.
-      if (info && channel.status === "needs_reauth") {
-        await markChannelHealthy(channel.id).catch(() => {});
+      if (info?.isValid && channel.status === "needs_reauth" && await messagingTokenAllowsRecovery(channel, messaging_token)) {
+        await markChannelHealthy(channel.id, undefined, undefined, channel.token_encrypted).catch(() => {});
         recovered++;
       }
     } catch (err) {
       if (err instanceof MetaTokenError) {
         // Trip only a channel that is still healthy; one already needs_reauth stays put (no re-alert).
         if (channel.status === "active") {
-          await markChannelNeedsReauth(channel.id, err.message).catch(() => {});
+          await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
           flagged++;
         }
       } else {
@@ -71,14 +86,15 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
       }
     }
   }
-  const threads = await db.query.channels.findMany({
-    where: and(inArray(channels.status, ["active"]), inArray(channels.platform, ["threads"])),
-    columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true },
+  const activeChannels = await db.query.channels.findMany({
+    where: and(isNull(channels.deleted_at), inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord"])),
+    columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true, metadata: true },
   });
-  for (const channel of threads) {
+  for (const channel of activeChannels) {
     checked++;
-    if (await threadsTokenDead(channel)) {
-      await markChannelNeedsReauth(channel.id, "Threads access token expired — reconnect required").catch(() => {});
+    const reason = await checkProviderHealth(channel);
+    if (reason) {
+      await markChannelNeedsReauth(channel.id, reason, undefined, channel.token_encrypted).catch(() => {});
       flagged++;
     }
   }

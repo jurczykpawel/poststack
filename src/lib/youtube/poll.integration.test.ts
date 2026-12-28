@@ -231,6 +231,19 @@ describe("video title of a comment (real Postgres)", () => {
 });
 
 describe("freshYouTubeAccessToken", () => {
+  it.each([false, true])("checks a comment 401 against the refreshed token (reconnected=%s)", async (reconnected) => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ username: "known", token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+    globalThis.fetch = vi.fn(async () => Response.json({ access_token: "fresh", expires_in: 3600 })) as typeof fetch;
+    const fetchImpl = vi.fn(async () => {
+      if (reconnected) await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "replacement" }) }).where(eq(s.channels.id, CH));
+      return new Response(null, { status: 401 });
+    });
+    await poll.pollYouTubeChannel(CH, { fetchImpl: fetchImpl as typeof fetch });
+    expect(fetchImpl).toHaveBeenCalled();
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status).toBe(reconnected ? "active" : "needs_reauth");
+  });
+
   it("refreshes + persists when the stored token is near expiry", async () => {
     if (!TEST_DB) return;
     await db.update(s.channels)
@@ -240,7 +253,7 @@ describe("freshYouTubeAccessToken", () => {
       if (String(input).includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "fresh", expires_in: 3600 });
       return new Response("nf", { status: 404 });
     }) as typeof fetch;
-    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { id: true, token_encrypted: true } });
+    const ch = await db.query.channels.findFirst({ where: eq(s.channels.id, CH), columns: { id: true, workspace_id: true, token_encrypted: true } });
     const token = await poll.freshYouTubeAccessToken(ch!);
     expect(token).toBe("fresh");
   });
@@ -468,4 +481,48 @@ describe("old comments are not acted on", () => {
     await again(published);
     expect(sends).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each(["invalid_grant", "invalid_client"])("checks the Google refresh error before reading comments: %s", async (error) => {
+  await db.update(s.channels).set({
+    token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }),
+  }).where(eq(s.channels.id, CH));
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ error }, { status: 400 }));
+  const result = poll.pollYouTubeChannel(CH);
+  if (error === "invalid_grant") await expect(result).resolves.toMatchObject({ ingested: 0 });
+  else await expect(result).rejects.toThrow();
+  expect((await db.query.channels.findFirst({ where: eq(s.channels.id, CH) }))?.status)
+    .toBe(error === "invalid_grant" ? "needs_reauth" : "active");
+});
+
+it("ingests comments when only the direct YouTube app accepts the token", async () => {
+  if (!TEST_DB) return;
+  vi.stubEnv("YOUTUBE_CLIENT_ID", "direct").stubEnv("YOUTUBE_CLIENT_SECRET", "secret");
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ access_token: "fresh", expires_in: 3600 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+    const fetchImpl = vi.fn(async () => Response.json(commentThreads.response)) as typeof fetch;
+    expect((await poll.pollYouTubeChannel(CH, { fetchImpl })).ingested).toBe(1);
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])("reads comments with the token connected during refresh (denied=%s)", async (denied) => {
+  if (!TEST_DB) return;
+  const replacement = encryptTokens({ access_token: "replacement" });
+  await db.update(s.channels).set({ username: "known", token_encrypted: encryptTokens({ access_token: "old", refresh_token: "rt", expires_at: 1 }) }).where(eq(s.channels.id, CH));
+  globalThis.fetch = vi.fn(async () => {
+    await db.update(s.channels).set({ token_encrypted: replacement }).where(eq(s.channels.id, CH));
+    return denied ? Response.json({ error: "invalid_grant" }, { status: 400 }) : Response.json({ access_token: "late", expires_in: 3600 });
+  }) as typeof fetch;
+  const request = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ items: [] }));
+  await poll.pollYouTubeChannel(CH, { fetchImpl: request as typeof fetch });
+  expect(new Headers(request.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe("Bearer replacement");
+  expect(await db.query.channels.findFirst({ where: eq(s.channels.id, CH) })).toMatchObject({ status: "active", token_encrypted: replacement });
 });

@@ -62,3 +62,7 @@ export class RateLimitedError extends ProviderError {
 export class ConfirmationRequiredError extends PermanentError {
   constructor(message: string) { super(message); this.name = "ConfirmationRequiredError"; }
 }
+
+export class LinkedInLimitError extends PermanentError {
+  constructor() { super(`LinkedIn can refresh at most 50 channels per connection, including existing channels. Pause, disable or remove some LinkedIn channels, then reconnect.`); }
+}
