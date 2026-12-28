@@ -17,7 +17,7 @@ resource and `data.workspaceId` the workspace. Delivery is at least once and may
 | `post.published` | link to the live post | `providerHandle`, `publishedAt`, `firstComment` `{ status, commentId, reason? }` |
 | `post.failed` | show why and offer a new attempt | `reason`, `error` (same text) |
 | `post.held` | ask a person to act | `reason`; `confirmationUrl` when the post must be confirmed again |
-| `post.unknown` | check the platform before resending; the outcome could not be proven | `reason` |
+| `post.unknown` | check the platform before resending; the outcome could not be proven. It cannot be canceled: retry it from the Queue (this can publish it a second time) or delete the post from PostStack | `reason` |
 | `post.first_comment` | follow the comment after publication | `status`, `commentId` or `reason` |
 
 ## `channel.*`

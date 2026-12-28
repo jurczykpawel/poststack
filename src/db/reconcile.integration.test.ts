@@ -48,6 +48,24 @@ afterEach(async () => {
 afterAll(async () => { await admin.end(); });
 
 describe("startup schema reconciliation", () => {
+  it("fills the missing link of LinkedIn posts published earlier", async () => {
+    const workspace = (await client.query("INSERT INTO workspaces (name, slug) VALUES ('links', 'links') RETURNING id")).rows[0].id;
+    const add = (platform: string, postId: string, url: string | null) => client.query(
+      "INSERT INTO posts (workspace_id, platform, status, platform_post_id, published_url) VALUES ($1, $2, 'published', $3, $4)", [workspace, platform, postId, url]);
+    await add("linkedin", "urn:li:share:6844785523593134080", null);
+    await add("linkedin", "urn:li:ugcPost:7390000000000000000", "https://example.com/own");
+    await add("linkedin", "urn:li:video:C4E10AQGUkQY7trgh-Q", null);
+    await add("instagram", "18027939643135016", null);
+    await runMigration();
+    const rows = (await client.query("SELECT platform_post_id, published_url FROM posts ORDER BY platform_post_id")).rows;
+    expect(Object.fromEntries(rows.map((r) => [r.platform_post_id, r.published_url]))).toEqual({
+      "urn:li:share:6844785523593134080": "https://www.linkedin.com/feed/update/urn:li:share:6844785523593134080/",
+      "urn:li:ugcPost:7390000000000000000": "https://example.com/own",
+      "urn:li:video:C4E10AQGUkQY7trgh-Q": null,
+      "18027939643135016": null,
+    });
+  });
+
   it("matches Drizzle columns on a fresh database and logs each reconciliation", async () => {
     const actual = await columns();
     for (const table of [channels, workspaces, pendingApprovals, webhookEndpoints, aiGenerationLogs, posts, media]) {

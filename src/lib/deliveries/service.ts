@@ -133,10 +133,13 @@ export async function getDelivery(id: string, workspaceId: string): Promise<Deli
   });
 }
 
-/** Cancels a delivery that is not being sent or finished; false when its status does not allow it. */
-export async function cancelPendingDelivery(id: string, workspaceId: string, tx: DbTx): Promise<boolean> {
+export const CHECK_PLATFORM_FIRST = "This post may already be published. Check the platform first, then retry it from the Queue or delete the post.";
+
+/** Cancels a delivery that is not being sent or finished; false when its status does not allow it.
+ *  An unconfirmed (`unknown`) one is withdrawn only while its post is being deleted. */
+export async function cancelPendingDelivery(id: string, workspaceId: string, tx: DbTx, deleting = false): Promise<boolean> {
   const rows = await tx.update(deliveries).set({ status: "canceled", updated_at: new Date() })
-    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", "unknown"])))
+    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", ...(deleting ? ["unknown" as const] : [])])))
     .returning({ id: deliveries.id });
   return rows.length > 0;
 }
@@ -145,9 +148,10 @@ export async function cancelDelivery(id: string, workspaceId: string): Promise<v
   await db.transaction(async (tx) => {
     await tx.select({ id: posts.id }).from(posts)
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id))).orderBy(posts.id).for("update");
-    const [existing] = await tx.select({ id: deliveries.id }).from(deliveries)
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
+    const [existing] = await tx.select({ status: deliveries.status }).from(deliveries)
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId))).for("update");
     if (!existing) throw new ApiError("not_found", "Delivery not found", 404);
+    if (existing.status === "unknown") throw new ApiError("conflict", CHECK_PLATFORM_FIRST, 409);
     if (!await cancelPendingDelivery(id, workspaceId, tx)) throw new ApiError("conflict", "Post is not cancelable", 409);
     await tx.update(posts).set({ status: "planned", delivery_id: null, updated_at: new Date() })
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id)));
@@ -194,7 +198,7 @@ export async function publishDeliveryNow(id: string, workspaceId: string): Promi
 }
 
 /**
- * Re-queue a failed post (failed -> scheduled, fire now). The `status='failed'` predicate is the
+ * Re-queue a failed or unconfirmed post (-> scheduled, fire now). The status predicate is the
  * compare-and-swap idempotency guard; the read is a friendly early-exit. `jobKey: publish:<id>` dedupes.
  */
 export async function retryPost(id: string, workspaceId: string): Promise<DeliveryRow> {
@@ -202,7 +206,7 @@ export async function retryPost(id: string, workspaceId: string): Promise<Delive
     where: and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)),
   });
   if (!existing) throw new ApiError("not_found", "Post not found", 404);
-  if (existing.status !== "failed") {
+  if (existing.status !== "failed" && existing.status !== "unknown") {
     throw new ApiError("conflict", "Post is not retryable", 409);
   }
   const now = new Date();
@@ -219,7 +223,7 @@ export async function retryPost(id: string, workspaceId: string): Promise<Delive
         scheduled_at: now,
         updated_at: now,
       })
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, "failed")))
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, existing.status)))
       .returning();
     if (!row) throw new ApiError("conflict", "Post is not retryable", 409);
     await addJobTx(tx, "publish", { postId: id }, { runAt: now, jobKey: `publish:${id}` });

@@ -12,6 +12,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 - The automatic first comment (PRO) now works on X: it is posted as a reply to your post. X charges the app owner for each one, and more when it contains a link. An X comment longer than 280 characters is refused before publishing; a saved channel default that is too long leaves the post as it is and reports why the comment was not posted.
 
+### Fixed
+- Published LinkedIn posts now have a link to the live post, including posts published earlier.
+- A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.
+- A very long word no longer makes the content page scroll sideways.
+- A wrong Discord webhook address is now reported right under the field.
+- A Discord channel that needs reconnecting has a Reconnect button at the top, the setup steps explain how to create a webhook, and channels without an inbox no longer show AI reply settings.
+- An emoji now counts as one character toward Discord’s 2,000 character limit.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

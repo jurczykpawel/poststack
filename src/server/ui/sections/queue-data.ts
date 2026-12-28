@@ -31,6 +31,7 @@ export interface QueueRow {
   metadata: unknown;
   channelName: string;
   channelRemoved: boolean;
+  linkedPosts: number;
 }
 
 export interface QueueFilters {
@@ -54,6 +55,7 @@ const ROW_COLUMNS = {
   name: channels.display_name,
   account: channels.platform_id,
   channelRemoved: sql<boolean>`${channels.deleted_at} is not null`,
+  linkedPosts: sql<number>`(select count(*)::int from posts p where p.delivery_id = ${deliveries.id} and p.workspace_id = ${deliveries.workspace_id})`,
 };
 
 /** Still waiting to go out, so the post can still be changed. */
@@ -183,6 +185,12 @@ export async function getQueueItem(workspaceId: string, id: string): Promise<Que
   if (!channel) return undefined;
   const last_error = shownError(post.status, post.last_error, !!channel.deleted_at);
   return { post: { ...post, last_error }, channel, channelName: channel.display_name ?? channel.platform_id };
+}
+
+export async function linkedPostCount(workspaceId: string, deliveryId: string): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(posts)
+    .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, deliveryId)));
+  return row?.n ?? 0;
 }
 
 /** The editorial post behind a delivery, when there is one: its fields build the published caption. */

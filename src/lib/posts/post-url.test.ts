@@ -6,6 +6,14 @@ describe("postUrlFor", () => {
   it("links the documented X post id (no recorded X channel)", () => {
     expect(postUrlFor("twitter", docs.x.createPost.body.data.id)).toBe(`https://x.com/i/web/status/${docs.x.createPost.body.data.id}`);
   });
+  it.each(["restPost", "restPostVideo"] as const)("links the documented LinkedIn %s id", (kind) => {
+    const urn = docs.linkedin[kind].headers["x-restli-id"];
+    expect(postUrlFor("linkedin", urn)).toBe(`https://www.linkedin.com/feed/update/${urn}/`);
+  });
+  it("gives no link for other LinkedIn ids", () => {
+    expect(postUrlFor("linkedin", docs.linkedin.video.body.id)).toBeNull();
+    expect(postUrlFor("linkedin", "urn:li:share:1/../x")).toBeNull();
+  });
   it("builds links from bare ids", () => {
     expect(postUrlFor("youtube", "ZlDpanbR3FM")).toBe("https://www.youtube.com/watch?v=ZlDpanbR3FM");
     expect(postUrlFor("facebook", "122100_998877")).toBe("https://www.facebook.com/122100/posts/998877");

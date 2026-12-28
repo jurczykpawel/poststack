@@ -504,12 +504,12 @@ function tokenTile(o: ConnectOpts, discord = false): Html {
 }
 
 function discordForm(): Html {
-  return html`<p>In Discord, open Edit Channel → Integrations → Webhooks → Copy Webhook URL.</p>
-    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''">
+  return html`<p>In Discord, open Edit Channel → Integrations → Webhooks, select “New Webhook”, choose a text channel, then “Copy Webhook URL”.</p>
+    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''" @htmx:after-swap="$event.target.scrollIntoView({ block: 'nearest' })">
       <input type="hidden" name="platform" value="discord" />
-      <label class="label">Webhook URL<input class="input" type="password" name="token" ${SERVICE_SECRET_ATTRS} required /></label>
+      <label class="label">Webhook URL<input class="input" type="password" name="token" aria-describedby="discord-url-error" ${SERVICE_SECRET_ATTRS} required /></label>
+      <div class="ct-err" role="alert" id="discord-url-error"></div>
       <button class="btn btn-primary btn-sm" type="submit">Connect Discord</button>
-      <div class="ct-err" role="alert"></div>
     </form>`;
 }
 
@@ -646,6 +646,7 @@ function actionForm(action: string, label: string, variant: "secondary" | "dange
 }
 
 function reconnectControl(ch: PublicChannel): Html {
+  if (ch.platform === "discord" && ch.status === "needs_reauth") return btn({ label: "Reconnect", href: "#reconnect-discord", variant: "primary", icon: "reconnect" });
   const href = reconnectHref(ch);
   if (ch.connection_mode === "derived") return btn({ label: "Reconnect master", href, variant: "primary", icon: "reconnect" });
   if (ch.connection_mode === "oauth") return btn({ label: "Reconnect", href, variant: "primary", icon: "reconnect" });
@@ -927,7 +928,7 @@ function gmailFilterPanel(ch: PublicChannel, oob = false): Html {
 
 function manualReconnectForm(ch: PublicChannel): Html {
   if (ch.connection_mode !== "manual_token") return html``;
-  if (ch.platform === "discord") return html`<section class="panel"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
+  if (ch.platform === "discord") return html`<section class="panel" id="reconnect-discord"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
   if (ch.platform === "tiktok") return html`<section class="panel"><div class="panel-head"><h3>Reconnect TikTok</h3></div><div class="set-body">${tiktokTokenForm()}</div></section>`;
   return html`<section class="panel">
     <div class="panel-head"><h3>Reconnect</h3></div>
@@ -1059,7 +1060,7 @@ async function channelDetailPage(c: Context): Promise<Response> {
         ${firstCommentPanel(ch, lic.features.has("first_comment"), lic.upgradeUrl)}
         ${aiDisclosurePanel(ch)}
         ${storyPanel(ch, lic.features.has("auto_story"), lic.upgradeUrl)}
-        ${aiDraftPanel(ch, lic.features.has("ai_draft"), lic.upgradeUrl, false, aiConfigured)}
+        ${can(ch, "dm") || can(ch, "comment_reply") ? aiDraftPanel(ch, lic.features.has("ai_draft"), lic.upgradeUrl, false, aiConfigured) : ""}
         ${gmailFilterPanel(ch)}
         <div class="detail-grid">${tokenPanel(ch)}${ratePanel(rate)}</div>
         <div class="detail-grid">

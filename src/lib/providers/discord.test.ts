@@ -19,6 +19,11 @@ describe("Discord webhook", () => {
       request: { format, caption: text, media: [] }, mediaKinds: kinds,
       mediaUrls: kinds.map((_, i) => "https://example.org/" + i),
     });
+  it("counts an emoji as one character at the 2000 limit", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "123", channel_id: "5" })));
+    await expect(send("text", [], "x".repeat(1999) + "🎉")).resolves.toMatchObject({ providerHandle: "123" });
+    await expect(send("text", [], "x".repeat(2000) + "🎉")).rejects.toThrow(/2000/);
+  });
   it.each(["text", "image", "video", "carousel"])("delivers %s", async format => {
     const kinds = format === "carousel" ? Array.from({length:10}, (_,i)=>i%2?"video":"image") : format === "text" ? [] : [format];
     vi.mocked(safeFetch).mockImplementation(async url => new Response(String(url)));
