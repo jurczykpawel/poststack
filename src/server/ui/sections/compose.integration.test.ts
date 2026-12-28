@@ -475,11 +475,11 @@ interface ComposeState { addMedia(url: string, kind?: string, name?: string): vo
   availPlatforms: Array<{ platform: string; autoStory?: boolean; autoStoryMode?: string }>;
   brand: string; title: string; type: string; mediaUrl: string; coverUrl: string; baseDescription: string; baseHashtags: string;
   publishMode: string; scheduleAt: string; language: string;
-  sel: Record<string, { on: boolean; override: string; autoStory?: boolean; autoStoryMode?: string }>;
+  sel: Record<string, { on: boolean; override: string; firstComment?: string; autoStory?: boolean; autoStoryMode?: string }>;
   tt: { mode: string; privacy: string; disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean;
     consent: boolean; consentKey: string; allowDuet: boolean; videoDurationSec: number };
   onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean; blockers(): string[];
-  capCount(): { n: number; lim: number; over: boolean }; limit(platform: string): number;
+  capCount(): { n: number; lim: number; over: boolean }; over(platform: string): boolean; commentOver(platform: string): number; limit(platform: string): number;
   captionFor(platform: string): string; buildPayload(): { articleUrl?: string; coverUrl?: string; language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
 }
 async function composeState(): Promise<ComposeState> {
@@ -676,6 +676,24 @@ it("blocks publishing text that is too long for a selected channel, and names th
     c.sel.discord.on = false; c.baseDescription = "x".repeat(2201);
     expect(c.blockers()).toEqual(["Shorten the text for Instagram to 2200 characters"]);
   } finally { await db.delete(channels).where(eq(channels.id, discord.id)); }
+});
+
+it("counts a long link on X as 23 characters, in the post and in the first comment", async () => {
+  const [x] = await db.insert(channels).values({ workspace_id: workspaceId, brand_key: "techskills.academy", platform: "twitter", platform_id: "x-limit", display_name: "X", status: "active", webhook_secret: "w5", token_encrypted: encryptTokens({ access_token: "t" }) }).returning();
+  try {
+    const c = await composeState();
+    c.brand = "techskills.academy"; c.onBrandChange();
+    for (const key of Object.keys(c.sel)) c.sel[key].on = key === "x";
+    c.title = "Link"; c.type = "text"; c.publishMode = "now";
+    const text = (n: number) => `${"a".repeat(n)} https://example.com/${"b".repeat(300)}`;
+    c.baseDescription = text(256); c.sel.x.firstComment = text(256);
+    expect(c.capCount()).toEqual({ n: 280, lim: 280, over: false });
+    expect(c.commentOver("x")).toBe(0);
+    expect(c.blockers()).toEqual([]);
+    c.baseDescription = text(257); c.sel.x.firstComment = text(257);
+    expect(c.over("x")).toBe(true);
+    expect(c.commentOver("x")).toBe(1);
+  } finally { await db.delete(channels).where(eq(channels.id, x.id)); }
 });
 
 it("says on the content page when a post could not be published from Compose", async () => {

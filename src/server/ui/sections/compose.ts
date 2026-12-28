@@ -6,6 +6,7 @@ import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
+import { textLength } from "@/lib/text-length";
 import { z } from "zod";
 import { LIMITS } from "@/lib/api/limits";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
@@ -312,7 +313,7 @@ function composeScript(): Html {
         canAutoReply(p) { return !!this.AUTOREPLY[p]; },
         commentOpt(p) { return this.availPlatforms.find(x => x.platform === p)?.comment || null; },
         canComment(p) { return !!this.commentOpt(p); },
-        commentOver(p) { var max = this.commentOpt(p)?.max; return max && this.licFirstComment ? Math.max(0, ((this.sel[p] && this.sel[p].firstComment) || "").trim().length - max) : 0; },
+        commentOver(p) { var max = this.commentOpt(p)?.max; return max && this.licFirstComment ? Math.max(0, this.size(p, ((this.sel[p] && this.sel[p].firstComment) || "").trim()) - max) : 0; },
         hasAutomation(p) { return this.canComment(p) || this.canStory(p) || this.canAutoReply(p); },
         autoTargets() { return this.selectedPlatforms().filter((p) => this.hasAutomation(p.platform)); },
         onBrandChange() {
@@ -342,7 +343,7 @@ function composeScript(): Html {
           var limits = this.availPlatforms.find(x => x.platform === p)?.captionLimits || {};
           return limits[this.allMedia().length > 1 ? "carousel" : this.type] || 2200;
         },
-        size(p, t) { return p === "discord" ? Array.from(t).length : t.length; },
+        size: ${raw(textLength.toString())},
         count(p) { return this.size(p, this.captionFor(p)); },
         over(p) { return this.count(p) > this.limit(p); },
         capCount() {
@@ -634,7 +635,7 @@ async function composePage(
                   <div class="auto-body">
                     <template x-if="canComment(p.platform) && licFirstComment">
                       <label class="fld"><span>First comment <small>(auto-posted under the post)</small></span><textarea x-model="sel[p.platform].firstComment" rows="2" placeholder="e.g. 👇 Comment WORD and I'll DM you the link"></textarea>
-                        <small class="compose-counter" x-show="commentOpt(p.platform)?.max" :class="commentOver(p.platform) ? 'over' : ''" x-text="(sel[p.platform].firstComment || '').trim().length + ' / ' + commentOpt(p.platform)?.max"></small>
+                        <small class="compose-counter" x-show="commentOpt(p.platform)?.max" :class="commentOver(p.platform) ? 'over' : ''" x-text="size(p.platform, (sel[p.platform].firstComment || '').trim()) + ' / ' + commentOpt(p.platform)?.max"></small>
                         <small class="card-hint" x-show="commentOpt(p.platform)?.note" x-text="commentOpt(p.platform)?.note"></small></label>
                     </template>
                     <template x-if="canComment(p.platform) && !licFirstComment">${lockChip("First comment")}</template>
