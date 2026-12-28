@@ -448,6 +448,7 @@ interface ComposeState {
   tt: { mode: string; privacy: string; disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean;
     consent: boolean; consentKey: string; allowDuet: boolean; videoDurationSec: number };
   onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean; blockers(): string[];
+  capCount(): { n: number; lim: number; over: boolean }; limit(platform: string): number;
   captionFor(platform: string): string; buildPayload(): { articleUrl?: string; language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
 }
 async function composeState(): Promise<ComposeState> {
@@ -620,6 +621,35 @@ it("saves an article draft without its URL and asks for it only when publishing"
   expect(c.buildPayload().articleUrl).toBeUndefined();
   c.publishMode = "now";
   expect(c.blockers()).toContain("Add the article URL");
+});
+
+it("blocks publishing text that is too long for a selected channel, and names the channel", async () => {
+  const [discord] = await db.insert(channels).values({ workspace_id: workspaceId, brand_key: "techskills.academy", platform: "discord", platform_id: "d-limit", display_name: "Discord", status: "active", webhook_secret: "w4", token_encrypted: encryptTokens({ access_token: "t" }) }).returning();
+  try {
+    const c = await composeState();
+    c.brand = "techskills.academy"; c.onBrandChange();
+    for (const key of Object.keys(c.sel)) c.sel[key].on = key === "discord" || key === "instagram";
+    c.title = "Long"; c.type = "image"; c.mediaUrl = "https://cdn.example.test/a.png"; c.publishMode = "now";
+    c.baseDescription = "x".repeat(2001);
+    expect(c.capCount()).toEqual({ n: 2001, lim: 2000, over: true });
+    expect(c.blockers()).toEqual(["Shorten the text for Discord to 2000 characters"]);
+    c.publishMode = "draft";
+    expect(c.blockers()).toEqual([]);
+    c.publishMode = "now"; c.sel.discord.override = "short";
+    expect(c.blockers()).toEqual([]);
+    c.sel.discord.on = false; c.baseDescription = "x".repeat(2201);
+    expect(c.blockers()).toEqual(["Shorten the text for Instagram to 2200 characters"]);
+  } finally { await db.delete(channels).where(eq(channels.id, discord.id)); }
+});
+
+it("says on the content page when a post could not be published from Compose", async () => {
+  const payload = { brand: "techskills.academy", title: "Too long for Instagram", contentType: "image", mediaUrl: "https://cdn.example.test/a.png",
+    baseDescription: "x".repeat(2201), posts: [{ platform: "instagram" }], publish: { mode: "now" } };
+  const res = await app.request("/compose", { method: "POST", headers: { cookie }, body: new URLSearchParams({ payload: JSON.stringify(payload) }) });
+  expect(res.status).toBe(303);
+  const location = res.headers.get("location")!;
+  expect(await (await app.request(location, { headers: { cookie } })).text()).toContain("1 post was not published or scheduled");
+  expect(await (await app.request(location.split("?")[0]!, { headers: { cookie } })).text()).not.toContain("was not published or scheduled");
 });
 
 it("includes the selected language in the browser payload", async () => {

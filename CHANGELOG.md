@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Integrations that send unknown top-level fields when creating or updating webhooks now receive HTTP 422. Use `event_types` instead of `events`.
 
 ### Fixed
+- Compose now stops you before publishing or scheduling text that is too long for one of the selected channels, and names the channel. If a post still cannot go out, the content page says so instead of staying silent.
 - The inbox now tells you when a channel was removed before you start typing a reply.
 - If an automatic Story loses access to your account, you’ll get one alert asking you to reconnect the channel. A Story held for up to 24 hours is published once the channel works again; an older one is not.
 - An automatic first comment held while a channel was unavailable is now posted once the channel works again, if it waited no longer than 24 hours.
