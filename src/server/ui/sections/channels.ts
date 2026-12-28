@@ -26,9 +26,9 @@ import {
   type ChannelStatus,
   type PublicChannel,
 } from "@/lib/channels/service";
+import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
 import { can, missingPublishScopes } from "@/lib/channels/capabilities";
-import { getProvider } from "@/lib/platforms/registry";
 import { getProviderForPlatform, getProvider as getPublishProvider } from "@/lib/providers";
 import { renderSourcesManager, countSources } from "./sources";
 import { registerChannelPick } from "./channel-pick";
@@ -36,7 +36,7 @@ import { channelInsightsPanel } from "./insights";
 import { DEFAULT_DRAFT_PROMPT } from "@/lib/ai/draft";
 import { isAiConfigured } from "@/lib/ai/client";
 import { aiUnconfiguredBanner } from "../components/ai-notice";
-import { platform as platformEnum, type Platform } from "@/db/schema";
+import { platform as platformEnum } from "@/db/schema";
 import { listDeliveries } from "@/lib/deliveries/service";
 import { listBrands, assignChannelBrand, type BrandRow } from "@/lib/brands/service";
 import { ApiError } from "@/lib/api/response";
@@ -690,18 +690,6 @@ function actionBar(ch: PublicChannel, waiting: number): Html {
   </div>`;
 }
 
-/** Whether the channel's platform can post a top-level comment on a published post (FIRSTCOMMENT1).
- *  Duck-typed off the provider so a new publishing platform lights up the panel automatically. */
-function platformSupportsFirstComment(platform: string): boolean {
-  try {
-    return getProvider(platform as Platform).supportsFeature("comment_on_post");
-  } catch {
-    return false;
-  }
-}
-
-/** FIRSTCOMMENT1: per-channel default first-comment editor (shown only for platforms that can
- *  comment on their own posts). The per-post override travels on the publish request, not here. */
 const CH_DISCLOSURE_LABELS: Array<[string, string]> = [
   ["", "Not set — inherit the brand's"],
   ["none", "No AI — nothing to disclose"],
@@ -761,14 +749,18 @@ function publishTargetPanel(ch: PublicChannel, oob = false): Html {
   </section>`;
 }
 
+/** FIRSTCOMMENT1: per-channel default first-comment editor (shown only for platforms that can
+ *  comment on their own posts). The per-post override travels on the publish request, not here. */
 function firstCommentPanel(ch: PublicChannel, licensed: boolean, upgradeUrl: string, oob = false): Html {
-  if (!platformSupportsFirstComment(ch.platform)) return html``;
+  const commenter = firstCommenter(ch.platform);
+  if (!commenter) return html``;
   // Same out-of-band pattern as the Auto-Story panel: the control lives here, not in #ch-detail-head,
   // so the save action re-renders this panel in place (reflecting the saved value), no page reload.
   const body = licensed
     ? html`<p class="set-lead">
         Auto-posted as the first comment under every post published to this channel
         (e.g. “link in the comments 👇”). Leave empty to turn it off.
+        ${commenter.limit ? `Up to ${commenter.limit.max} characters.` : ""} ${commenter.note ?? ""}
       </p>
       <form class="panel-form" method="post" action="/channels/${ch.id}/first-comment"
         hx-post="/channels/${ch.id}/first-comment" hx-target="#ch-detail-head" hx-swap="outerHTML">
@@ -1147,7 +1139,7 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
     const form = await c.req.parseBody();
     await setChannelDefaultFirstComment(ws, id, String(form.firstComment ?? ""));
   }, (ch) => ch.default_first_comment ? "First comment saved" : "First comment turned off",
-    (ch) => firstCommentPanel(ch, true, "", true), "first_comment"));
+    (ch) => firstCommentPanel(ch, true, "", true), "first_comment", true));
   r.post("/channels/:id/ai-disclosure", guard, action(async (ws, id, c) => {
     const form = await c.req.parseBody();
     const raw = String(form.level ?? "");

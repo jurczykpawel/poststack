@@ -151,6 +151,11 @@ export interface Provider {
     mediaKind?: "image" | "video";
     channelMetadata?: Record<string, unknown>;
   }): Promise<PublishHandle>;
+  /** Optional: one comment on an own published post. Throws provider errors; a `commit_uncertain`
+   *  TransientError means it may have been posted, so it is not sent again. */
+  commentOnPost?(tokens: TokenSet, postId: string, message: string): Promise<{ platformMessageId: string }>;
+  /** Optional: what the operator should know before using `commentOnPost`. */
+  commentNotice?: string;
   publishStatus?(tokens: TokenSet, handle: PublishHandle, saveHandle?: (handle: string) => Promise<void>): Promise<PublishStatus>;
   /** Optional crash-recovery: did a prior attempt land? Engine prefers it; absence -> unknown. */
   reconcile?(tokens: TokenSet, handle: PublishHandle): Promise<"sent" | "not_sent" | "unknown">;

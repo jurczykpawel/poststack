@@ -6,7 +6,7 @@ import { redactSecrets } from "@/lib/redact";
 import type { JobHelpers } from "graphile-worker";
 import type { OutgoingFirstCommentJob } from "@/lib/queue/types";
 import { decryptChannelToken } from "@/lib/channels/tokens";
-import { getProvider } from "@/lib/platforms/registry";
+import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { runDelivery, type DeliveryChannel } from "./delivery";
 
 /**
@@ -47,11 +47,11 @@ export async function processOutgoingFirstComment(
       helpers,
       send: async (channel: DeliveryChannel) => {
         const tokens = decryptChannelToken(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
-        const provider = getProvider(channel.platform);
-        if (!provider.commentOnPost) {
+        const commenter = firstCommenter(channel.platform);
+        if (!commenter) {
           throw new Error(`Platform ${channel.platform} cannot post a comment on a post`);
         }
-        const sent = await provider.commentOnPost(tokens, postId, text);
+        const sent = await commenter.send(tokens, postId, text);
         return { platformMessageId: sent.platformMessageId };
       },
       onSent: async (tx, commentId) => {

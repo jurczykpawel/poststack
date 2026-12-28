@@ -1,3 +1,4 @@
+import xDocs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 import recordedWebhook from "../../../tests/fixtures/webhook-consumer.json";
 import { onTestFinished, describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
@@ -2041,6 +2042,90 @@ describe("outgoing-first-comment worker (FIRSTCOMMENT1)", () => {
     await w.processOutgoingFirstComment(job, helpers);
     await w.processOutgoingFirstComment(job, helpers);
     expect(provider.commentOnPost).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("outgoing-first-comment worker on X", () => {
+  type Doc = { status: number; body: unknown; headers?: Record<string, string> };
+  const answer = (doc: Doc) => async () => Response.json(doc.body, { status: doc.status, headers: doc.headers });
+  const fetcher = vi.fn();
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ platform: "twitter" }).where(eq(s.channels.id, CH));
+    fetcher.mockReset();
+    vi.stubGlobal("fetch", fetcher);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function run(text = "Link in the comments", times = 2) {
+    const [delivery] = await db.insert(s.deliveries).values({ workspace_id: WS, channel_id: CH, format: "text", status: "sent", payload: {}, scheduled_at: new Date(), run_at: new Date() }).returning();
+    const [post] = await db.insert(s.posts).values({ workspace_id: WS, platform: "x", delivery_id: delivery!.id, status: "published" }).returning();
+    const key = `first-comment:${delivery!.id}`;
+    for (let i = 0; i < times; i++) await w.processOutgoingFirstComment({ channelId: CH, postId: "1445880548472328192", text, idempotencyKey: key }, helpers);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+    const events = await db.select().from(s.events).where(and(eq(s.events.subject_id, post!.id), eq(s.events.type, "post.first_comment")));
+    const channel = await db.query.channels.findFirst({ where: eq(s.channels.id, CH) });
+    return { key, row, events: events.map((e) => (e.payload as { firstComment: unknown }).firstComment), channel };
+  }
+
+  it("replies to the published post once", async () => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(answer(xDocs.x.createReply));
+    const { row } = await run();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toEqual({ text: "Link in the comments", reply: { in_reply_to_tweet_id: "1445880548472328192" } });
+    expect([row?.status, row?.platform_message_id]).toEqual(["sent", xDocs.x.createReply.body.data.id]);
+  });
+
+  it.each([
+    ["a 500", async () => Response.json({}, { status: 500 })],
+    ["a 503 with a wait", async () => Response.json({}, { status: 503, headers: { "retry-after": "5" } })],
+    ["a timeout", async () => { throw new DOMException("The operation timed out.", "TimeoutError"); }],
+    ["an answer without an id", answer({ status: 201, body: { data: {} } })],
+  ])("never repeats a comment after %s and asks to check the post", async (_name, response) => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(response);
+    const { row, events } = await run();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(row?.status).toBe("unknown");
+    expect(events).toEqual([expect.objectContaining({ status: "failed", reason: expect.stringContaining("Delivery unknown, check the post") })]);
+  });
+
+  it("waits as long as X asks after a 429", async () => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(answer(xDocs.x.rateLimited));
+    const before = Date.now();
+    const { key, row } = await run(undefined, 1);
+    expect(row?.status).toBe("failed");
+    const [job] = (await db.execute(sql`select run_at from graphile_worker._private_jobs where key = ${`ratelimit:${key}`}`)).rows;
+    expect(new Date(job!.run_at as string).getTime()).toBeGreaterThanOrEqual(before + 42_000);
+  });
+
+  it("keeps the comment waiting and asks to reconnect after a 401", async () => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(answer(xDocs.x.unauthorized));
+    const { row } = await run(undefined, 1);
+    expect(row?.status).toBe("held");
+    expect(health.markChannelNeedsReauth).toHaveBeenCalled();
+  });
+
+  it.each([["forbidden", "permission"], ["paymentRequired", "credits"]] as const)("gives up with a reason when X answers %s", async (name, reason) => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(answer(xDocs.x[name]));
+    const { row, events, channel } = await run();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(row?.status).toBe("expired");
+    expect(events).toEqual([expect.objectContaining({ status: "failed", reason: expect.stringContaining(reason) })]);
+    expect(channel?.status).toBe("active");
+    expect(health.markChannelNeedsReauth).not.toHaveBeenCalled();
+  });
+
+  it("does not send a comment that is too long and says how much to shorten it", async () => {
+    if (!TEST_DB) return;
+    const { row, events } = await run("a".repeat(290));
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(row?.status).toBe("expired");
+    expect(events).toEqual([expect.objectContaining({ reason: expect.stringContaining("shorten it by 10 characters") })]);
   });
 });
 

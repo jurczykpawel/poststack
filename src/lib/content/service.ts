@@ -3,6 +3,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
 import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
+import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
 import { validate } from "@/lib/providers/validate";
@@ -281,6 +282,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     } else {
       const checked = validate(getProviderForPlatform(updated.platform), payload, { platform: updated.platform });
       if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
+      if ("firstComment" in patch) await assertFirstCommentFits(updated.platform, payload.firstComment);
     }
     await lockDeliveryMedia(tx, workspaceId, payload.media.map(m => m.mediaId), payload.options.coverUrl);
     await tx.update(deliveries).set({ payload, format: payload.format, updated_at: new Date() })

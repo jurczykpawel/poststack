@@ -1023,6 +1023,36 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  it("publishes an X post whose saved default comment is too long, and leaves the comment to report it", async () => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await igScenario({ defaultFirstComment: "a".repeat(281) });
+    await db.update(schema.channels).set({ platform: "twitter" }).where(eq(schema.channels.id, channelId));
+    const enqueue = await spyFirstCommentEnqueue();
+    const spy = vi.spyOn((await import("@/lib/providers/x")).xProvider, "publish").mockResolvedValue({ providerHandle: "1445880548472328192" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>)?.payload).toMatchObject({ postId: "1445880548472328192" });
+    } finally {
+      spy.mockRestore();
+      enqueue.mockRestore();
+    }
+  });
+
+  it("refuses a too long X comment before publishing, unless the instance would not send it", async () => {
+    if (!TEST_DB) return;
+    const { validateDeliveryRequest } = await import("./service");
+    const request = { format: "text", media: [], caption: "hi", firstComment: "a".repeat(281) };
+    await expect(validateDeliveryRequest(request, WS, "twitter")).rejects.toMatchObject({ status: 422, message: expect.stringContaining("shorten it by 1 character ") });
+    await expect(validateDeliveryRequest({ ...request, firstComment: ` ${"a".repeat(280)} ` }, WS, "twitter")).resolves.toEqual([]);
+    const gate = await import("@/lib/license/gate");
+    try {
+      await gate.clearLicense();
+      await expect(validateDeliveryRequest(request, WS, "twitter")).resolves.toEqual([]);
+    } finally { await licenseInstance(); }
+  });
+
   it("redacts a token echoed in a provider error before persisting / emitting [PSA13]", async () => {
     if (!TEST_DB) return;
     const { postId } = await scenario();
