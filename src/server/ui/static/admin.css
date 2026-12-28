@@ -510,7 +510,7 @@
   .meta-row dt { flex: 0 0 110px; font-size: 11px; text-transform: uppercase;
     letter-spacing: 0.05em; color: var(--text-3); }
   .meta-row dd { margin: 0; min-width: 0; display: flex; align-items: center; gap: 8px;
-    flex-wrap: wrap; color: var(--text-2); }
+    flex-wrap: wrap; color: var(--text-2); overflow-wrap: anywhere; }
   .meta-mono { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-1); }
   .token-mask { font-family: var(--font-mono); font-size: 13px; letter-spacing: 0.06em;
     color: var(--text-3); background: var(--bg); border: 1px solid var(--border);
@@ -843,7 +843,7 @@
 .post-card-head { display: flex; align-items: center; gap: 8px; }
 .post-card-head .card-edit { margin-left: auto; }
 .post-card-desc { display: flex; flex-direction: column; gap: 6px; }
-.card-desc-text { margin: 0; color: var(--text-1); white-space: pre-wrap; font-size: 0.92rem; line-height: 1.45; }
+.card-desc-text { margin: 0; color: var(--text-1); white-space: pre-wrap; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
 .post-card-fields { display: flex; flex-direction: column; gap: 5px; }
 .card-field { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; }
 .card-field-k { color: var(--text-3); min-width: 64px; }
