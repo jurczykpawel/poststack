@@ -16,6 +16,7 @@ import { lockedBrandKeys } from "@/lib/brands/access";
 import { composeContent } from "@/lib/content/compose";
 import { getContent } from "@/lib/content/service";
 import { publishPosts } from "@/lib/content/publish-batch";
+import { resolveFormat } from "@/lib/content/publish";
 import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
 import { sequences as sequencesTbl, channels } from "@/db/schema";
@@ -113,13 +114,15 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { captionLimits?: { video: number; other: number }; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { captionLimits: Record<string, number>; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
-/** Facebook's counter follows its publishing formats, never past what the composer itself accepts. */
-function facebookCaptionLimits() {
-  const caps = getProviderForPlatform("facebook").capabilities("facebook");
-  const limit = (format: string) => Math.min(caps.find(c => c.format === format)!.caption!.maxLength, LIMITS.text);
-  return { video: limit("reel"), other: limit("text") };
+/** Longest caption per content type on this platform, never past what the composer itself accepts. */
+function captionLimits(platform: string): Record<string, number> {
+  const caps = getProviderForPlatform(platform).capabilities(platform);
+  const max = (format: string) => Math.min(caps.find(c => c.format === format)?.caption?.maxLength ?? LIMITS.text, LIMITS.text);
+  const media = (type: string) => max(resolveFormat(platform, type, "").format);
+  return { text: max("text"), article: max("article"), carousel: caps.some(c => c.format === "carousel") ? max("carousel") : media("image"),
+    ...Object.fromEntries(["image", "video", "reel", "short", "story"].map(type => [type, media(type)])) };
 }
 
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
@@ -147,7 +150,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           autoStoryMode: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story_mode,
           channelId: s.channel!.id,
           text: supportsTextOnly(s.platform),
-          captionLimits: s.platform === "facebook" ? facebookCaptionLimits() : undefined,
+          captionLimits: captionLimits(s.platform),
           carousel: !!carouselMedia(s.platform),
           carouselMax: carouselMedia(s.platform)?.max ?? photoMax,
           carouselMaxHint: photoMax ? photoMaxMessage(photoMax) : carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
@@ -214,7 +217,6 @@ function composeScript(): Html {
         licFirstComment: seqCfg.canFirstComment,
         licAutoStory: seqCfg.canAutoStory,
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
-        LIMITS: { instagram: 2200, tiktok: 2200, youtube: 5000, threads: 500, x: 280, linkedin: 3000, discord: 2000 },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
         allMedia() { return [this.mediaUrl.trim(), ...this.extraMedia].filter(Boolean); },
@@ -312,17 +314,16 @@ function composeScript(): Html {
         baseFull() { return [this.baseDescription, this.baseHashtags].filter(Boolean).join("\\n\\n"); },
         captionFor(p) { var o = ((this.sel[p] && this.sel[p].override) || "").trim(); return [o || this.baseDescription.trim(), this.baseHashtags.trim()].filter(Boolean).join("\\n\\n"); },
         limit(p) {
-          var own = this.availPlatforms.find(x => x.platform === p)?.captionLimits;
-          if (own) return own[this.allMedia().length < 2 && ["video", "reel", "short"].includes(this.type) ? "video" : "other"];
-          return p === "tiktok" && (this.type === "image" || this.type === "carousel") ? 4000 : (this.LIMITS[p] || 2200);
+          var limits = this.availPlatforms.find(x => x.platform === p)?.captionLimits || {};
+          return limits[this.allMedia().length > 1 ? "carousel" : this.type] || 2200;
         },
         count(p) { return this.captionFor(p).length; },
         over(p) { return this.count(p) > this.limit(p); },
         capCount() {
           var isBase = this.capTab === "base";
           var t = isBase ? this.baseFull() : ((this.sel[this.capTab] && this.sel[this.capTab].override) || this.baseFull());
-          var sp = this.selectedPlatforms(), only = sp.length === 1 && sp[0].captionLimits;
-          var lim = !isBase ? this.limit(this.capTab) : only ? this.limit(sp[0].platform) : 2200;
+          var shared = this.selectedPlatforms().filter(p => !this.hasOverride(p.platform)).map(p => this.limit(p.platform));
+          var lim = !isBase ? this.limit(this.capTab) : shared.length ? Math.min(...shared) : 2200;
           return { n: t.length, lim: lim, over: t.length > lim };
         },
         selectedPlatforms() { return this.availPlatforms.filter((p) => this.sel[p.platform] && this.sel[p.platform].on); },
@@ -360,6 +361,7 @@ function composeScript(): Html {
             if (!draft && sp.some(p => !this.captionFor(p.platform))) b.push("Add a caption");
           }
           if (!draft && !sp.length) b.push("Choose at least one channel");
+          if (!draft) sp.forEach(p => { if (p.platform !== "tiktok" && this.over(p.platform)) b.push("Shorten the text for " + p.name + " to " + this.limit(p.platform) + " characters"); });
           if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
           if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
           if (this.type === "carousel" && media.length && media.length < 2) b.push(seqCfg.carouselMinHint);
@@ -387,7 +389,7 @@ function composeScript(): Html {
             articleUrl: this.type === "article" ? this.articleUrl.trim() || undefined : undefined,
             brand: this.brand, title: this.title.trim(), contentType: this.allMedia().length > 1 ? "carousel" : this.type,
             mediaUrls: this.allMedia().length > 1 || this.type === "carousel" ? this.allMedia() : undefined,
-            mediaUrl: this.mediaUrl.trim(), coverUrl: this.coverUrl.trim() || undefined,
+            mediaUrl: this.mediaUrl.trim(), coverUrl: this.type === "text" ? undefined : this.coverUrl.trim() || undefined,
             language: this.language || undefined,
             baseDescription: this.baseDescription || undefined, baseHashtags: this.baseHashtags || undefined,
             posts: this.selectedPlatforms().map((p) => {
@@ -806,7 +808,8 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
     }
     if (mode === "now" || mode === "schedule") {
       const when = parsed.publish?.mode === "schedule" ? parsed.publish.at : "now";
-      await publishPosts(postIds, when, a.workspaceId);
+      const failed = (await publishPosts(postIds, when, a.workspaceId)).filter((res) => !res.ok).length;
+      if (failed) return c.redirect(`/content/${contentId}?failed=${failed}`, 303);
     }
     return c.redirect(`/content/${contentId}`, 303);
   });

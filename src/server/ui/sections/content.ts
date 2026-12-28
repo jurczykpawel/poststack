@@ -411,6 +411,7 @@ async function detailPage(c: Context): Promise<Response> {
   if (!id || !UUID_RE.test(id)) return c.text("not found", 404);
   const content = await getContent(id, ws);
   if (!content) return c.text("not found", 404);
+  const failed = Math.min(Number(c.req.query("failed")) || 0, content.posts.length); // set by Compose
 
   const [brand, views, lic, statusById] = await Promise.all([
     content.profile ? getBrand(ws, content.profile.trim()) : Promise.resolve(undefined),
@@ -427,7 +428,7 @@ async function detailPage(c: Context): Promise<Response> {
       products: lic.products,
       breadcrumb: `Content / ${content.title}`,
       primaryAction: btn({ label: "All content", href: "/content", variant: "ghost" }),
-      body: html`<section class="panel">
+      body: html`${failed >= 1 ? html`<p class="notice notice-warn" role="alert">${failed} ${failed === 1 ? "post was" : "posts were"} not published or scheduled. Select “Publish now” or “Schedule” on a post marked Planned to see why.</p>` : ""}<section class="panel">
           <div class="panel-head"><h3>Content</h3>${brandChip(content.profile, brand)} ${contentBadge(statusById.get(id) ?? content.status)}</div>
           <dl class="meta-list">
             <div class="meta-row"><dt>Type</dt><dd>${content.content_type ? icon(typeIcon(content.content_type), "ico", 14) : ""}<span class="mode-tag">${content.content_type ?? "—"}</span></dd></div>
