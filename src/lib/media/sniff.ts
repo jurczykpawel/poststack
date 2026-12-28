@@ -1,6 +1,6 @@
 // PSA12: the declared Content-Type is attacker-controlled, so a media blob's real type must be
 // determined from its leading magic bytes — never the header. Covers the formats the platform
-// adapters accept (jpeg/png/gif/webp images; mp4/quicktime/webm video).
+// adapters accept (jpeg/png/gif/webp images; mp4/quicktime/webm video; PDF documents).
 
 const ascii = (b: Uint8Array, start: number, end: number): string =>
   String.fromCharCode(...b.subarray(start, end));
@@ -8,6 +8,7 @@ const ascii = (b: Uint8Array, start: number, end: number): string =>
 /** Detect a media MIME from leading magic bytes; `undefined` when the content is unrecognized. */
 export function sniffMime(bytes: Uint8Array): string | undefined {
   const b = bytes;
+  if (b.length >= 5 && ascii(b, 0, 5) === "%PDF-") return "application/pdf";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (
     b.length >= 8 &&

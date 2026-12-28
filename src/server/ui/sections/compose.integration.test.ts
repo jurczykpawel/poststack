@@ -450,7 +450,7 @@ it("visually distinguishes unavailable TikTok interactions", () => {
   expect(css).toContain(".tiktok-panel .compose-toggle:has(input:disabled)");
 });
 
-interface ComposeState {
+interface ComposeState { addMedia(url: string, kind?: string, name?: string): void; docName(url: string): string; previewImg(): string;
   extraMedia: string[]; mediaKinds: Record<string, string>;
   allMedia(): string[]; moveMedia(index: number, step: number): void;
   mediaImage(url: string): boolean; mediaVideo(url: string): boolean;
@@ -899,4 +899,66 @@ it.skipIf(!TEST_DB)("sends LinkedIn and Instagram the whole photo list and keeps
     expect(await refused.text()).toContain(message);
   }
   expect(await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Refused photos")) })).toBeUndefined();
+});
+
+describe("Compose with a PDF document", () => {
+  const url = "https://cdn.example.test/0f3a.pdf";
+  const channelId = { id: "" };
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    const [li] = await db.insert(channels).values({ workspace_id: workspaceId, brand_key: "techskills.academy", platform: "linkedin", platform_id: "li-doc", display_name: "Me", status: "active", webhook_secret: "w5", token_encrypted: encryptTokens({ access_token: "t" }) }).returning();
+    channelId.id = li!.id;
+    await db.insert(media).values({ workspace_id: workspaceId, checksum: "pdf-doc", storage_key: "k.pdf", url, kind: "document", mime: "application/pdf", file_name: 'Plan <2027>.pdf', status: "ready" });
+  });
+  afterAll(async () => { if (channelId.id) await db.delete(channels).where(eq(channels.id, channelId.id)); });
+
+  const submit = (fields: object) => app.request("/compose", { method: "POST", headers: { cookie }, body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title: "PDF guide", mediaUrl: url, posts: [{ platform: "linkedin" }], ...fields }) }) });
+
+  it.each([
+    [{ contentType: "image" }, "This is a PDF. Set contentType to &quot;document&quot;."],
+    [{ contentType: "video", posts: [{ platform: "instagram" }] }, "A PDF works only on LinkedIn."],
+  ])("stops %o before anything is created", async (fields, message) => {
+    if (!TEST_DB) return;
+    const before = (await db.query.content.findMany({ where: eq(content.workspace_id, workspaceId) })).length;
+    const res = await submit(fields);
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(message);
+    expect(await db.query.content.findMany({ where: eq(content.workspace_id, workspaceId) })).toHaveLength(before);
+  });
+
+  it("saves a document and shows its name, escaped, on the content card", async () => {
+    if (!TEST_DB) return;
+    const res = await submit({ contentType: "document" });
+    expect(res.status).toBe(303);
+    const out = await (await app.request(res.headers.get("location")!, { headers: { cookie } })).text();
+    expect(out).toContain("data-document");
+    expect(out).toContain("Plan &lt;2027&gt;.pdf");
+  });
+
+  it("chooses the document type, suggests the title and blocks other platforms", async () => {
+    if (!TEST_DB) return;
+    const c = await composeState();
+    c.brand = "techskills.academy"; c.onBrandChange();
+    for (const key of Object.keys(c.sel)) c.sel[key].on = key === "linkedin";
+    c.addMedia(url, "document", "Quarterly plan.pdf");
+    expect([c.type, c.title, c.docName(url), c.previewImg()]).toEqual(["document", "Quarterly plan", "Quarterly plan.pdf", ""]);
+    expect(c.blockers()).toEqual([]);
+    expect(c.buildPayload()).toMatchObject({ contentType: "document", mediaUrl: url, coverUrl: undefined });
+    c.sel.instagram.on = true;
+    expect(c.blockers()).toContain("A PDF works only on LinkedIn. Turn off Instagram");
+    c.sel.instagram.on = false; c.type = "image";
+    expect(c.blockers()).toEqual(["Set the content type to Document (PDF)"]);
+    c.type = "document"; c.mediaUrl = "https://cdn.example.test/a.png";
+    expect(c.blockers()).toEqual(["A document post takes one PDF file"]);
+    c.mediaUrl = url; c.extraMedia = ["https://cdn.example.test/b.pdf"];
+    expect(c.blockers()).toContain("A document post takes exactly one PDF");
+    expect(c.docName("https://cdn.example.test/b.pdf")).toBe("PDF document");
+  });
+
+  it("keeps a typed title", async () => {
+    if (!TEST_DB) return;
+    const c = await composeState();
+    c.title = "Mine"; c.addMedia(url, "document", "Other.pdf");
+    expect(c.title).toBe("Mine");
+  });
 });

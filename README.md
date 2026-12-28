@@ -648,6 +648,8 @@ Storage credentials need multipart upload, abort, read, copy and delete operatio
 URLs must support HEAD and GET Range for chunked publishing. `PROVIDER_DOWNLOAD_MAX_BYTES` still
 sets a separate upload ceiling when configured. YouTube deliveries save their upload session for
 recovery; LinkedIn video uploads use the platform's multipart instructions and 500 MiB ceiling.
+LinkedIn PDF documents (`contentType: "document"`) take one PDF up to 100 MB and 300 pages with a
+title; the media library refuses a larger PDF. Other platforms do not take PDF files.
 
 Creator profile and Direct Post permissions are available at
 `GET /api/v1/channels/{channelId}/tiktok/creator-info` (`channels:read` scope) and the

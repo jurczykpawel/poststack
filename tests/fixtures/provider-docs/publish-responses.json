@@ -1,5 +1,5 @@
 {
-  "source": "Publish responses for platforms with no connected TEST channel on 2026-11-04 (PROVFIX1), so nothing could be recorded live. X: docs.x.com create-post (POST /2/tweets, 201). Threads: developers.facebook.com/documentation/threads/posts (POST /threads, POST /threads_publish). LinkedIn: learn.microsoft.com posts-api (POST /rest/posts, 201, id in x-restli-id: urn:li:share or urn:li:ugcPost) and videos-api Get a Video (GET /rest/videos/{urn}), li-lms-2026-10; PROD stores urn:li:ugcPost:<19 digits> for video posts. X reply and errors (2026-12-28): docs.x.com create-post, rate-limits (429 body, retry-after) and response-codes-and-errors (problem format). Identifiers are inert placeholders of the documented shape.",
+  "source": "Publish responses for platforms with no connected TEST channel on 2026-11-04 (PROVFIX1), so nothing could be recorded live. X: docs.x.com create-post (POST /2/tweets, 201). Threads: developers.facebook.com/documentation/threads/posts (POST /threads, POST /threads_publish). LinkedIn: learn.microsoft.com posts-api (POST /rest/posts, 201, id in x-restli-id: urn:li:share or urn:li:ugcPost) and videos-api Get a Video (GET /rest/videos/{urn}), li-lms-2026-10; PROD stores urn:li:ugcPost:<19 digits> for video posts. Documents: learn.microsoft.com documents-api (initializeUpload and Get a single document), li-lms-2026-10. X reply and errors (2026-12-28): docs.x.com create-post, rate-limits (429 body, retry-after) and response-codes-and-errors (problem format). Identifiers are inert placeholders of the documented shape.",
   "x": {
     "createPost": { "status": 201, "body": { "data": { "id": "1445880548472328192", "text": "Hello world!", "edit_history_tweet_ids": ["1445880548472328192"] } } },
     "createReply": { "status": 201, "body": { "data": { "id": "1445880548472328193", "text": "Link in the comments", "edit_history_tweet_ids": ["1445880548472328193"] } } },
@@ -15,6 +15,8 @@
   "linkedin": {
     "restPost": { "status": 201, "headers": { "x-restli-id": "urn:li:share:6844785523593134080" } },
     "restPostVideo": { "status": 201, "headers": { "x-restli-id": "urn:li:ugcPost:7390000000000000000" } },
-    "video": { "status": 200, "body": { "id": "urn:li:video:C4E10AQGUkQY7trgh-Q", "owner": "urn:li:organization:18799005", "duration": 32066, "aspectRatioWidth": 16, "aspectRatioHeight": 9, "status": "AVAILABLE" } }
+    "video": { "status": 200, "body": { "id": "urn:li:video:C4E10AQGUkQY7trgh-Q", "owner": "urn:li:organization:18799005", "duration": 32066, "aspectRatioWidth": 16, "aspectRatioHeight": 9, "status": "AVAILABLE" } },
+    "documentUpload": { "status": 200, "body": { "value": { "uploadUrlExpiresAt": 1650567510704, "uploadUrl": "https://www.linkedin.com/dms-uploads/D5510AQHXjcP8QBYD9A/ads-uploadedDocument/0?ca=vector_ads&cn=uploads&sync=0&v=beta&ut=36ezHi_Pod5aM1", "document": "urn:li:document:C5F10AQGKQg_6y2a4sQ" } } },
+    "document": { "status": 200, "body": { "owner": "urn:li:organization:1234567", "downloadUrlExpiresAt": 1679083200000, "id": "urn:li:document:D5510AQFx87994pYx0Q", "status": "AVAILABLE" } }
   }
 }

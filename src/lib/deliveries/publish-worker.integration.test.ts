@@ -1812,3 +1812,21 @@ describe("deleting a post stops its delivery", () => {
     expect((await delivery(deliveryId)).status).toBe("sent");
   });
 });
+
+describe("publish worker and a PDF that was still downloading when scheduled", () => {
+  it.each([
+    ["linkedin", "image", 'This is a PDF. Set contentType to "document".'],
+    ["tiktok", "video", "A PDF works only on LinkedIn."],
+  ])("fails on %s without calling the provider", async (platform, format, message) => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await scenario();
+    const publish = vi.fn();
+    await db.update(schema.channels).set({ platform: platform as "linkedin" }).where(eq(schema.channels.id, channelId));
+    await db.update(schema.media).set({ kind: "document" }).where(eq(schema.media.workspace_id, WS));
+    await db.update(schema.deliveries).set({ format, payload: sql`jsonb_set(payload, '{format}', to_jsonb(${format}::text))` }).where(eq(schema.deliveries.id, postId));
+    vi.stubGlobal("fetch", publish);
+    await processPublish({ postId }, helpers);
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "failed", last_error: expect.stringContaining(message) });
+    expect(publish).not.toHaveBeenCalled();
+  });
+});

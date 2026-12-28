@@ -5,6 +5,7 @@
 
 import type { Platform, AutoStoryMode } from "@/db/schema";
 import type { InsightsConnector } from "@/lib/insights/types";
+import type { MediaKind } from "@/lib/media/kinds";
 
 /** Publish-side token shape. The engine decrypts the channel token into this before calling publish. */
 export interface TokenSet {
@@ -26,7 +27,7 @@ export type MediaIngestion = "pull_url" | "resumable_upload" | "chunked_upload";
 
 export interface FormatCapability {
   format: string;
-  media: { min: number; max: number; kinds: ("video" | "image")[] };
+  media: { min: number; max: number; kinds: MediaKind[] };
   video?: { maxDurationSec?: number; aspectRatios?: string[]; orientation?: "square_or_vertical"; maxSizeMB?: number };
   image?: { maxSizeMB?: number; aspectRatios?: string[] };
   caption?: { maxLength: number; required: boolean };

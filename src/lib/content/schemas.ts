@@ -29,7 +29,7 @@ const youtubeLocalizations = z
 // a blank value means "infer from the media". Reading a row never validates it.
 export const VIDEO_TYPES = new Set(["video", "reel", "short"]);
 export const IMAGE_TYPES = new Set(["image", "photo", "post", "feed_post", "carousel"]);
-const SUPPORTED_TYPES = [...VIDEO_TYPES, ...IMAGE_TYPES, "story", "article", "text"];
+const SUPPORTED_TYPES = [...VIDEO_TYPES, ...IMAGE_TYPES, "story", "article", "text", "document"];
 const supportedTypes = `Supported content types: ${SUPPORTED_TYPES.join(", ")}.`;
 const contentType = z.string().max(LIMITS.line)
   .refine((value) => ["", ...SUPPORTED_TYPES].includes(value.trim().toLowerCase()), `Unknown content type. ${supportedTypes}`)

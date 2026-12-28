@@ -1,12 +1,14 @@
 import sharp from "sharp";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { defaultProbe } from "./probe";
 import { sniffMime } from "./sniff";
+import { casKey } from "./cas";
+import { cleanFileName, fileNameFromUrl } from "./kinds";
 import { videoMetadata } from "./video-metadata";
 import { youtubeFormat } from "@/lib/providers/youtube-format";
 import { ApiError } from "@/lib/api/response";
@@ -194,5 +196,46 @@ describe("video dimensions as displayed", () => {
     const { durationSec, width, height } = await probeRotated(["-display_rotation", "90"]);
     const request = { format: "video", media: [{ mediaId: "m" }], options: { youtubeFormatMode: "auto" } };
     expect(youtubeFormat(request, [{ durationSec: durationSec!, width: width!, height: height! }])).toBe("short");
+  });
+});
+
+describe("PDF documents", () => {
+  const PDF = Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+
+  it("is recognized by the start of the file and stored as .pdf", async () => {
+    expect(sniffMime(PDF)).toBe("application/pdf");
+    expect(casKey("a", "application/pdf")).toBe("media/sha256/a.pdf");
+    expect(await defaultProbe(PDF, "application/pdf")).toEqual({ kind: "document", mime: "application/pdf" });
+    expect(await defaultProbe(PDF, undefined)).toMatchObject({ kind: "document" });
+  });
+
+  it("refuses a file that only claims to be a PDF", async () => {
+    await expect(defaultProbe(Buffer.from("<html>not a pdf</html>"), "application/pdf")).rejects.toMatchObject({ code: "unsupported_media" });
+    await expect(defaultProbe(PNG, "application/pdf")).rejects.toMatchObject({ code: "media_type_mismatch" });
+    await expect(defaultProbe(PDF, "image/png")).rejects.toMatchObject({ code: "media_type_mismatch" });
+  });
+
+  it("refuses a PDF over 100 MB", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "probe-test-"));
+    try {
+      const file = join(directory, "doc");
+      await writeFile(file, PDF);
+      await truncate(file, 100 * 1024 * 1024);
+      expect(await defaultProbe(PDF, "application/pdf", file)).toMatchObject({ kind: "document" });
+      await truncate(file, 100 * 1024 * 1024 + 1);
+      await expect(defaultProbe(PDF, "application/pdf", file)).rejects.toMatchObject({ status: 413, message: "A PDF can be up to 100 MB." });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps only a clean file name", () => {
+    expect(cleanFileName("../../a\\b/Plan\u0000\n\u202e 2027.pdf ")).toBe("Plan 2027.pdf");
+    expect(cleanFileName("x".repeat(300))).toHaveLength(255);
+    expect(cleanFileName("folder/")).toBeNull();
+    expect(cleanFileName(null)).toBeNull();
+    expect(fileNameFromUrl("https://cdn.example/files/My%20guide.pdf?sig=1#p")).toBe("My guide.pdf");
+    expect(fileNameFromUrl("https://cdn.example/a%2F..%2Fb.pdf")).toBe("b.pdf");
+    expect(fileNameFromUrl("https://cdn.example/")).toBeNull();
   });
 });

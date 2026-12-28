@@ -20,6 +20,7 @@ import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
 import type { PublishRequest } from "@/lib/providers/types";
 import { MediaIngestingError, resolveMediaDetails } from "./resolve-media";
+import { documentProblem } from "@/lib/media/kinds";
 import { redactSecrets, loggable, errorText, publicErrorText } from "@/lib/redact";
 import { disclosureForPlatform } from "@/lib/ai-disclosure/mapping";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -439,6 +440,9 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   let mediaKinds: string[];
   try {
     const media = await resolveMediaDetails(request.media, ws);
+    // A file still downloading when the post was scheduled had no kind to check then.
+    const problem = documentProblem(channel.platform, request.format, media.map(m => m.kind));
+    if (problem) throw new PermanentError(problem);
     if (channel.platform === "youtube") {
       request.format = youtubeFormat(request, media);
       await setStatus(postId, ws, "sending", { format: request.format, payload: request });

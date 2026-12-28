@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 - The automatic first comment (PRO) now works on X: it is posted as a reply to your post. X charges the app owner for each one, and more when it contains a link. An X comment longer than 280 characters is refused before publishing; a saved channel default that is too long leaves the post as it is and reports why the comment was not posted.
+- LinkedIn: publish a PDF as a scrollable document from your profile or Company Page. Choose the “Document (PDF)” type, pick a PDF from your library or computer and give it a title. PDFs up to 100 MB and 300 pages; the media library also accepts them through the API, with an optional file name.
 
 ### Fixed
 - Published LinkedIn posts now have a link to the live post, including posts published earlier.
@@ -19,6 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A wrong Discord webhook address is now reported right under the field.
 - A Discord channel that needs reconnecting has a Reconnect button at the top, the setup steps explain how to create a webhook, and channels without an inbox no longer show AI reply settings.
 - An emoji now counts as one character toward Discord’s 2,000 character limit.
+- A published post whose picture was imported from a URL now shows that picture in its preview.
 
 ## [0.30.0] - 2026-12-28
 

@@ -4,6 +4,7 @@ import type { Prober, ProbeResult } from "./service";
 import { ApiError } from "@/lib/api/response";
 import { videoMetadata } from "./video-metadata";
 import { sniffMime } from "./sniff";
+import { DOCUMENT_MAX_BYTES } from "./kinds";
 import { withDecodeSlot } from "./ingest-limit";
 
 const topLevel = (m: string): string => m.split("/")[0]!;
@@ -43,6 +44,10 @@ export const defaultProbe: Prober = async (bytes, mime, file): Promise<ProbeResu
   }
   if (mime && topLevel(mime) !== topLevel(sniffed)) {
     throw new ApiError("media_type_mismatch", `Declared ${mime} but the content is ${sniffed}`, 400);
+  }
+  if (sniffed === "application/pdf") {
+    if ((file ? (await stat(file)).size : bytes.length) > DOCUMENT_MAX_BYTES) throw new ApiError("too_large", "A PDF can be up to 100 MB.", 413);
+    return { kind: "document", mime: sniffed };
   }
   if (sniffed.startsWith("image/")) {
     const input = file ?? Buffer.from(bytes);

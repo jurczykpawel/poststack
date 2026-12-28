@@ -14,6 +14,7 @@ import { carouselMaxMessage, photoLimit, photoListError } from "@/lib/providers/
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
 import { resolveDisclosure, type ResolvedDisclosure } from "@/lib/ai-disclosure/resolve";
+import { DOCUMENT_ONE_FILE, documentProblem, PDF_RE, type MediaKind } from "@/lib/media/kinds";
 import { resolveAutoStoryMode } from "@/lib/stories/media";
 import { recordTikTokConsent } from "./tiktok-consent";
 import type { AuditActor } from "@/lib/audit";
@@ -53,6 +54,11 @@ const GIF_RE = /\.gif(\?|$)/i;
 function assertTypeFitsFile(platform: string, contentType: string | null | undefined, file: { kind: string; mime: string | null } | undefined, url: string): void {
   if (file?.mime === "image/gif" || GIF_RE.test(url)) return;
   const type = (contentType ?? "").trim().toLowerCase();
+  if (file?.kind === "document" || PDF_RE.test(url) || type === "document") {
+    const problem = documentProblem(platform, type || "document", [file?.kind || (PDF_RE.test(url) ? "document" : "")]);
+    if (problem) throw new ApiError("invalid_request", problem, 422);
+    return;
+  }
   const kind = file?.kind || (VIDEO_RE.test(url) ? "video" : IMAGE_RE.test(url) ? "image" : undefined);
   if (kind === "video" && platform !== "youtube" && type !== "carousel" && IMAGE_TYPES.has(type)) throw new ApiError("invalid_request", 'This is a video. Set contentType to "video" or "reel".', 422);
   if (kind === "image" && VIDEO_TYPES.has(type)) throw new ApiError("invalid_request", 'This is an image. Set contentType to "image".', 422);
@@ -67,8 +73,9 @@ export function deriveFormat(opts: { contentType?: string | null; override?: str
 }
 
 /** Is the asset a video or an image — from the content type, falling back to the media URL. */
-export function mediaKind(contentType: string | null | undefined, mediaUrl: string): "video" | "image" {
+export function mediaKind(contentType: string | null | undefined, mediaUrl: string): MediaKind {
   const ct = (contentType ?? "").trim().toLowerCase();
+  if (ct === "document" || (!ct && PDF_RE.test(mediaUrl))) return "document";
   if (IMAGE_TYPES.has(ct)) return "image";
   if (VIDEO_TYPES.has(ct)) return "video";
   return VIDEO_RE.test(mediaUrl) ? "video" : "image";
@@ -97,10 +104,10 @@ export function resolveFormat(
   platform: string,
   contentType: string | null | undefined,
   mediaUrl: string,
-): { format: string; kind: "video" | "image" } {
+): { format: string; kind: MediaKind } {
   const kind = mediaKind(contentType, mediaUrl);
   const map = PLATFORM_FORMAT[platform.trim().toLowerCase()];
-  const format = contentType === "story" && ["facebook", "instagram"].includes(platform) ? "story" : map ? map[kind] : kind === "video" ? "reel" : "image";
+  const format = kind === "document" ? "document" : contentType === "story" && ["facebook", "instagram"].includes(platform) ? "story" : map ? map[kind] : kind === "video" ? "reel" : "image";
   return { format, kind };
 }
 
@@ -307,6 +314,8 @@ export async function preparePublishRequest(
   format ??= post.article_url || content?.content_type === "article" ? "article" : undefined;
   if (format === "article" && urls.length > 1) throw new ApiError("invalid_request", "Article allows one thumbnail", 422);
 
+  if (content?.content_type?.trim().toLowerCase() === "document" && urls.length > 1) throw new ApiError("invalid_request", DOCUMENT_ONE_FILE, 422);
+
   const capabilities = getProviderForPlatform(post.platform).capabilities();
   const carouselCap = capabilities.find((c) => c.format === "carousel");
   const carousel = !!carouselCap && urls.length > 1;
@@ -375,7 +384,7 @@ export async function preparePublishRequest(
     // a post typed as media has most likely lost its file.
     // The rest of the capability rules (incl. "caption required") are enforced downstream by validate().
     const kind = format || content?.content_type?.trim().toLowerCase() || "text";
-    if (!supportsTextOnly(post.platform) || (post.platform === "facebook" && kind !== "text")) throw new ApiError("invalid_request", "Post has no media to publish", 422);
+    if (!supportsTextOnly(post.platform) || kind === "document" || (post.platform === "facebook" && kind !== "text")) throw new ApiError("invalid_request", "Post has no media to publish", 422);
     request = {
       format: format ?? "text",
       media: [],

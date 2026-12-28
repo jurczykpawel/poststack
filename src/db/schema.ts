@@ -1385,7 +1385,8 @@ export const media = pgTable("media", {
 	checksum: text("checksum").notNull(), // sha256 hex — content address (dedup key, per workspace)
 	storage_key: text("storage_key").notNull(),
 	url: text("url").notNull(),
-	kind: text("kind").notNull(), // 'video' | 'image'
+	kind: text("kind").notNull(), // 'video' | 'image' | 'document'
+	file_name: text("file_name"),
 	mime: text("mime"),
 	size: bigint("size", { mode: "number" }),
 	width: integer("width"),

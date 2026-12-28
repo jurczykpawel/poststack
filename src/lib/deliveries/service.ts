@@ -8,6 +8,7 @@ import { can, missingPublishScopes } from "@/lib/channels/capabilities";
 import { validate } from "@/lib/providers/validate";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getMedia, lockDeliveryMedia } from "@/lib/media/service";
+import { documentProblem } from "@/lib/media/kinds";
 import { addJobTx } from "@/lib/queue/client";
 
 import { youtubeFormat } from "@/lib/providers/youtube-format";
@@ -31,6 +32,9 @@ export type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Validate registry media against the destination before a delivery is queued or edited. */
 export async function validateDeliveryRequest(request: PublishRequest, workspaceId: string, platform: string, waitForMedia = false, channel?: { video_carousel?: string }) {
+  // Said first, so another platform gets this instead of "unsupported format".
+  const misplaced = documentProblem(platform, request.format, []);
+  if (misplaced) throw new ApiError("invalid_request", misplaced, 422);
   const v = validate(getProviderForPlatform(platform), request, { platform });
   if (!v.ok) throw new ApiError("invalid_request", v.errors.join("; "), 422);
   await assertFirstCommentFits(platform, request.firstComment);
@@ -45,6 +49,8 @@ export async function validateDeliveryRequest(request: PublishRequest, workspace
     }
     assets.push(exists);
   }
+  const problem = documentProblem(platform, request.format, assets.map(m => m.kind));
+  if (problem) throw new ApiError("invalid_request", problem, 422);
   if (platform === "tiktok" && isTikTokPhotoFormat(request.format)) {
     const ready = assets.filter(m => m.status === "ready"); // ingesting rows have no URL yet; the provider re-checks before init
     if (ready.some(m => m.kind !== "image")) throw new ApiError("invalid_request", "TikTok photo posts accept images only", 422);
