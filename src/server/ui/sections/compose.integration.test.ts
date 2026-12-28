@@ -635,7 +635,12 @@ it("blocks publishing text that is too long for a selected channel, and names th
     expect(c.blockers()).toEqual(["Shorten the text for Discord to 2000 characters"]);
     c.publishMode = "draft";
     expect(c.blockers()).toEqual([]);
-    c.publishMode = "now"; c.sel.discord.override = "short";
+    c.publishMode = "now"; c.baseDescription = "x".repeat(1999) + "🎉"; // Discord counts an emoji once
+    expect(c.capCount()).toEqual({ n: 2000, lim: 2000, over: false });
+    expect(c.blockers()).toEqual([]);
+    c.baseDescription = "x".repeat(2000) + "🎉";
+    expect(c.blockers()).toEqual(["Shorten the text for Discord to 2000 characters"]);
+    c.sel.discord.override = "short";
     expect(c.blockers()).toEqual([]);
     c.sel.discord.on = false; c.baseDescription = "x".repeat(2201);
     expect(c.blockers()).toEqual(["Shorten the text for Instagram to 2200 characters"]);

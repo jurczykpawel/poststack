@@ -18,6 +18,9 @@ export const photosOnlyMessage = (max: number) => `Several files in one post mus
 export const photoListError = (max: number, kinds: string[]) =>
   kinds.includes("video") ? photosOnlyMessage(max) : kinds.length > max ? photoMaxMessage(max) : undefined;
 
+/** Discord counts Unicode code points; other platforms are counted in UTF-16 units. */
+export const textLength = (platform: string, text: string) => platform === "discord" ? Array.from(text).length : text.length;
+
 export function validate(provider: Provider, request: PublishRequest, context?: { platform?: string; channel?: VideoCarouselChannel; mediaKinds?: string[] }): ValidateResult {
   const cap = provider.capabilities(context?.platform, context?.channel).find((c) => c.format === request.format);
   if (!cap) {
@@ -33,7 +36,7 @@ export function validate(provider: Provider, request: PublishRequest, context?: 
   if (n < cap.media.min) errors.push(carousel ? carouselMinMessage(cap.media) : `format '${request.format}' needs >= ${cap.media.min} media`);
   if (n > cap.media.max) errors.push(carousel ? carouselMaxMessage(cap.media) : `format '${request.format}' allows <= ${cap.media.max} media`);
   if (cap.caption?.required && !request.caption) errors.push("caption is required");
-  if (cap.caption && request.caption && request.caption.length > cap.caption.maxLength) {
+  if (cap.caption && request.caption && textLength(provider.id, request.caption) > cap.caption.maxLength) {
     errors.push(`caption exceeds ${cap.caption.maxLength} chars`);
   }
   if (cap.title?.required && !request.title?.trim()) errors.push("title is required");

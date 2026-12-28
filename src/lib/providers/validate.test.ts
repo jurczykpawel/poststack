@@ -49,3 +49,12 @@ it("requires a source URL and bounded title for LinkedIn articles", async () => 
   expect(validate(linkedinProvider, { ...request, media: media(2) }).ok).toBe(false);
   expect(validate(linkedinProvider, { ...request, media: media(1) }, { mediaKinds: ["video"] }).ok).toBe(false);
 });
+
+describe("caption length", () => {
+  const of = (id: string) => ({ id, capabilities: () => [{ ...caps[0]!, caption: { maxLength: 3, required: false } }] }) as unknown as Provider;
+  const request = { format: "reel", media: media(1), caption: "ab🎉" };
+  it("counts Unicode code points for Discord and UTF-16 units elsewhere", () => {
+    expect(validate(of("discord"), request).ok).toBe(true);
+    expect(validate(of("meta"), request).ok).toBe(false);
+  });
+});

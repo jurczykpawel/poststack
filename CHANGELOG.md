@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A very long word no longer makes the content page scroll sideways.
 - A wrong Discord webhook address is now reported right under the field.
 - A Discord channel that needs reconnecting has a Reconnect button at the top, the setup steps explain how to create a webhook, and channels without an inbox no longer show AI reply settings.
+- An emoji now counts as one character toward Discord’s 2,000 character limit.
 
 ## [0.30.0] - 2026-12-28
 

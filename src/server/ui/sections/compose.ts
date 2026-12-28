@@ -317,14 +317,17 @@ function composeScript(): Html {
           var limits = this.availPlatforms.find(x => x.platform === p)?.captionLimits || {};
           return limits[this.allMedia().length > 1 ? "carousel" : this.type] || 2200;
         },
-        count(p) { return this.captionFor(p).length; },
+        size(p, t) { return p === "discord" ? Array.from(t).length : t.length; },
+        count(p) { return this.size(p, this.captionFor(p)); },
         over(p) { return this.count(p) > this.limit(p); },
         capCount() {
           var isBase = this.capTab === "base";
           var t = isBase ? this.baseFull() : ((this.sel[this.capTab] && this.sel[this.capTab].override) || this.baseFull());
-          var shared = this.selectedPlatforms().filter(p => !this.hasOverride(p.platform)).map(p => this.limit(p.platform));
-          var lim = !isBase ? this.limit(this.capTab) : shared.length ? Math.min(...shared) : 2200;
-          return { n: t.length, lim: lim, over: t.length > lim };
+          // The shared text reports the channel with the least room left, each counted its own way.
+          var targets = isBase ? this.selectedPlatforms().filter(p => !this.hasOverride(p.platform)).map(p => p.platform) : [this.capTab];
+          var rows = targets.map(p => ({ n: this.size(p, t), lim: this.limit(p) }));
+          var row = rows.sort((a, b) => (a.lim - a.n) - (b.lim - b.n))[0] || { n: t.length, lim: 2200 };
+          return { n: row.n, lim: row.lim, over: row.n > row.lim };
         },
         selectedPlatforms() { return this.availPlatforms.filter((p) => this.sel[p.platform] && this.sel[p.platform].on); },
         previewImg() { var first = this.allMedia()[0]; return this.allMedia().length > 1 ? (this.mediaImage(first) ? first : "") : this.coverUrl || (this.mediaImage(first) ? first : ""); },

@@ -1,3 +1,4 @@
+import { textLength } from "./validate";
 import type { ConnectedAccount } from "@/lib/platforms/base";
 import { safeFetch } from "@/lib/media/ssrf";
 import { readProviderBody } from "./download";
@@ -58,7 +59,7 @@ export const discordProvider: Provider = {
   },
   async publish({ tokens, request, mediaUrls, mediaKinds, channelMetadata }) {
     const content = request.caption ?? "";
-    if (content.length > caption.maxLength) throw new PermanentError("Discord allows 2000 characters");
+    if (textLength("discord", content) > caption.maxLength) throw new PermanentError("Discord allows 2000 characters");
     const cap = formats.find(f => f.format === request.format);
     if (!cap || mediaUrls.length < cap.media.min || mediaUrls.length > cap.media.max)
       throw new PermanentError("Unsupported Discord format or attachment count");
