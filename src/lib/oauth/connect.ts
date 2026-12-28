@@ -173,7 +173,7 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
     columns: { id: true },
   });
   // Best effort: an unreadable answer keeps the earlier record. Only the token saved here gets these scopes.
-  await recordGrantedScopes(ch!.id, await provider.inspectScopes?.(tokens), workspaceId, savedToken!).catch(() => {});
+  if (savedToken) await recordGrantedScopes(ch!.id, await provider.inspectScopes?.(tokens), workspaceId, savedToken).catch(() => {});
   // Sweep any pre-migration handle-keyed orphan for this same account (SEEDCH1 self-cleanup).
   await softDeleteReauthOrphans(workspaceId, platform, info.handle, ch!.id);
   return { channelId: ch!.id, accountId: info.accountId, clearCookies: [clearOAuthStateCookie(), clearPkceCookie()] };
