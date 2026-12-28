@@ -45,3 +45,42 @@ test("a content page with a very long word keeps the width of the screen", async
     await fits(page);
   }
 });
+
+test("an unconfirmed publication offers Retry and Delete post", async ({ page }) => {
+  await setPro(page.request);
+  const channel = await discord("active");
+  const delivery = await add("deliveries", { workspace_id: workspace, channel_id: channel, format: "text", status: "unknown", payload: { format: "text", media: [], caption: "Unconfirmed" }, scheduled_at: new Date(), run_at: new Date(), last_error: "No confirmation from the platform" });
+  for (let i = 0; i < 2; i++) await add("posts", { workspace_id: workspace, platform: "discord", status: "needs_attention", delivery_id: delivery });
+  const { errors } = watchConsole(page);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 844 });
+    await gotoOk(page, "/queue?status=attention");
+    await shot(page, `340-list-${width}`);
+    if (width > 390) {
+      const row = page.locator(`[data-row="${delivery}"]`);
+      await expect(row.getByRole("button", { name: "Retry" })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Delete post" })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Cancel post" })).toHaveCount(0);
+    }
+    await gotoOk(page, `/queue?open=${delivery}`);
+    await shot(page, `340-panel-${width}`);
+    await page.locator(".dl-detail").getByRole("button", { name: "Delete post" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("Delete the 2 posts that share this publication");
+    await shot(page, `340-delete-dialog-${width}`, false);
+    await page.keyboard.press("Escape");
+    await gotoOk(page, `/queue?open=${delivery}`);
+    await page.locator(".dl-detail").getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("second time");
+    await shot(page, `340-retry-dialog-${width}`, false);
+    await page.keyboard.press("Escape");
+    await gotoOk(page, `/queue/${delivery}`);
+    await expect(page.getByRole("button", { name: "Delete post" })).toBeVisible();
+    await shot(page, `340-detail-${width}`);
+    await fits(page);
+  }
+  await page.getByRole("button", { name: "Delete post" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete post" }).click();
+  await expect(page.locator("#post-detail-head .badge")).toHaveText("canceled");
+  expect((await client.query("SELECT 1 FROM posts WHERE delivery_id=$1", [delivery])).rowCount).toBe(0);
+  expect(errors).toEqual([]);
+});
