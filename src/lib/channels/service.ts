@@ -28,6 +28,7 @@ import { recordGrantedScopes } from "./granted-scopes";
 import { ApiError } from "@/lib/api/response";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { errorText } from "@/lib/redact";
+import { firstCommentTooLong } from "@/lib/deliveries/first-comment";
 
 const META_HEALTH_PLATFORMS = new Set(["facebook", "instagram"]);
 
@@ -353,8 +354,10 @@ export async function setChannelDisplayName(workspaceId: string, id: string, dis
 /** FIRSTCOMMENT1: set (or clear) the default first-comment auto-posted under this channel's posts.
  *  Empty / whitespace clears it (NULL = off). Capped to keep within platform comment limits. */
 export async function setChannelDefaultFirstComment(workspaceId: string, id: string, text: string): Promise<void> {
-  await ownChannelOr404(workspaceId, id);
+  const channel = await ownChannelOr404(workspaceId, id);
   const trimmed = text.trim().slice(0, 2000);
+  const tooLong = firstCommentTooLong(channel.platform, trimmed);
+  if (tooLong) throw new ApiError("invalid_request", tooLong, 422);
   await db
     .update(channels)
     .set({ default_first_comment: trimmed || null })

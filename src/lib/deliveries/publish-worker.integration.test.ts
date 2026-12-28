@@ -1023,6 +1023,59 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  it.each([
+    ["queues the Threads comment when the scopes were never read", {}, true, true],
+    ["queues the Threads comment when replies are granted", { granted_scopes: ["threads_manage_replies"] }, true, true],
+    ["skips the Threads comment without the permission", { granted_scopes: ["threads_basic"] }, true, false],
+    ["does not queue a Threads comment on a free instance", {}, false, false],
+  ])("%s", async (_name, metadata, pro, queued) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await igScenario({ defaultFirstComment: "hi" });
+    await db.update(schema.channels).set({ platform: "threads", metadata }).where(eq(schema.channels.id, channelId));
+    const enqueue = await spyFirstCommentEnqueue();
+    const spy = vi.spyOn((await import("@/lib/providers/threads")).threadsProvider, "publish").mockResolvedValue({ providerHandle: "18000000000000001" });
+    try {
+      if (!pro) await (await import("@/lib/license/gate")).clearLicense();
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>) !== null).toBe(queued);
+    } finally {
+      spy.mockRestore();
+      enqueue.mockRestore();
+      if (!pro) await licenseInstance();
+    }
+  });
+
+  it("publishes an X post whose saved default comment is too long, and leaves the comment to report it", async () => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await igScenario({ defaultFirstComment: "a".repeat(281) });
+    await db.update(schema.channels).set({ platform: "twitter" }).where(eq(schema.channels.id, channelId));
+    const enqueue = await spyFirstCommentEnqueue();
+    const spy = vi.spyOn((await import("@/lib/providers/x")).xProvider, "publish").mockResolvedValue({ providerHandle: "1445880548472328192" });
+    try {
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>)?.payload).toMatchObject({ postId: "1445880548472328192" });
+    } finally {
+      spy.mockRestore();
+      enqueue.mockRestore();
+    }
+  });
+
+  it("refuses a too long X comment before publishing, unless the instance would not send it", async () => {
+    if (!TEST_DB) return;
+    const { validateDeliveryRequest } = await import("./service");
+    const request = { format: "text", media: [], caption: "hi", firstComment: "a".repeat(281) };
+    await expect(validateDeliveryRequest(request, WS, "twitter")).rejects.toMatchObject({ status: 422, message: expect.stringContaining("shorten it by 1 character ") });
+    await expect(validateDeliveryRequest({ ...request, firstComment: ` ${"a".repeat(280)} ` }, WS, "twitter")).resolves.toEqual([]);
+    const gate = await import("@/lib/license/gate");
+    try {
+      await gate.clearLicense();
+      await expect(validateDeliveryRequest(request, WS, "twitter")).resolves.toEqual([]);
+    } finally { await licenseInstance(); }
+  });
+
   it("redacts a token echoed in a provider error before persisting / emitting [PSA13]", async () => {
     if (!TEST_DB) return;
     const { postId } = await scenario();
@@ -1104,8 +1157,6 @@ describe("TikTok delivery lifecycle", () => {
     await processPublish({ postId }, helpers);
     expect(await status(postId)).toBe("unknown");
     await db.update(schema.channels).set({ deleted_at: null }).where(channel);
-    const { retryPost } = await import("./service");
-    await expect(retryPost(postId, WS)).rejects.toMatchObject({ status: 409 });
     await processPublish({ postId }, helpers);
     expect(calls.mock.calls.filter(([url]) => String(url).includes("video/init"))).toHaveLength(1);
   });
@@ -1529,6 +1580,25 @@ describe("Threads durable publication", () => {
     expect(fetcher.mock.calls.every(([, init]) => !init?.method)).toBe(true);
     expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!.provider_handle).toBe("container-1");
   });
+  it("skips the first comment and says why when the post id stays unknown", async () => {
+    const { postId } = await threadsScenario();
+    await db.update(schema.deliveries).set({ payload: { format: "text", media: [], caption: "hi", firstComment: "Link" } }).where(eq(schema.deliveries.id, postId));
+    const enqueue = await spyFirstCommentEnqueue();
+    try {
+      threadsHttp();
+      await processPublish({ postId }, helpers);
+      await processPublish({ postId }, helpers);
+      threadsHttp("FINISHED", true); // the publish answer is lost
+      await processPublish({ postId }, helpers);
+      threadsHttp("PUBLISHED");
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>)).toBeNull();
+      const { withPostDeliveries } = await import("@/lib/content/post-delivery");
+      const [read] = await withPostDeliveries([{ delivery_id: postId }], WS);
+      expect(read!.delivery!.firstComment).toMatchObject({ status: "not_attempted", reason: "post_id_unknown" });
+    } finally { enqueue.mockRestore(); }
+  });
   it("records the container error on both delivery and editorial post", async () => {
     const { postId, editorialId } = await threadsScenario();
     threadsHttp("ERROR");
@@ -1782,5 +1852,39 @@ describe("deleting a post stops its delivery", () => {
       publish.mockRestore();
     }
     expect((await delivery(deliveryId)).status).toBe("sent");
+  });
+});
+
+describe("publish worker and a PDF that was still downloading when scheduled", () => {
+  it.each([
+    ["linkedin", "image", 'This is a PDF. Set contentType to "document".'],
+    ["tiktok", "video", "A PDF works only on LinkedIn."],
+  ])("fails on %s without calling the provider", async (platform, format, message) => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await scenario();
+    const publish = vi.fn();
+    await db.update(schema.channels).set({ platform: platform as "linkedin" }).where(eq(schema.channels.id, channelId));
+    await db.update(schema.media).set({ kind: "document" }).where(eq(schema.media.workspace_id, WS));
+    await db.update(schema.deliveries).set({ format, payload: sql`jsonb_set(payload, '{format}', to_jsonb(${format}::text))` }).where(eq(schema.deliveries.id, postId));
+    vi.stubGlobal("fetch", publish);
+    await processPublish({ postId }, helpers);
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "failed", last_error: expect.stringContaining(message) });
+    expect(publish).not.toHaveBeenCalled();
+  });
+});
+
+describe("an old job for an unconfirmed publication", () => {
+  it("leaves it unconfirmed through a channel pause, resume and drain", async () => {
+    if (!TEST_DB) return;
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "second" });
+    const { channelId, postId } = await scenario("paused");
+    await db.update(schema.deliveries).set({ status: "unknown" }).where(eq(schema.deliveries.id, postId));
+    await processPublish({ postId }, helpers);
+    await db.update(schema.channels).set({ status: "active" }).where(eq(schema.channels.id, channelId));
+    await drainChannel(channelId);
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    expect(publish).not.toHaveBeenCalled();
+    publish.mockRestore();
   });
 });

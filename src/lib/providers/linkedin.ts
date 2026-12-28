@@ -1,10 +1,12 @@
 import { oauthCredentials } from "./oauth-credentials";
+import { postUrlFor } from "@/lib/posts/post-url";
 import { safeFetch } from "@/lib/media/ssrf";
 import { sourceSize, sourceRange } from "./range-source";
 import { readProviderBody } from "./download";
 import { assertAllowedHost } from "./follow";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, SubAccount, TokenSet } from "./types";
 import { photoLimit, photosOnlyMessage, validate } from "./validate";
+import { DOCUMENT_MAX_BYTES } from "@/lib/media/kinds";
 import { PermanentError, PermissionError, TransientError, type PublishPhase } from "./errors";
 import { classifyHttp, oauth2Refresh } from "./http";
 import { asString } from "./util";
@@ -18,6 +20,7 @@ const CAPS: FormatCapability[] = [
   { format: "text", media: { min: 0, max: 0, kinds: [] }, caption: { maxLength: 3000, required: true }, mediaIngestion: "chunked_upload" },
   { format: "image", media: { min: 1, max: 9, kinds: ["image"] }, caption: { maxLength: 3000, required: false }, mediaIngestion: "chunked_upload" },
   { format: "video", media: { min: 1, max: 1, kinds: ["video"] }, caption: { maxLength: 3000, required: false }, mediaIngestion: "chunked_upload" },
+  { format: "document", media: { min: 1, max: 1, kinds: ["document"] }, title: { maxLength: 200, required: true }, caption: { maxLength: 3000, required: false }, mediaIngestion: "chunked_upload" },
   { format: "article", requiredOptions: ["articleUrl"], media: { min: 0, max: 1, kinds: ["image"] }, title: { maxLength: 200, required: true }, caption: { maxLength: 3000, required: false }, mediaIngestion: "chunked_upload" },
 ];
 
@@ -112,9 +115,10 @@ async function publishAs(author: string, { tokens, request, mediaUrls, mediaKind
   const post = (content?: object) => createPost(token, author, request.caption ?? "", content);
 
   if (request.format === "text") return post();
-  if (request.format === "article") {
+  if (request.format === "article" || request.format === "document") {
     const checked = validate(linkedinProvider, request, { mediaKinds });
     if (!checked.ok) throw new PermanentError(checked.errors.join("; "));
+    if (request.format === "document") return post({ media: { id: await uploadDocument(token, author, mediaUrls[0]!), title: request.title } });
     const thumbnail = mediaUrls[0] ? await uploadImage(token, author, mediaUrls[0]) : undefined;
     return post({ article: { source: request.options!.articleUrl, title: request.title,
       ...(request.caption ? { description: request.caption } : {}), ...(thumbnail ? { thumbnail } : {}) } });
@@ -152,7 +156,7 @@ async function createPost(accessToken: string, author: string, caption: string, 
   const id = res.headers.get("x-restli-id");
   await ensureOk(res, "post failed", "commit_uncertain");
   if (!id) throw new TransientError("LinkedIn accepted the post but returned no post id. Check LinkedIn before sending it again.", "commit_uncertain");
-  return { providerHandle: id };
+  return { providerHandle: id, url: postUrlFor("linkedin", id) ?? undefined };
 }
 
 /** Throw the classified error of a refused request; drop the unread body of an accepted one. */
@@ -163,25 +167,43 @@ async function ensureOk(res: Response, what: string, phase: PublishPhase = "pre_
 }
 
 /** Upload one image (post image or article thumbnail) and return its URN. */
-async function uploadImage(accessToken: string, owner: string, mediaUrl: string): Promise<string> {
-  const init = await fetch(`${REST}/images?action=initializeUpload`, { method: "POST", headers: restHeaders(accessToken), body: JSON.stringify({ initializeUploadRequest: { owner } }) });
-  const json = await init.json().catch(() => ({})) as { value?: { image?: string; uploadUrl?: string }; message?: string };
+function uploadImage(accessToken: string, owner: string, mediaUrl: string): Promise<string> {
+  return uploadAsset(accessToken, owner, mediaUrl, "image", 16 * 1024 * 1024);
+}
+
+async function uploadDocument(accessToken: string, owner: string, mediaUrl: string): Promise<string> {
+  const document = await uploadAsset(accessToken, owner, mediaUrl, "document", DOCUMENT_MAX_BYTES);
+  await waitUntilProcessed(accessToken, "document", document);
+  return document;
+}
+
+/** For upload steps: nothing is published yet, so a lost connection is safe to run again. */
+const beforePost = (url: string, init: RequestInit) => fetch(url, init).catch(() => {
+  throw new TransientError("LinkedIn could not be reached during the upload. We will try again automatically.", "pre_commit");
+});
+
+/** Images and Documents API: initialize, then send the whole file to the given LinkedIn address. */
+async function uploadAsset(accessToken: string, owner: string, mediaUrl: string, kind: "image" | "document", maxBytes: number): Promise<string> {
+  const init = await beforePost(`${REST}/${kind}s?action=initializeUpload`, { method: "POST", headers: restHeaders(accessToken), body: JSON.stringify({ initializeUploadRequest: { owner } }) });
+  const json = (await init.json().catch(() => null) ?? {}) as { value?: { image?: string; document?: string; uploadUrl?: string }; message?: string };
   if (!init.ok) throw classifyHttp(init.status, json.message, "pre_commit", { headers: init.headers, provider: "linkedin", body: json });
-  if (!json.value?.image || !json.value.uploadUrl) throw new PermanentError("linkedin: missing image upload instructions");
-  assertAllowedHost(json.value.uploadUrl, ["linkedin.com", "licdn.com"]);
+  const urn = json.value?.[kind];
+  const uploadUrl = json.value?.uploadUrl;
+  if (!urn || !uploadUrl) throw new PermanentError(`linkedin: missing ${kind} upload instructions`);
+  assertAllowedHost(uploadUrl, ["linkedin.com", "licdn.com"]);
   const src = await safeFetch(mediaUrl);
   if (!src.ok) { await src.body?.cancel(); throw new PermanentError(`linkedin: cannot fetch media (${src.status})`); }
-  const bytes = await readProviderBody(src, 16 * 1024 * 1024);
-  const put = await fetch(json.value.uploadUrl, { method: "PUT", redirect: "error", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/octet-stream" }, body: bytes });
-  await ensureOk(put, "image upload failed");
-  return json.value.image;
+  const bytes = await readProviderBody(src, maxBytes);
+  const put = await beforePost(uploadUrl, { method: "PUT", redirect: "error", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/octet-stream" }, body: bytes });
+  await ensureOk(put, `${kind} upload failed`);
+  return urn;
 }
 
 async function uploadVideo(accessToken: string, owner: string, url: string): Promise<string> {
   const size = await sourceSize(url, Math.min(500 * 1024 * 1024, Number(process.env.PROVIDER_DOWNLOAD_MAX_BYTES ?? process.env.MEDIA_MAX_BYTES ?? 4 * 1024 ** 3)));
   const headers = restHeaders(accessToken);
   const init = await fetch(`${REST}/videos?action=initializeUpload`, { method: "POST", headers, body: JSON.stringify({ initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } }) });
-  const json = await init.json().catch(() => ({})) as { message?: string; value?: { video: string; uploadToken?: string; uploadInstructions: { firstByte: number; lastByte: number; uploadUrl: string }[] } };
+  const json = (await init.json().catch(() => null) ?? {}) as { message?: string; value?: { video: string; uploadToken?: string; uploadInstructions: { firstByte: number; lastByte: number; uploadUrl: string }[] } };
   if (!init.ok) throw classifyHttp(init.status, json.message ?? "linkedin: video initialization failed", "pre_commit", { headers: init.headers, provider: "linkedin", body: json });
   const value = json.value;
   if (!value?.video || !Array.isArray(value.uploadInstructions) || !value.uploadInstructions.length) throw new PermanentError("linkedin: missing upload instructions");
@@ -200,24 +222,29 @@ async function uploadVideo(accessToken: string, owner: string, url: string): Pro
   if (next !== size) throw new PermanentError("linkedin: incomplete upload instructions");
   const final = await fetch(`${REST}/videos?action=finalizeUpload`, { method: "POST", headers, body: JSON.stringify({ finalizeUploadRequest: { video: value.video, uploadToken: value.uploadToken ?? "", uploadedPartIds: ids } }) });
   await ensureOk(final, "video finalization failed");
-  await waitForVideo(accessToken, value.video);
+  await waitUntilProcessed(accessToken, "video", value.video);
   return value.video;
 }
 
-/** A post may only reference a processed video. The check is extra: a refused read posts right away. */
-async function waitForVideo(accessToken: string, video: string): Promise<void> {
+const PROCESSING_FAILED = {
+  video: "LinkedIn could not process this video. Check the file format and size, then upload it again.",
+  document: "LinkedIn could not process this document. Check the file (a PDF up to 100 MB and 300 pages), then upload it again.",
+};
+
+/** A post may only reference a processed file. The check is extra: a refused read posts right away. */
+async function waitUntilProcessed(accessToken: string, kind: keyof typeof PROCESSING_FAILED, urn: string): Promise<void> {
   const attempts = Number(process.env.LINKEDIN_PUBLISH_POLL_ATTEMPTS ?? 60);
   const delayMs = Number(process.env.LINKEDIN_PUBLISH_POLL_DELAY_MS ?? 3000);
   for (let i = 0; i < attempts; i++) {
     // No answer, a rate limit or a server error counts as "not ready yet".
-    const res = await fetch(`${REST}/videos/${encodeURIComponent(video)}`, { headers: restHeaders(accessToken), redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+    const res = await fetch(`${REST}/${kind}s/${encodeURIComponent(urn)}`, { headers: restHeaders(accessToken), redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
     if (res) {
       if (res.status >= 400 && res.status < 500 && res.status !== 429) return void await res.body?.cancel();
-      const json = await res.json().catch(() => ({})) as { status?: string };
+      const json = (await res.json().catch(() => null) ?? {}) as { status?: string };
       if (json.status === "AVAILABLE") return;
-      if (json.status === "PROCESSING_FAILED") throw new PermanentError("LinkedIn could not process this video. Check the file format and size, then upload it again.");
+      if (json.status === "PROCESSING_FAILED") throw new PermanentError(PROCESSING_FAILED[kind]);
     }
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
-  throw new TransientError("LinkedIn is still processing the video", "pre_commit");
+  throw new TransientError(`LinkedIn is still processing the ${kind}`, "pre_commit");
 }

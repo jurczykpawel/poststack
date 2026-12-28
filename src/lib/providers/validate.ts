@@ -1,10 +1,11 @@
 import { FACEBOOK_VIDEO_CAROUSEL_HINT, type VideoCarouselChannel } from "@/lib/platforms/facebook-video-carousel";
 import type { FormatCapability, Provider, PublishRequest } from "./types";
+import type { MediaKind } from "@/lib/media/kinds";
 
 export type ValidateResult = { ok: true } | { ok: false; errors: string[] };
 
-type CarouselMedia = { min: number; max: number; kinds: readonly ("image" | "video")[] };
-const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos" })[kind]).join(" or ");
+type CarouselMedia = { min: number; max: number; kinds: readonly MediaKind[] };
+const carouselItems = (kinds: CarouselMedia["kinds"]) => kinds.map((kind) => ({ image: "photos", video: "videos", document: "PDFs" })[kind]).join(" or ");
 export const carouselMinMessage = ({ min, kinds }: Omit<CarouselMedia, "max">) => `Add at least ${min} ${carouselItems(kinds)} for a carousel.`;
 export const carouselMaxMessage = ({ max, kinds }: Omit<CarouselMedia, "min">) => `A carousel can have up to ${max} ${carouselItems(kinds)}.`;
 
@@ -17,6 +18,9 @@ export const photoMaxMessage = (max: number) => `A post can have up to ${max} ph
 export const photosOnlyMessage = (max: number) => `Several files in one post must all be photos (up to ${max}).`;
 export const photoListError = (max: number, kinds: string[]) =>
   kinds.includes("video") ? photosOnlyMessage(max) : kinds.length > max ? photoMaxMessage(max) : undefined;
+
+/** Discord counts Unicode code points; other platforms are counted in UTF-16 units. */
+export const textLength = (platform: string, text: string) => platform === "discord" ? Array.from(text).length : text.length;
 
 export function validate(provider: Provider, request: PublishRequest, context?: { platform?: string; channel?: VideoCarouselChannel; mediaKinds?: string[] }): ValidateResult {
   const cap = provider.capabilities(context?.platform, context?.channel).find((c) => c.format === request.format);
@@ -33,7 +37,7 @@ export function validate(provider: Provider, request: PublishRequest, context?: 
   if (n < cap.media.min) errors.push(carousel ? carouselMinMessage(cap.media) : `format '${request.format}' needs >= ${cap.media.min} media`);
   if (n > cap.media.max) errors.push(carousel ? carouselMaxMessage(cap.media) : `format '${request.format}' allows <= ${cap.media.max} media`);
   if (cap.caption?.required && !request.caption) errors.push("caption is required");
-  if (cap.caption && request.caption && request.caption.length > cap.caption.maxLength) {
+  if (cap.caption && request.caption && textLength(provider.id, request.caption) > cap.caption.maxLength) {
     errors.push(`caption exceeds ${cap.caption.maxLength} chars`);
   }
   if (cap.title?.required && !request.title?.trim()) errors.push("title is required");

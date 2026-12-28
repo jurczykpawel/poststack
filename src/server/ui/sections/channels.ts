@@ -26,9 +26,9 @@ import {
   type ChannelStatus,
   type PublicChannel,
 } from "@/lib/channels/service";
+import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
-import { can, missingPublishScopes } from "@/lib/channels/capabilities";
-import { getProvider } from "@/lib/platforms/registry";
+import { can, missingPublishScopes, grantedScopes } from "@/lib/channels/capabilities";
 import { getProviderForPlatform, getProvider as getPublishProvider } from "@/lib/providers";
 import { renderSourcesManager, countSources } from "./sources";
 import { registerChannelPick } from "./channel-pick";
@@ -36,7 +36,7 @@ import { channelInsightsPanel } from "./insights";
 import { DEFAULT_DRAFT_PROMPT } from "@/lib/ai/draft";
 import { isAiConfigured } from "@/lib/ai/client";
 import { aiUnconfiguredBanner } from "../components/ai-notice";
-import { platform as platformEnum, type Platform } from "@/db/schema";
+import { platform as platformEnum } from "@/db/schema";
 import { listDeliveries } from "@/lib/deliveries/service";
 import { listBrands, assignChannelBrand, type BrandRow } from "@/lib/brands/service";
 import { ApiError } from "@/lib/api/response";
@@ -48,7 +48,7 @@ import { statusBadge, pill, dot, type Tone } from "../components/status";
 import { platformCell, platformLabel, platformColor, platformGlyph } from "../components/platform";
 import { btn } from "../components/button";
 import { icon } from "../components/icons";
-import { reconnectHref } from "../components/reconnect";
+import { allowCommentsHref, reconnectHref } from "../components/reconnect";
 import { SERVICE_SECRET_ATTRS } from "../components/secret-field";
 import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader, type ToastTone } from "../components/toast";
@@ -504,12 +504,12 @@ function tokenTile(o: ConnectOpts, discord = false): Html {
 }
 
 function discordForm(): Html {
-  return html`<p>In Discord, open Edit Channel → Integrations → Webhooks → Copy Webhook URL.</p>
-    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''">
+  return html`<p>In Discord, open Edit Channel → Integrations → Webhooks, select “New Webhook”, choose a text channel, then “Copy Webhook URL”.</p>
+    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''" @htmx:after-swap="$event.target.scrollIntoView({ block: 'nearest' })">
       <input type="hidden" name="platform" value="discord" />
-      <label class="label">Webhook URL<input class="input" type="password" name="token" ${SERVICE_SECRET_ATTRS} required /></label>
+      <label class="label">Webhook URL<input class="input" type="password" name="token" aria-describedby="discord-url-error" ${SERVICE_SECRET_ATTRS} required /></label>
+      <div class="ct-err" role="alert" id="discord-url-error"></div>
       <button class="btn btn-primary btn-sm" type="submit">Connect Discord</button>
-      <div class="ct-err" role="alert"></div>
     </form>`;
 }
 
@@ -646,6 +646,7 @@ function actionForm(action: string, label: string, variant: "secondary" | "dange
 }
 
 function reconnectControl(ch: PublicChannel): Html {
+  if (ch.platform === "discord" && ch.status === "needs_reauth") return btn({ label: "Reconnect", href: "#reconnect-discord", variant: "primary", icon: "reconnect" });
   const href = reconnectHref(ch);
   if (ch.connection_mode === "derived") return btn({ label: "Reconnect master", href, variant: "primary", icon: "reconnect" });
   if (ch.connection_mode === "oauth") return btn({ label: "Reconnect", href, variant: "primary", icon: "reconnect" });
@@ -690,18 +691,6 @@ function actionBar(ch: PublicChannel, waiting: number): Html {
   </div>`;
 }
 
-/** Whether the channel's platform can post a top-level comment on a published post (FIRSTCOMMENT1).
- *  Duck-typed off the provider so a new publishing platform lights up the panel automatically. */
-function platformSupportsFirstComment(platform: string): boolean {
-  try {
-    return getProvider(platform as Platform).supportsFeature("comment_on_post");
-  } catch {
-    return false;
-  }
-}
-
-/** FIRSTCOMMENT1: per-channel default first-comment editor (shown only for platforms that can
- *  comment on their own posts). The per-post override travels on the publish request, not here. */
 const CH_DISCLOSURE_LABELS: Array<[string, string]> = [
   ["", "Not set — inherit the brand's"],
   ["none", "No AI — nothing to disclose"],
@@ -761,14 +750,22 @@ function publishTargetPanel(ch: PublicChannel, oob = false): Html {
   </section>`;
 }
 
+/** FIRSTCOMMENT1: per-channel default first-comment editor (shown only for platforms that can
+ *  comment on their own posts). The per-post override travels on the publish request, not here. */
 function firstCommentPanel(ch: PublicChannel, licensed: boolean, upgradeUrl: string, oob = false): Html {
-  if (!platformSupportsFirstComment(ch.platform)) return html``;
+  const commenter = firstCommenter(ch.platform);
+  if (!commenter) return html``;
   // Same out-of-band pattern as the Auto-Story panel: the control lives here, not in #ch-detail-head,
   // so the save action re-renders this panel in place (reflecting the saved value), no page reload.
+  const allow = commenter.scope && ch.connection_mode === "oauth" && !grantedScopes(ch.metadata)?.includes(commenter.scope)
+    ? html`<p class="set-lead">Comments need one more Threads permission. Allow it once, then reconnecting keeps it.</p>
+      <p><a class="btn btn-secondary btn-sm" href="${allowCommentsHref(ch.platform)}">Allow comments on Threads</a></p>`
+    : "";
   const body = licensed
-    ? html`<p class="set-lead">
+    ? html`${allow}<p class="set-lead">
         Auto-posted as the first comment under every post published to this channel
         (e.g. “link in the comments 👇”). Leave empty to turn it off.
+        ${commenter.limit ? `Up to ${commenter.limit.max} characters.` : ""} ${commenter.note ?? ""}
       </p>
       <form class="panel-form" method="post" action="/channels/${ch.id}/first-comment"
         hx-post="/channels/${ch.id}/first-comment" hx-target="#ch-detail-head" hx-swap="outerHTML">
@@ -935,7 +932,7 @@ function gmailFilterPanel(ch: PublicChannel, oob = false): Html {
 
 function manualReconnectForm(ch: PublicChannel): Html {
   if (ch.connection_mode !== "manual_token") return html``;
-  if (ch.platform === "discord") return html`<section class="panel"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
+  if (ch.platform === "discord") return html`<section class="panel" id="reconnect-discord"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
   if (ch.platform === "tiktok") return html`<section class="panel"><div class="panel-head"><h3>Reconnect TikTok</h3></div><div class="set-body">${tiktokTokenForm()}</div></section>`;
   return html`<section class="panel">
     <div class="panel-head"><h3>Reconnect</h3></div>
@@ -1067,7 +1064,7 @@ async function channelDetailPage(c: Context): Promise<Response> {
         ${firstCommentPanel(ch, lic.features.has("first_comment"), lic.upgradeUrl)}
         ${aiDisclosurePanel(ch)}
         ${storyPanel(ch, lic.features.has("auto_story"), lic.upgradeUrl)}
-        ${aiDraftPanel(ch, lic.features.has("ai_draft"), lic.upgradeUrl, false, aiConfigured)}
+        ${can(ch, "dm") || can(ch, "comment_reply") ? aiDraftPanel(ch, lic.features.has("ai_draft"), lic.upgradeUrl, false, aiConfigured) : ""}
         ${gmailFilterPanel(ch)}
         <div class="detail-grid">${tokenPanel(ch)}${ratePanel(rate)}</div>
         <div class="detail-grid">
@@ -1147,7 +1144,7 @@ export function registerChannels(r: Hono, guard: MiddlewareHandler): void {
     const form = await c.req.parseBody();
     await setChannelDefaultFirstComment(ws, id, String(form.firstComment ?? ""));
   }, (ch) => ch.default_first_comment ? "First comment saved" : "First comment turned off",
-    (ch) => firstCommentPanel(ch, true, "", true), "first_comment"));
+    (ch) => firstCommentPanel(ch, true, "", true), "first_comment", true));
   r.post("/channels/:id/ai-disclosure", guard, action(async (ws, id, c) => {
     const form = await c.req.parseBody();
     const raw = String(form.level ?? "");

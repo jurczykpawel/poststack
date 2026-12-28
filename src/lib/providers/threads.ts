@@ -1,11 +1,14 @@
 import { oauthCredentials } from "./oauth-credentials";
 import type { TokenSet } from "./types";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, PublishStatus } from "./types";
-import { PermanentError, ProviderError, TokenInvalidError, TransientError } from "./errors";
+import { PermanentError, PermissionError, ProviderError, TokenInvalidError, TransientError, type PublishPhase } from "./errors";
 import { classifyHttp } from "./http";
 import { asString } from "./util";
 
 const GRAPH = "https://graph.threads.net";
+const REPLY_SCOPE = "threads_manage_replies";
+// Waits between status reads of a comment container; a text one is normally ready at once.
+const COMMENT_WAITS_MS = [1_000, 2_000, 4_000, 8_000];
 
 // Meta collection (checked 2026-11-11): 2–20 images/videos, including mixed media.
 // https://github.com/fbsamples/threads_api/blob/main/postman/threads-api.postman_collection.json
@@ -90,6 +93,41 @@ export const threadsProvider: Provider = {
     return { accountId, displayName: username, handle: username };
   },
 
+  commentScope: REPLY_SCOPE,
+
+  async inspectScopes(tokens: TokenSet): Promise<string[] | undefined> {
+    try {
+      const { clientId, clientSecret } = await oauthCredentials("threads");
+      // The app access token has this documented form, so it takes no extra call.
+      const query = new URLSearchParams({ input_token: tokens.accessToken, access_token: `TH|${clientId}|${clientSecret}` });
+      const res = await fetch(`${GRAPH}/v1.0/debug_token?${query}`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+      const { data } = (await res.json()) as { data?: { is_valid?: boolean; scopes?: string[] } };
+      return res.ok && data?.is_valid ? data.scopes : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+
+  async commentOnPost(tokens: TokenSet, postId: string, message: string) {
+    try {
+      const containerId = await prepareComment(tokens, postId, message);
+      let answer;
+      try {
+        answer = await threadsRequest(tokens, "me/threads_publish", { creation_id: containerId });
+      } catch {
+        throw new TransientError("Threads did not confirm the comment.");
+      }
+      const id = asString(answer.json.id);
+      // A server error or a success without an id may still have posted the reply.
+      if (answer.res.status >= 500 || (answer.ok && !id)) throw new TransientError(`Threads did not confirm the comment (${answer.res.status}).`);
+      if (!answer.ok || !id) throw answer.failure();
+      return { platformMessageId: id };
+    } catch (err) {
+      if (!(err instanceof PermissionError)) throw err;
+      throw new PermissionError(`Threads did not allow the comment; use "Allow comments on Threads" on the channel page. ${err.message}`);
+    }
+  },
+
   async publish({ accountId, request, mediaUrls, mediaKinds }): Promise<PublishHandle> {
     if (!["text", "image", "video", "carousel"].includes(request.format)) throw new PermanentError(`threads: unsupported format '${request.format}'`);
     if (request.format === "carousel" && (mediaUrls.length < 2 || mediaUrls.length > 20)) throw new PermanentError("Threads carousel requires 2–20 media items");
@@ -100,6 +138,52 @@ export const threadsProvider: Provider = {
   },
   publishStatus: pollThreads,
 };
+
+type ThreadsJson = { id?: unknown; status?: string; error_message?: string; error?: { message?: string } };
+
+async function threadsRequest(tokens: TokenSet, path: string, body?: Record<string, string>) {
+  const res = await fetch(`${GRAPH}/v1.0/${path}`, {
+    headers: { Authorization: `Bearer ${tokens.accessToken}` },
+    ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => null) ?? {}) as ThreadsJson;
+  const failure = (phase: PublishPhase = "commit_uncertain") =>
+    classifyHttp(res.status, json.error?.message, phase, { headers: res.headers, provider: "threads", body: json });
+  return { res, json, ok: res.ok && !json.error, failure };
+}
+
+function containerStatus(json: ThreadsJson): string {
+  if (json.status === "ERROR" || json.status === "EXPIRED") throw new PermanentError(`Threads container ${json.status}: ${json.error_message || "media processing failed"}`);
+  if (!["FINISHED", "IN_PROGRESS", "PUBLISHED"].includes(json.status ?? "")) throw new PermanentError("Threads container returned an unknown status");
+  return json.status!;
+}
+
+/** A ready reply container. It is invisible until published, so any failure here may start over. */
+async function prepareComment(tokens: TokenSet, postId: string, text: string): Promise<string> {
+  const notReady = new TransientError("Threads could not prepare the comment.", "pre_commit");
+  const call = async (path: string, body?: Record<string, string>) => {
+    const answer = await threadsRequest(tokens, path, body);
+    if (!answer.ok) throw answer.failure("pre_commit");
+    return answer.json;
+  };
+  try {
+    const id = asString((await call("me/threads", { media_type: "TEXT", text, reply_to_id: postId })).id);
+    if (!id) throw notReady;
+    for (let attempt = 0; ; attempt++) {
+      const json = await call(`${encodeURIComponent(id)}?fields=status,error_message`);
+      if (!json.status) throw notReady;
+      if (containerStatus(json) === "FINISHED") return id;
+      const wait = COMMENT_WAITS_MS[attempt];
+      if (!wait) throw notReady;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  } catch (err) {
+    // An answer that says what to do stands; a lost connection, abort or server error starts over.
+    if (err instanceof ProviderError && !(err instanceof TransientError)) throw err;
+    throw notReady;
+  }
+}
 
 type ThreadsPublish = {
   accountId: string; format: string; caption?: string; urls: string[]; kinds: string[];
@@ -117,14 +201,9 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
   if (state.stage === "published") return published();
   if (state.stage === "creating") return { state: "failed", error: "Threads container creation was interrupted; review before publishing again" };
   const call = async (path: string, body?: Record<string, string>) => {
-    const res = await fetch(`${GRAPH}/v1.0/${path}`, {
-      headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const json = await res.json().catch(() => ({})) as { id?: unknown; status?: string; error_message?: string; error?: { message?: string } };
-    if (!res.ok || json.error) throw classifyHttp(res.status, json.error?.message, "commit_uncertain", { headers: res.headers, provider: "threads", body: json });
-    return json;
+    const answer = await threadsRequest(tokens, path, body);
+    if (!answer.ok) throw answer.failure();
+    return answer.json;
   };
   const create = async (body: Record<string, string>) => {
     state.stage = "creating";
@@ -145,12 +224,7 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
     state.stage = "ready";
     return id;
   };
-  const status = async (id: string) => {
-    const json = await call(`${encodeURIComponent(id)}?fields=status,error_message`);
-    if (json.status === "ERROR" || json.status === "EXPIRED") throw new PermanentError(`Threads container ${json.status}: ${json.error_message || "media processing failed"}`);
-    if (!["FINISHED", "IN_PROGRESS", "PUBLISHED"].includes(json.status ?? "")) throw new PermanentError("Threads container returned an unknown status");
-    return json.status;
-  };
+  const status = async (id: string) => containerStatus(await call(`${encodeURIComponent(id)}?fields=status,error_message`));
   try {
     if (!state.container) {
       if (state.format === "carousel") {

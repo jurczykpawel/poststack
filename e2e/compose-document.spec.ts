@@ -1,0 +1,56 @@
+import { test, expect } from "@playwright/test";
+import { Client } from "pg";
+import { E2E_DATABASE_URL } from "./env";
+import { setPro } from "./helpers";
+
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+
+async function sql(query: string) {
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  try { return (await client.query(query)).rows; } finally { await client.end(); }
+}
+
+test.beforeAll(() => sql(`INSERT INTO channels (workspace_id, platform, platform_id, display_name, brand_key, token_encrypted, webhook_secret)
+  SELECT workspace_id, 'linkedin', 'e2e-li', 'E2E LinkedIn', 'e2e-brand', 'x', 'w' FROM brands WHERE key = 'e2e-brand'`));
+test.afterAll(() => sql("DELETE FROM channels WHERE platform_id = 'e2e-li'"));
+
+for (const width of [1440, 390]) {
+  test(`Compose schedules a PDF document and shows its name (${width}px)`, async ({ page }, testInfo) => {
+    const name = `Quarterly plan ${width}.pdf`;
+    const shot = (step: string) => page.screenshot({ path: `${process.env.E2E_SHOTS ?? testInfo.outputDir}/${step}-${width}.png`, fullPage: true });
+    const errors: string[] = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await setPro(page.request);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/compose");
+    await page.getByRole("button", { name: "Brand", exact: true }).click();
+    await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByLabel("Upload media").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.concat([PDF, Buffer.from(`%${width}\n`)]) });
+    await expect(page.getByLabel("Title (document title on LinkedIn)")).toHaveValue(`Quarterly plan ${width}`);
+    await expect(page.getByRole("button", { name: "Content type", exact: true })).toContainText("Document (PDF)");
+    await expect(page.locator(".pv-media [data-document]")).toBeVisible();
+    await page.getByRole("button", { name: "Schedule", exact: true }).click();
+    await page.locator('input[type="datetime-local"]').fill("2030-01-15T14:30");
+    await expect(page.locator("#compose-blockers")).toContainText("A PDF works only on LinkedIn. Turn off");
+    await shot("compose-blocked");
+    for (const other of ["Instagram", "Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: other }).click();
+    await expect(page.locator("#compose-blockers")).toBeHidden();
+    await page.getByRole("button", { name: "Add media", exact: true }).click(); // the panel closes after an upload
+    await page.getByRole("button", { name: "Media library", exact: true }).click();
+    await expect(page.locator("[data-library-media]").filter({ hasText: name })).toBeVisible();
+    await shot("compose-library");
+    await page.locator(".compose-pubbar button[type=submit]").click();
+    await expect(page).toHaveURL(/\/content\/[0-9a-f-]+$/);
+    await expect(page.locator(".post-card [data-document]")).toContainText(name);
+    await shot("content-card");
+    const [row] = await sql(`SELECT p.delivery_id FROM posts p WHERE p.content_id = '${new URL(page.url()).pathname.split("/").pop()}'`);
+    await page.goto(`/queue/${row!.delivery_id}`);
+    await expect(page.locator(".media-item [data-document]")).toContainText(name);
+    await shot("queue-detail");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  });
+}

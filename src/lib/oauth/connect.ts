@@ -5,6 +5,7 @@ import type { ConnectedAccount } from "@/lib/platforms/base";
 import { getProviderForPlatform, platformForConnectId } from "@/lib/providers";
 import { fromTokenSet } from "@/lib/providers/token-codec";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
+import { recordGrantedScopes } from "@/lib/channels/granted-scopes";
 import { buildAuthorizeUrl, createPkcePair } from "./authorize";
 import { exchangeCodeForToken } from "./exchange";
 import { pickCookie } from "./pick";
@@ -35,17 +36,19 @@ async function configFor(platform: string) {
 
 /** Begin connect: the authorize URL to redirect to + the Set-Cookie headers (state, and PKCE for X).
  *  `subAccounts` = the opt-in "connect pages" variant: adds the provider's sub-account scopes and makes
- *  the callback hand over to the page picker instead of connecting the member account. */
+ *  the callback hand over to the page picker instead of connecting the member account.
+ *  `comments` = the opt-in variant that also asks for the provider's comment scope. */
 export async function startPublishOAuth(
   platform: string,
   redirectUri: string,
   auth: SessionAuthContext,
-  opts: { subAccounts?: boolean } = {},
+  opts: { subAccounts?: boolean; comments?: boolean } = {},
 ): Promise<{ url: string; cookies: string[] }> {
   const { provider, config } = await configFor(platform);
   if (opts.subAccounts && !(config.subAccountScopes && provider.enumerateSubAccounts)) {
     throw new Error(`${platform} has no pages to connect`);
   }
+  if (opts.comments && !provider.commentScope) throw new Error(`${platform} has no comment permission to add`);
   const purpose = opts.subAccounts ? { kind: "connect" as const, subAccounts: true as const } : undefined;
   const { state, setCookie } = generateOAuthState(auth, connectOAuthFlow(platform), purpose);
   const cookies = [setCookie];
@@ -60,7 +63,7 @@ export async function startPublishOAuth(
     where: and(eq(channels.workspace_id, auth.workspaceId), eq(channels.platform, platform),
       isNull(channels.deleted_at), ne(channels.status, "disabled"), sql`${channels.metadata}->>'subKind' = 'organization'`),
   }));
-  const scopes = includePages ? [...config.scopes, ...config.subAccountScopes!] : config.scopes;
+  const scopes = [...config.scopes, ...(includePages ? config.subAccountScopes! : []), ...(opts.comments ? [provider.commentScope!] : [])];
   return { url: buildAuthorizeUrl({ ...config, scopes }, { state, redirectUri, codeChallenge }), cookies };
 }
 
@@ -154,7 +157,9 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
   const platform = platformForConnectId(args.platform) as Platform;
   // License gate: a non-Meta channel needs `non_meta_channels` (throws ProRequiredError → 402).
   await assertChannelsAllowed(workspaceId, platform, [account]);
+  let savedToken: string | undefined;
   await upsertChannels(workspaceId, platform, [account], {
+    onSaved: (platformId, token) => { if (platformId === info.accountId) savedToken = token; },
     connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? info.accountId : undefined,
     grantedScopes: tokens.grantedScopes,
   });
@@ -167,6 +172,8 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
     ),
     columns: { id: true },
   });
+  // Best effort: an unreadable answer keeps the earlier record. Only the token saved here gets these scopes.
+  if (savedToken) await recordGrantedScopes(ch!.id, await provider.inspectScopes?.(tokens), workspaceId, savedToken).catch(() => {});
   // Sweep any pre-migration handle-keyed orphan for this same account (SEEDCH1 self-cleanup).
   await softDeleteReauthOrphans(workspaceId, platform, info.handle, ch!.id);
   return { channelId: ch!.id, accountId: info.accountId, clearCookies: [clearOAuthStateCookie(), clearPkceCookie()] };

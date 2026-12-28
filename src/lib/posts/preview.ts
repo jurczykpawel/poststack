@@ -1,12 +1,13 @@
-import { lockBlob } from "@/lib/media/service";
 import { createHash } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { channels, deliveries, media, postPreviews, posts } from "@/db/schema";
+import { channels, deliveries, postPreviews, posts } from "@/db/schema";
 import type { Platform } from "@/db/schema";
 import { decryptChannelToken } from "@/lib/channels/tokens";
 import { getProvider } from "@/lib/platforms/registry";
 import { casKey } from "@/lib/media/cas";
+import { UNNAMED_DOCUMENT } from "@/lib/media/kinds";
+import { getMedia, lockBlob } from "@/lib/media/service";
 import { readBodyCapped } from "@/lib/media/read-capped";
 import { sniffMime } from "@/lib/media/sniff";
 import { safeFetch } from "@/lib/media/ssrf";
@@ -21,6 +22,7 @@ export interface PostCardData {
   text: string | null;
   imageUrl: string | null;
   video: boolean;
+  documentName?: string;
   url: string | null;
   urlLabel?: string;
   at: Date | null;
@@ -45,9 +47,8 @@ export async function deliveryPostCard(workspaceId: string, deliveryId: string):
   const { delivery, channel, post } = row;
   const payload = delivery.payload as { _publishedUrl?: string; caption?: string; title?: string; media?: Array<{ mediaId?: string }>; options?: { published?: unknown } };
   const mediaId = payload.media?.[0]?.mediaId;
-  const [first] = mediaId
-    ? await db.select({ url: media.url, kind: media.kind }).from(media).where(and(eq(media.workspace_id, workspaceId), sql`${media.id}::text = ${mediaId}`))
-    : [];
+  // An imported URL is queued under a handle that points at the stored file.
+  const asset = mediaId ? await getMedia(mediaId, workspaceId).catch(() => undefined) : undefined;
   const profileUrl = channel.platform === "tiktok" && delivery.provider_handle && channel.username
     ? `https://www.tiktok.com/@${encodeURIComponent(channel.username.replace(/^@/, ""))}` : null;
   const postUrl = httpUrl(post?.published_url) ?? httpUrl(payload._publishedUrl) ?? httpUrl(delivery.provider_handle)
@@ -56,8 +57,9 @@ export async function deliveryPostCard(workspaceId: string, deliveryId: string):
     platform: channel.platform,
     channelName: nameOf(channel),
     text: post?.description || payload.caption || post?.title || payload.title || null,
-    imageUrl: first?.kind === "image" ? httpUrl(first.url) : null,
-    video: first?.kind === "video",
+    imageUrl: asset?.kind === "image" ? httpUrl(asset.url) : null,
+    video: asset?.kind === "video",
+    ...(asset?.kind === "document" ? { documentName: asset.file_name ?? UNNAMED_DOCUMENT } : {}),
     url: postUrl ?? profileUrl,
     ...(!postUrl && profileUrl ? { urlLabel: "View channel profile" } : {}),
     at: post?.published_at ?? delivery.sent_at ?? (delivery.status === "sent" ? delivery.updated_at : null),

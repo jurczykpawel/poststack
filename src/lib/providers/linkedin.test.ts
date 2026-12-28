@@ -9,7 +9,7 @@ vi.mock("@/lib/net/safe-fetch", async (original) => {
 });
 import { linkedinProvider } from "./linkedin";
 import { isProvider } from "./index";
-import { PermanentError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
+import { PermanentError, PermissionError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -212,5 +212,118 @@ describe("linkedin video processing", () => {
     await publish("video", { count: 1 });
     expect(calls.filter((c) => isStatus(c.url))).toHaveLength(1);
     expect(posts(calls)).toHaveLength(1);
+  });
+});
+
+describe("linkedin lost connection", () => {
+  const drop = () => { throw new TypeError("fetch failed"); };
+
+  it.each(["initializeUpload", "dms-uploads"])("is safe to run again when it drops at %s", async (step) => {
+    const calls = stubRest((url) => url.includes(step) ? drop() : undefined);
+    const error = await publish("image", { count: 1 }).catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.phase).toBe("pre_commit");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("keeps a refusal answered with a null body", async () => {
+    const calls = stubRest((url) => url.includes("initializeUpload") ? new Response("null", { status: 403 }) : undefined);
+    await expect(publish("image", { count: 1 })).rejects.toBeInstanceOf(PermissionError);
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("stays uncertain once the post request has started", async () => {
+    stubRest((url) => url.endsWith("/rest/posts") ? drop() : undefined);
+    const error = await publish("text").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TypeError);
+  });
+
+  it("returns the address of the new post", async () => {
+    stubRest();
+    const id = docs.linkedin.restPost.headers["x-restli-id"];
+    expect((await publish("text")).url).toBe(`https://www.linkedin.com/feed/update/${id}/`);
+  });
+});
+
+describe("linkedin PDF document", () => {
+  const urn = docs.linkedin.documentUpload.body.value.document;
+  const upload = docs.linkedin.documentUpload.body.value.uploadUrl;
+  const isStatus = (url: string) => url === `https://api.linkedin.com/rest/documents/${encodeURIComponent(urn)}`;
+  const status = (value: string) => Response.json({ ...docs.linkedin.document.body, status: value });
+  const fast = () => { vi.stubEnv("LINKEDIN_PUBLISH_POLL_DELAY_MS", "0"); vi.stubEnv("LINKEDIN_PUBLISH_POLL_ATTEMPTS", "3"); };
+  const stubDocs = (over: (url: string) => Response | undefined = () => undefined) => stubRest((url) =>
+    over(url) ?? (url.endsWith("/rest/documents?action=initializeUpload") ? Response.json(docs.linkedin.documentUpload.body)
+      : isStatus(url) ? status("AVAILABLE") : undefined));
+  const send = (request: Partial<Parameters<typeof linkedinProvider.publish>[0]["request"]> = {}, { page = false, kinds = ["document"] } = {}) =>
+    linkedinProvider.publish({
+      tokens, accountId: "li_1", channelMetadata: page ? { subKind: "organization" } : {},
+      request: { format: "document", caption: "hi", title: "Guide", media: kinds.map(() => ({ mediaId: "m" })), ...request },
+      mediaUrls: kinds.map((_, i) => `https://cdn.example/${i}.pdf`), mediaKinds: kinds,
+    });
+
+  it.each([[false, MEMBER], [true, "urn:li:organization:li_1"]])("uploads, waits and posts it (page: %s)", async (page, author) => {
+    const calls = stubDocs();
+    expect((await send({}, { page })).providerHandle).toBe(docs.linkedin.restPost.headers["x-restli-id"]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST https://api.linkedin.com/rest/documents?action=initializeUpload",
+      "GET https://cdn.example/0.pdf", `PUT ${upload}`,
+      `GET https://api.linkedin.com/rest/documents/${encodeURIComponent(urn)}`,
+      "POST https://api.linkedin.com/rest/posts",
+    ]);
+    expect(JSON.parse(calls[0]!.body)).toEqual({ initializeUploadRequest: { owner: author } });
+    expect(posts(calls)).toEqual([{ ...envelope(author, "hi"), content: { media: { id: urn, title: "Guide" } } }]);
+  });
+
+  it("reads a file larger than the image limit", async () => {
+    const size = 17 * 1024 * 1024;
+    const calls = stubDocs((url) => url.endsWith("0.pdf") ? new Response(new Uint8Array(size)) : undefined);
+    await send();
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it("refuses to send the file to a host outside LinkedIn", async () => {
+    const calls = stubDocs((url) => url.endsWith("initializeUpload") ? Response.json({ value: { document: urn, uploadUrl: "https://evil.example/u" } }) : undefined);
+    await expect(send()).rejects.toBeInstanceOf(PermanentError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("PROCESSING_FAILED is permanent and names the limits", async () => {
+    fast();
+    const calls = stubDocs((url) => isStatus(url) ? status("PROCESSING_FAILED") : undefined);
+    const error = await send().catch((e: unknown) => e) as Error;
+    expect(error).toBeInstanceOf(PermanentError);
+    expect(error.message).toBe("LinkedIn could not process this document. Check the file (a PDF up to 100 MB and 300 pages), then upload it again.");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it.each(["WAITING_UPLOAD", "PROCESSING"])("a status that stays %s is retried later, before any post", async (value) => {
+    fast();
+    const calls = stubDocs((url) => isStatus(url) ? status(value) : undefined);
+    const error = await send().catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.phase).toBe("pre_commit");
+    expect(error.message).toBe("LinkedIn is still processing the document");
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(3);
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it.each([400, 401, 403, 404])("publishes right away when reading the status answers %i", async (code) => {
+    fast();
+    const calls = stubDocs((url) => isStatus(url) ? Response.json({ message: "forbidden" }, { status: code }) : undefined);
+    await send();
+    expect(calls.filter((c) => isStatus(c.url))).toHaveLength(1);
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it.each([
+    ["two files", {}, ["document", "document"], /allows <= 1 media/],
+    ["no file", {}, [], /needs >= 1 media/],
+    ["an image", {}, ["image"], /supports document media only/],
+    ["no title", { title: undefined }, ["document"], /title is required/],
+    ["a long text", { caption: "a".repeat(3001) }, ["document"], /caption exceeds 3000 chars/],
+  ])("refuses %s before calling LinkedIn", async (_name, request, kinds, message) => {
+    const calls = stubDocs();
+    await expect(send(request, { kinds })).rejects.toThrow(message);
+    expect(calls).toHaveLength(0);
   });
 });

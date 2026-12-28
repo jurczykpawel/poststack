@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { xProvider } from "./x";
 import { isProvider } from "./index";
-import { TokenInvalidError } from "./errors";
+import { PaymentRequiredError, PermissionError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -52,6 +52,36 @@ describe("x provider", () => {
   it("healthCheck rejects a non-string account id [PSA55]", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: { id: { nested: true } } }), { status: 200 })));
     await expect(xProvider.healthCheck(tokens)).rejects.toThrow(); // not coerced into accountId
+  });
+
+  it("comments on a post with one reply to it", async () => {
+    const fetch = vi.fn(async () => Response.json(docs.x.createReply.body, { status: docs.x.createReply.status }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await xProvider.commentOnPost!(tokens, "1445880548472328192", "Link in the comments"))
+      .toEqual({ platformMessageId: docs.x.createReply.body.data.id });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.twitter.com/2/tweets");
+    expect(request.method).toBe("POST");
+    expect(JSON.parse(String(request.body))).toEqual({ text: "Link in the comments", reply: { in_reply_to_tweet_id: "1445880548472328192" } });
+  });
+
+  it.each([[429, RateLimitedError], [401, TokenInvalidError], [402, PaymentRequiredError], [403, PermissionError]])(
+    "keeps the refusal of a comment answered %i with a null body", async (status, kind) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status })));
+      await expect(xProvider.commentOnPost!(tokens, "1", "hi")).rejects.toBeInstanceOf(kind);
+    });
+
+  it.each([["{}", 201], ["null", 201], ["null", 503]])("leaves a post answered %s with %i unconfirmed", async (body, status) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
+    const error = await xProvider.publish({ tokens, accountId: "u1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransientError);
+    expect((error as TransientError).phase).toBe("commit_uncertain");
+  });
+
+  it("keeps the refusal of a post answered with a null body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 401 })));
+    await expect(xProvider.publish({ tokens, accountId: "u1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] })).rejects.toBeInstanceOf(TokenInvalidError);
   });
 
   it("publish a text post returns the tweet id", async () => {

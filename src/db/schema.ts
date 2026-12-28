@@ -279,7 +279,7 @@ export const channels = pgTable("channels", {
 	// FIRSTCOMMENT1: default "first comment" auto-posted under every post published to this channel
 	// (link-in-first-comment / CTA / hashtags). NULL/empty = off. A per-post `firstComment` on the
 	// PublishRequest overrides it. Only used on publishable platforms whose provider implements
-	// commentOnPost (facebook / instagram / youtube).
+	// commentOnPost (facebook / instagram / youtube / x).
 	default_first_comment: text("default_first_comment"),
 	default_auto_story: boolean("default_auto_story").default(false).notNull(),
 	default_auto_story_mode: autoStoryMode("default_auto_story_mode").default("card").notNull(),
@@ -1385,7 +1385,8 @@ export const media = pgTable("media", {
 	checksum: text("checksum").notNull(), // sha256 hex — content address (dedup key, per workspace)
 	storage_key: text("storage_key").notNull(),
 	url: text("url").notNull(),
-	kind: text("kind").notNull(), // 'video' | 'image'
+	kind: text("kind").notNull(), // 'video' | 'image' | 'document'
+	file_name: text("file_name"),
 	mime: text("mime"),
 	size: bigint("size", { mode: "number" }),
 	width: integer("width"),

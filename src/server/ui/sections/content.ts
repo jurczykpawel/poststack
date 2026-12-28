@@ -7,6 +7,8 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
 import { inArray, and, eq, sql, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { documentName } from "@/lib/media/service";
+import { documentChip } from "../components/document-chip";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
 import { isPending } from "./queue-data";
@@ -35,7 +37,7 @@ const NOT_EDITABLE = "Publishing has already started for this post, so the descr
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Editorial content type → media glyph. Moving-media keywords get the video icon; everything else the image icon.
-const typeIcon = (t: string | null): IconName => (t && /vid|reel|clip|story|short/i.test(t) ? "video" : "image");
+const typeIcon = (t: string | null): IconName => (t === "document" ? "file" : t && /vid|reel|clip|story|short/i.test(t) ? "video" : "image");
 
 async function auth(c: Context): Promise<AuthContext | null> {
   return authenticateDashboard(c.req.raw).catch(() => null);
@@ -205,6 +207,7 @@ interface PostView {
   channelLabel?: string;
   reason?: string;
   card?: PostCardData;
+  documentName?: string;
 }
 
 async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & { channelRemoved?: boolean })[]> {
@@ -220,7 +223,7 @@ async function withDeliveryStatus<T extends { status: string; delivery_id: strin
   });
 }
 
-async function resolvePosts(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
+async function resolveTargets(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
   const brandKey = profile?.trim();
   return Promise.all(
     (await withDeliveryStatus(ws, posts)).map(async (post) => {
@@ -230,6 +233,13 @@ async function resolvePosts(ws: string, profile: string | null, posts: PostRow[]
       return ch ? { post, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
     }),
   );
+}
+
+async function resolvePosts(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
+  return Promise.all((await resolveTargets(ws, profile, posts)).map(async (view) => {
+    const url = view.post.video_url ?? view.post.media_url;
+    return url ? { ...view, documentName: await documentName(url, ws) } : view;
+  }));
 }
 
 function copyRow(label: string, value: string | null, copyLabel: string): Html {
@@ -291,6 +301,7 @@ function postCard(contentId: string, v: PostView, notice?: Html): Html {
     <div class="post-card-fields">
       ${copyRow("Hashtags", post.hashtags, "Copy")}
       ${copyRow("Cover", post.cover_url, "Copy cover")}
+      ${v.documentName ? documentChip(v.documentName) : ""}
       ${copyRow("Media", post.video_url ?? post.media_url, "Copy media")}
       ${mediaCount > 1 ? html`<div class="card-field" data-media-count><span class="card-field-k">Media</span><span class="panel-count">${mediaCount}</span></div>` : ""}
     </div>

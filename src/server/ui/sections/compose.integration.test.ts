@@ -181,6 +181,21 @@ describe("unified Compose section", () => {
     expect(ps.every((p) => p.video_url === "https://cdn/reel.mp4")).toBe(true);
   });
 
+  it("POST with a library video as the cover shows the reason and saves nothing", async () => {
+    if (!TEST_DB) return;
+    const { media } = await import("@/db/schema");
+    const url = "https://cdn.example.test/not-a-picture";
+    await db.insert(media).values({ workspace_id: workspaceId, checksum: `cv${Math.random()}`, storage_key: "k", url, kind: "video" });
+    const res = await app.request("/compose", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title: "Bad cover", contentType: "reel", mediaUrl: "https://cdn/reel.mp4", coverUrl: url, posts: [{ platform: "instagram" }] }) }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain("cover must be an image");
+    expect(await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Bad cover")) })).toBeUndefined();
+  });
+
   it("renders the per-platform Automation section (first comment, auto-story, auto-reply)", async () => {
     if (!TEST_DB) return;
     const out = await (await app.request("/compose", { headers: { cookie } })).text();
@@ -190,6 +205,22 @@ describe("unified Compose section", () => {
     expect(out).toContain("Comment → DM");
     expect(out).toContain("Public reply under the comment");
     expect(out).toContain("Public reply text");
+  });
+
+  it("offers a first comment where the platform can take one, with the X limit and cost note", async () => {
+    if (!TEST_DB) return;
+    await db.insert(brands).values({ workspace_id: workspaceId, key: "fcx", name: "FCX" });
+    await db.insert(channels).values([
+      { workspace_id: workspaceId, platform: "twitter", platform_id: "x1", display_name: "X1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "x1", status: "active" },
+      { workspace_id: workspaceId, platform: "threads", platform_id: "th1", display_name: "TH1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "th1", status: "active" },
+      { workspace_id: workspaceId, platform: "linkedin", platform_id: "li1", display_name: "LI1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "li1", status: "active" },
+    ]);
+    const out = await (await app.request("/compose", { headers: { cookie } })).text();
+    const data = JSON.parse(out.match(/<script id="ps-compose-data" type="application\/json">([\s\S]*?)<\/script>/)![1]);
+    const comment = Object.fromEntries(data.fcx.platforms.map((p: { platform: string; comment: unknown }) => [p.platform, p.comment]));
+    expect(comment.x).toEqual({ max: 280, note: "X charges the app owner for every comment, and more when it contains a link." });
+    expect(comment.threads).toMatchObject({ max: 500 });
+    expect(comment.linkedin).toBeNull();
   });
 
   it("POST persists per-post automation (first_comment, auto_story, auto_reply) onto the posts", async () => {
@@ -436,7 +467,7 @@ it("visually distinguishes unavailable TikTok interactions", () => {
   expect(css).toContain(".tiktok-panel .compose-toggle:has(input:disabled)");
 });
 
-interface ComposeState {
+interface ComposeState { addMedia(url: string, kind?: string, name?: string): void; docName(url: string): string; previewImg(): string;
   extraMedia: string[]; mediaKinds: Record<string, string>;
   allMedia(): string[]; moveMedia(index: number, step: number): void;
   mediaImage(url: string): boolean; mediaVideo(url: string): boolean;
@@ -635,7 +666,12 @@ it("blocks publishing text that is too long for a selected channel, and names th
     expect(c.blockers()).toEqual(["Shorten the text for Discord to 2000 characters"]);
     c.publishMode = "draft";
     expect(c.blockers()).toEqual([]);
-    c.publishMode = "now"; c.sel.discord.override = "short";
+    c.publishMode = "now"; c.baseDescription = "x".repeat(1999) + "🎉"; // Discord counts an emoji once
+    expect(c.capCount()).toEqual({ n: 2000, lim: 2000, over: false });
+    expect(c.blockers()).toEqual([]);
+    c.baseDescription = "x".repeat(2000) + "🎉";
+    expect(c.blockers()).toEqual(["Shorten the text for Discord to 2000 characters"]);
+    c.sel.discord.override = "short";
     expect(c.blockers()).toEqual([]);
     c.sel.discord.on = false; c.baseDescription = "x".repeat(2201);
     expect(c.blockers()).toEqual(["Shorten the text for Instagram to 2200 characters"]);
@@ -880,4 +916,66 @@ it.skipIf(!TEST_DB)("sends LinkedIn and Instagram the whole photo list and keeps
     expect(await refused.text()).toContain(message);
   }
   expect(await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Refused photos")) })).toBeUndefined();
+});
+
+describe("Compose with a PDF document", () => {
+  const url = "https://cdn.example.test/0f3a.pdf";
+  const channelId = { id: "" };
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    const [li] = await db.insert(channels).values({ workspace_id: workspaceId, brand_key: "techskills.academy", platform: "linkedin", platform_id: "li-doc", display_name: "Me", status: "active", webhook_secret: "w5", token_encrypted: encryptTokens({ access_token: "t" }) }).returning();
+    channelId.id = li!.id;
+    await db.insert(media).values({ workspace_id: workspaceId, checksum: "pdf-doc", storage_key: "k.pdf", url, kind: "document", mime: "application/pdf", file_name: 'Plan <2027>.pdf', status: "ready" });
+  });
+  afterAll(async () => { if (channelId.id) await db.delete(channels).where(eq(channels.id, channelId.id)); });
+
+  const submit = (fields: object) => app.request("/compose", { method: "POST", headers: { cookie }, body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title: "PDF guide", mediaUrl: url, posts: [{ platform: "linkedin" }], ...fields }) }) });
+
+  it.each([
+    [{ contentType: "image" }, "This is a PDF. Set contentType to &quot;document&quot;."],
+    [{ contentType: "video", posts: [{ platform: "instagram" }] }, "A PDF works only on LinkedIn."],
+  ])("stops %o before anything is created", async (fields, message) => {
+    if (!TEST_DB) return;
+    const before = (await db.query.content.findMany({ where: eq(content.workspace_id, workspaceId) })).length;
+    const res = await submit(fields);
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(message);
+    expect(await db.query.content.findMany({ where: eq(content.workspace_id, workspaceId) })).toHaveLength(before);
+  });
+
+  it("saves a document and shows its name, escaped, on the content card", async () => {
+    if (!TEST_DB) return;
+    const res = await submit({ contentType: "document" });
+    expect(res.status).toBe(303);
+    const out = await (await app.request(res.headers.get("location")!, { headers: { cookie } })).text();
+    expect(out).toContain("data-document");
+    expect(out).toContain("Plan &lt;2027&gt;.pdf");
+  });
+
+  it("chooses the document type, suggests the title and blocks other platforms", async () => {
+    if (!TEST_DB) return;
+    const c = await composeState();
+    c.brand = "techskills.academy"; c.onBrandChange();
+    for (const key of Object.keys(c.sel)) c.sel[key].on = key === "linkedin";
+    c.addMedia(url, "document", "Quarterly plan.pdf");
+    expect([c.type, c.title, c.docName(url), c.previewImg()]).toEqual(["document", "Quarterly plan", "Quarterly plan.pdf", ""]);
+    expect(c.blockers()).toEqual([]);
+    expect(c.buildPayload()).toMatchObject({ contentType: "document", mediaUrl: url, coverUrl: undefined });
+    c.sel.instagram.on = true;
+    expect(c.blockers()).toContain("A PDF works only on LinkedIn. Turn off Instagram");
+    c.sel.instagram.on = false; c.type = "image";
+    expect(c.blockers()).toEqual(["Set the content type to Document (PDF)"]);
+    c.type = "document"; c.mediaUrl = "https://cdn.example.test/a.png";
+    expect(c.blockers()).toEqual(["A document post takes one PDF file"]);
+    c.mediaUrl = url; c.extraMedia = ["https://cdn.example.test/b.pdf"];
+    expect(c.blockers()).toContain("A document post takes exactly one PDF");
+    expect(c.docName("https://cdn.example.test/b.pdf")).toBe("PDF document");
+  });
+
+  it("keeps a typed title", async () => {
+    if (!TEST_DB) return;
+    const c = await composeState();
+    c.title = "Mine"; c.addMedia(url, "document", "Other.pdf");
+    expect(c.title).toBe("Mine");
+  });
 });

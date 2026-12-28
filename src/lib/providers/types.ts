@@ -5,6 +5,7 @@
 
 import type { Platform, AutoStoryMode } from "@/db/schema";
 import type { InsightsConnector } from "@/lib/insights/types";
+import type { MediaKind } from "@/lib/media/kinds";
 
 /** Publish-side token shape. The engine decrypts the channel token into this before calling publish. */
 export interface TokenSet {
@@ -26,7 +27,7 @@ export type MediaIngestion = "pull_url" | "resumable_upload" | "chunked_upload";
 
 export interface FormatCapability {
   format: string;
-  media: { min: number; max: number; kinds: ("video" | "image")[] };
+  media: { min: number; max: number; kinds: MediaKind[] };
   video?: { maxDurationSec?: number; aspectRatios?: string[]; orientation?: "square_or_vertical"; maxSizeMB?: number };
   image?: { maxSizeMB?: number; aspectRatios?: string[] };
   caption?: { maxLength: number; required: boolean };
@@ -151,6 +152,15 @@ export interface Provider {
     mediaKind?: "image" | "video";
     channelMetadata?: Record<string, unknown>;
   }): Promise<PublishHandle>;
+  /** Optional: one comment on an own published post. Throws provider errors; a `commit_uncertain`
+   *  TransientError means it may have been posted, so it is not sent again. */
+  commentOnPost?(tokens: TokenSet, postId: string, message: string): Promise<{ platformMessageId: string }>;
+  /** Optional: what the operator should know before using `commentOnPost`. */
+  commentNotice?: string;
+  /** Optional: an opt-in OAuth scope `commentOnPost` needs; asked for only when the operator chooses. */
+  commentScope?: string;
+  /** Optional: the scopes the token was granted; undefined = could not be read. */
+  inspectScopes?(tokens: TokenSet): Promise<string[] | undefined>;
   publishStatus?(tokens: TokenSet, handle: PublishHandle, saveHandle?: (handle: string) => Promise<void>): Promise<PublishStatus>;
   /** Optional crash-recovery: did a prior attempt land? Engine prefers it; absence -> unknown. */
   reconcile?(tokens: TokenSet, handle: PublishHandle): Promise<"sent" | "not_sent" | "unknown">;

@@ -9,11 +9,13 @@ import { icon } from "../components/icons";
 import { platformGlyph } from "../components/platform";
 import { postPreview } from "../components/post-preview";
 import { deliveryPostCard } from "@/lib/posts/preview";
+import { firstCommentEligibility } from "@/lib/deliveries/first-comment";
+import type { PublishRequest } from "@/lib/providers/types";
 import { rescheduleForm } from "../components/reschedule";
 import { statusBadge } from "../components/status";
 import { urlLink } from "../components/url";
 import {
-  QUEUE_SECTIONS, channelOptions, getQueueItem, isPending, isQueueSection, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
+  QUEUE_SECTIONS, channelOptions, getQueueItem, isPending, isQueueSection, linkedPostCount, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
   type QueueFilters, type QueueRow, type QueueSection,
 } from "./queue-data";
 
@@ -50,21 +52,32 @@ function dayName(day: string, tz: string): { long: string; short: string } {
 // Every action sits inside the list's htmx scope; only the address must stay where it is.
 const STAY = raw('hx-push-url="false"');
 
-function actionForm(id: string, verb: string, label: string, opts: { confirm?: string; className: string }): Html {
+function actionForm(id: string, verb: string, label: string, opts: { confirm?: string; className: string; fields?: Html }): Html {
   const act = `/queue/${id}/${verb}`;
-  return html`<form class="q-form" method="post" action="${act}" hx-post="${act}" ${STAY} hx-disabled-elt="find button"${opts.confirm ? html` hx-confirm="${opts.confirm}" data-confirm-label="${label}"` : ""}><button class="${opts.className}" type="submit">${label}</button></form>`;
+  return html`<form class="q-form" method="post" action="${act}" hx-post="${act}" ${STAY} hx-disabled-elt="find button"${opts.confirm ? html` hx-confirm="${opts.confirm}" data-confirm-label="${label}"` : ""}>${opts.fields ?? ""}<button class="${opts.className}" type="submit">${label}</button></form>`;
 }
 
 const PUBLISH_CONFIRM = "Publish this post now?";
 const RETRY_CONFIRM = "Retry publishing this post now?";
 const CANCEL_CONFIRM = "Cancel this post? It will not be published.";
+export const retryConfirm = (status: string) => status === "unknown"
+  ? "This post may already be published. Check the platform first. Retrying can publish it a second time."
+  : RETRY_CONFIRM;
+/** What the viewer sees when pressing Retry; the server refuses it once the post has moved on. */
+export const retrySeen = (p: { status: string; attempts: number }) =>
+  html`<input type="hidden" name="seenStatus" value="${p.status}"><input type="hidden" name="seenAttempts" value="${p.attempts}">`;
+export const deleteConfirm = (linkedPosts: number) =>
+  `${linkedPosts > 1 ? `Delete the ${linkedPosts} posts that share this publication` : "Delete this post"} from PostStack? It may still be published on the platform. Deleting it here does not remove it there.`;
 
 /** One visible action and a menu; everything else lives in the post's panel. */
 function rowActions(r: QueueRow, st: ListState): Html | string {
   const open = listHref(PATH, st, { open: r.id });
   if (r.status === "failed" || r.status === "unknown") {
-    const retry = r.status === "failed" && !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-secondary btn-sm" }) : "";
-    return html`<span class="q-act">${retry}${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" })}</span>`;
+    const retry = !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: retryConfirm(r.status), className: "btn btn-secondary btn-sm", fields: retrySeen(r) }) : "";
+    const drop = r.status === "unknown"
+      ? actionForm(r.id, "delete", "Delete post", { confirm: deleteConfirm(r.linkedPosts), className: "btn btn-ghost btn-sm" })
+      : actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" });
+    return html`<span class="q-act">${retry}${drop}</span>`;
   }
   if (!isPending(r.status)) return "";
   const review = r.tiktokConfirmation === "required";
@@ -160,6 +173,8 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
   const { post, channel, channelName } = item;
   const payload = post.payload as { caption?: string; title?: string; media?: unknown[] } | null;
   const [linked, card] = await Promise.all([linkedPostText(workspaceId, post.id), post.status === "sent" ? deliveryPostCard(workspaceId, post.id) : undefined]);
+  const noComment = post.status === "sent"
+    && (await firstCommentEligibility(channel, post.payload as PublishRequest)).reason === "post_id_unknown";
   const mediaCount = Array.isArray(payload?.media) ? payload.media.length : 0;
   const review = post.tiktok_confirmation === "required";
   const editable = isPending(post.status) && !review && !channel.deleted_at;
@@ -173,6 +188,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
       body: html`<p class="q-panel-status">${statusBadge(post.status)} <span class="q-fmt">${post.format}</span></p>
         ${mediaCount > 1 ? html`<p class="q-panel-status" data-media-count>Media <span class="panel-count">${mediaCount}</span></p>` : ""}
         ${post.last_error ? html`<p class="dl-problem q-panel-error">${post.last_error}</p>` : ""}
+        ${noComment ? html`<p class="muted q-hint-line">First comment not posted: Threads did not return the ID of this post.</p>` : ""}
         ${editable
           ? html`<form class="q-edit" method="post" action="${act}/text" hx-post="${act}/text" ${STAY} hx-disabled-elt="find button">
               <label class="dl-label" for="q-text">Text</label>
@@ -190,8 +206,9 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
           ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
-          ${post.status === "failed" && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
-          ${isPending(post.status) || post.status === "failed" || post.status === "unknown" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
+          ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm", fields: retrySeen(post) }) : ""}
+          ${post.status === "unknown" ? actionForm(post.id, "delete", "Delete post", { confirm: deleteConfirm(await linkedPostCount(workspaceId, post.id)), className: "btn btn-danger btn-sm" }) : ""}
+          ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>
         <details class="q-tech"><summary class="muted">Technical details</summary><pre class="dl-json">${shown}</pre><a class="btn btn-ghost btn-sm" href="${act}">Full post page</a></details>`,
     },

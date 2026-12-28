@@ -8,12 +8,14 @@ import { can, missingPublishScopes } from "@/lib/channels/capabilities";
 import { validate } from "@/lib/providers/validate";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getMedia, lockDeliveryMedia } from "@/lib/media/service";
+import { documentProblem } from "@/lib/media/kinds";
 import { addJobTx } from "@/lib/queue/client";
 
 import { youtubeFormat } from "@/lib/providers/youtube-format";
 import { PermanentError } from "@/lib/providers/errors";
 import { assertTikTokPhotoUrls, isTikTokPhotoFormat, TIKTOK_PHOTO_DOMAIN_MSG } from "@/lib/providers/tiktok";
 import { parseScheduledAt } from "./schedule";
+import { assertFirstCommentFits } from "./first-comment";
 
 export type DeliveryRow = typeof deliveries.$inferSelect;
 
@@ -30,8 +32,12 @@ export type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Validate registry media against the destination before a delivery is queued or edited. */
 export async function validateDeliveryRequest(request: PublishRequest, workspaceId: string, platform: string, waitForMedia = false, channel?: { video_carousel?: string }) {
+  // Said first, so another platform gets this instead of "unsupported format".
+  const misplaced = documentProblem(platform, request.format, []);
+  if (misplaced) throw new ApiError("invalid_request", misplaced, 422);
   const v = validate(getProviderForPlatform(platform), request, { platform });
   if (!v.ok) throw new ApiError("invalid_request", v.errors.join("; "), 422);
+  await assertFirstCommentFits(platform, request.firstComment);
 
   const assets = [];
   const allowIngesting = waitForMedia && !(platform === "facebook" && request.format === "carousel");
@@ -43,6 +49,8 @@ export async function validateDeliveryRequest(request: PublishRequest, workspace
     }
     assets.push(exists);
   }
+  const problem = documentProblem(platform, request.format, assets.map(m => m.kind));
+  if (problem) throw new ApiError("invalid_request", problem, 422);
   if (platform === "tiktok" && isTikTokPhotoFormat(request.format)) {
     const ready = assets.filter(m => m.status === "ready"); // ingesting rows have no URL yet; the provider re-checks before init
     if (ready.some(m => m.kind !== "image")) throw new ApiError("invalid_request", "TikTok photo posts accept images only", 422);
@@ -131,10 +139,14 @@ export async function getDelivery(id: string, workspaceId: string): Promise<Deli
   });
 }
 
-/** Cancels a delivery that is not being sent or finished; false when its status does not allow it. */
-export async function cancelPendingDelivery(id: string, workspaceId: string, tx: DbTx): Promise<boolean> {
+const POST_CHANGED = "This post has changed. Refresh the list and try again.";
+export const CHECK_PLATFORM_FIRST = "This post may already be published. Check the platform first, then retry it from the Queue or delete the post.";
+
+/** Cancels a delivery that is not being sent or finished; false when its status does not allow it.
+ *  An unconfirmed (`unknown`) one is withdrawn only while its post is being deleted. */
+export async function cancelPendingDelivery(id: string, workspaceId: string, tx: DbTx, deleting = false): Promise<boolean> {
   const rows = await tx.update(deliveries).set({ status: "canceled", updated_at: new Date() })
-    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", "unknown"])))
+    .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), inArray(deliveries.status, ["scheduled", "held", "failed", ...(deleting ? ["unknown" as const] : [])])))
     .returning({ id: deliveries.id });
   return rows.length > 0;
 }
@@ -143,9 +155,10 @@ export async function cancelDelivery(id: string, workspaceId: string): Promise<v
   await db.transaction(async (tx) => {
     await tx.select({ id: posts.id }).from(posts)
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id))).orderBy(posts.id).for("update");
-    const [existing] = await tx.select({ id: deliveries.id }).from(deliveries)
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
+    const [existing] = await tx.select({ status: deliveries.status }).from(deliveries)
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId))).for("update");
     if (!existing) throw new ApiError("not_found", "Delivery not found", 404);
+    if (existing.status === "unknown") throw new ApiError("conflict", CHECK_PLATFORM_FIRST, 409);
     if (!await cancelPendingDelivery(id, workspaceId, tx)) throw new ApiError("conflict", "Post is not cancelable", 409);
     await tx.update(posts).set({ status: "planned", delivery_id: null, updated_at: new Date() })
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id)));
@@ -192,15 +205,18 @@ export async function publishDeliveryNow(id: string, workspaceId: string): Promi
 }
 
 /**
- * Re-queue a failed post (failed -> scheduled, fire now). The `status='failed'` predicate is the
- * compare-and-swap idempotency guard; the read is a friendly early-exit. `jobKey: publish:<id>` dedupes.
+ * Re-queue a failed or unconfirmed post (-> scheduled, fire now). `seen` is what the viewer's Retry
+ * button was drawn with; without it only a failed post qualifies. The status and attempts predicate is
+ * the compare-and-swap guard; the read is a friendly early-exit. `jobKey: publish:<id>` dedupes.
  */
-export async function retryPost(id: string, workspaceId: string): Promise<DeliveryRow> {
+export async function retryPost(id: string, workspaceId: string, seen?: { status: string; attempts: number }): Promise<DeliveryRow> {
   const existing = await db.query.deliveries.findFirst({
     where: and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)),
   });
   if (!existing) throw new ApiError("not_found", "Post not found", 404);
-  if (existing.status !== "failed") {
+  const current = seen ? existing.status === seen.status && existing.attempts === seen.attempts : existing.status !== "unknown";
+  if (!current) throw new ApiError("conflict", POST_CHANGED, 409);
+  if (existing.status !== "failed" && existing.status !== "unknown") {
     throw new ApiError("conflict", "Post is not retryable", 409);
   }
   const now = new Date();
@@ -217,9 +233,9 @@ export async function retryPost(id: string, workspaceId: string): Promise<Delive
         scheduled_at: now,
         updated_at: now,
       })
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, "failed")))
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, existing.status), eq(deliveries.attempts, existing.attempts)))
       .returning();
-    if (!row) throw new ApiError("conflict", "Post is not retryable", 409);
+    if (!row) throw new ApiError("conflict", POST_CHANGED, 409);
     await addJobTx(tx, "publish", { postId: id }, { runAt: now, jobKey: `publish:${id}` });
     return row;
   });

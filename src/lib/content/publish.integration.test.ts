@@ -822,3 +822,63 @@ describe.skipIf(!TEST_DB)("publishPost: several photos in one post", () => {
     expect(await sentUrls(delivery.id)).toEqual(urls);
   });
 });
+
+describe("publishPost with a PDF document", () => {
+  async function document({ platform = "linkedin", contentType = "document", kind = "document", url = "https://cdn/guide.pdf", status = "ready" as "ready" | "ingesting" } = {}) {
+    const [channel] = await db.insert(schema.channels).values({
+      workspace_id: WS, platform: platform as "linkedin", platform_id: `acct-${Math.random()}`, connection_mode: "manual_token",
+      token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "wh",
+    }).returning();
+    if (url) await db.insert(schema.media).values({ workspace_id: WS, checksum: `c${Math.random()}`, storage_key: "k", url, kind, status });
+    const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "Guide", content_type: contentType || null }).returning();
+    const [post] = await db.insert(schema.posts).values({ workspace_id: WS, content_id: c!.id, platform, description: "hi", media_url: url || null, status: "planned" }).returning();
+    return publishPost({ postId: post!.id, channelId: channel!.id, when: "now" }, WS);
+  }
+
+  it.each(["document", ""])("queues a LinkedIn document delivery (content type '%s')", async (contentType) => {
+    if (!TEST_DB) return;
+    const { delivery } = await document({ contentType });
+    expect(delivery.format).toBe("document");
+    expect(delivery.payload).toMatchObject({ format: "document", title: "Guide", caption: "hi" });
+  });
+
+  it.each([
+    ["another platform", { platform: "facebook" }, "A PDF works only on LinkedIn."],
+    ["another platform without a set type", { platform: "telegram", contentType: "" }, "A PDF works only on LinkedIn."],
+    ["another content type", { contentType: "image" }, 'This is a PDF. Set contentType to "document".'],
+    ["an image as a document", { kind: "image", url: "https://cdn/a.png" }, "A document post takes one PDF file."],
+    ["a document without a file", { url: "" }, "Post has no media to publish"],
+  ])("stops %s", async (_name, options, message) => {
+    if (!TEST_DB) return;
+    await expect(document(options)).rejects.toMatchObject({ status: 422, message: expect.stringContaining(message) });
+    expect(await db.query.deliveries.findMany({ where: eq(schema.deliveries.workspace_id, WS) })).toHaveLength(0);
+  });
+});
+
+describe("publishPost: the cover must be a picture", () => {
+  const cover = async (kind: string, url: string) => db.insert(schema.media)
+    .values({ workspace_id: WS, checksum: `c${Math.random()}`, storage_key: "k", url, kind });
+
+  it.each(["document", "video"])("refuses a library %s as the cover", async (kind) => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://cdn/file" });
+    await cover(kind, "https://cdn/file");
+    await expect(publishPost({ ...ids, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422, message: expect.stringContaining("cover must be an image") });
+    expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
+  });
+
+  it("refuses the address a library PDF was imported from", async () => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://source/file" });
+    const [file] = await db.insert(schema.media).values({ workspace_id: WS, checksum: "imported", storage_key: "k", url: "https://cdn/imported", kind: "document" }).returning();
+    await db.insert(schema.media).values({ workspace_id: WS, checksum: "pending:1", storage_key: "", url: "", kind: "", source_url: "https://source/file", canonical_id: file!.id });
+    await expect(publishPost({ ...ids, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("takes a library picture as the cover", async () => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://cdn/file" });
+    await cover("image", "https://cdn/file");
+    expect((await publishPost({ ...ids, when: "now" }, WS, fakeRegister)).delivery.status).toBe("scheduled");
+  });
+});

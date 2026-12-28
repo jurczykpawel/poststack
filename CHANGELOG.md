@@ -9,6 +9,25 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- The automatic first comment (PRO) now works on Threads, as a reply to your post of up to 500 characters. If Threads publishes your post without returning its ID, the comment is skipped and the post says why. Connecting asks for the same permissions as before; **Allow comments on Threads** on the channel page adds `threads_manage_replies`, and reconnecting keeps it.
+- The automatic first comment (PRO) now works on X: it is posted as a reply to your post. X charges the app owner for each one, and more when it contains a link. An X comment longer than 280 characters is refused before publishing; a saved channel default that is too long leaves the post as it is and reports why the comment was not posted.
+- LinkedIn: publish a PDF as a scrollable document from your profile or Company Page. Choose the “Document (PDF)” type, pick a PDF from your library or computer and give it a title. PDFs up to 100 MB and 300 pages; the media library also accepts them through the API, with an optional file name.
+
+### Fixed
+- A post whose publication the platform did not confirm is published again only when you choose Retry: pausing and resuming its channel no longer sends it.
+- Retry pressed on a page that is out of date is refused with a message to refresh the list.
+- A video or PDF from the library can no longer be used as a cover (422).
+- An X post that X accepted without returning its ID is shown as unconfirmed instead of failed, so Retry warns about a possible duplicate.
+- Published LinkedIn posts now have a link to the live post, including posts published earlier.
+- A dropped connection while a picture or PDF is uploading to LinkedIn is now retried automatically instead of leaving the post unconfirmed.
+- A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.
+- A very long word no longer makes the content page scroll sideways.
+- A wrong Discord webhook address is now reported right under the field.
+- A Discord channel that needs reconnecting has a Reconnect button at the top, the setup steps explain how to create a webhook, and channels without an inbox no longer show AI reply settings.
+- An emoji now counts as one character toward Discord’s 2,000 character limit.
+- A published post whose picture was imported from a URL now shows that picture in its preview.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

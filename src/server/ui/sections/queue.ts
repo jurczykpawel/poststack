@@ -5,6 +5,8 @@ import { getCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import { retryPost, cancelDelivery, publishDeliveryNow, rescheduleDelivery, type DeliveryRow } from "@/lib/deliveries/service";
 import { getMedia, type MediaRow } from "@/lib/media/service";
+import { UNNAMED_DOCUMENT } from "@/lib/media/kinds";
+import { documentChip } from "../components/document-chip";
 import { ApiError } from "@/lib/api/response";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense } from "@/lib/license/gate";
@@ -16,9 +18,9 @@ import { icon } from "../components/icons";
 import { urlLink, safeHttpUrl } from "../components/url";
 import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader } from "../components/toast";
-import { editDeliveryText } from "@/lib/content/service";
-import { getQueueItem, isPending, resolveZone, type QueueItem } from "./queue-data";
-import { currentListUrl, renderQueue } from "./queue-list";
+import { deleteUnknownPublication, editDeliveryText } from "@/lib/content/service";
+import { getQueueItem, isPending, linkedPostCount, resolveZone, type QueueItem } from "./queue-data";
+import { currentListUrl, deleteConfirm, renderQueue, retryConfirm, retrySeen } from "./queue-list";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { outboundDeliveries } from "@/db/schema";
@@ -80,6 +82,7 @@ function mediaPreview(media: MediaRow): Html {
   const imgSrc = media.kind === "image" ? safeHttpUrl(media.url) : null;
   const thumb = imgSrc
     ? html`<img class="media-thumb" src="${imgSrc}" alt="" loading="lazy" />`
+    : media.kind === "document" ? documentChip(media.file_name ?? UNNAMED_DOCUMENT)
     : html`<div class="media-thumb media-thumb-video" aria-hidden="true">${icon("play", "ico", 18)}</div>`;
   return html`<div class="media-item">
     ${thumb}
@@ -104,21 +107,24 @@ function attemptTimeline(post: DeliveryRow): Html {
 
 const HX_HEAD = `hx-target="#post-detail-head" hx-swap="outerHTML"`;
 
-function detailActions(post: DeliveryRow, channelRemoved: boolean): Html {
+function detailActions(post: DeliveryRow, channelRemoved: boolean, linkedPosts: number): Html {
   const back = `/queue/${post.id}`;
-  const retry = post.status === "failed" && !channelRemoved
-    ? html`<form method="post" action="${back}/retry" hx-post="${back}/retry" ${raw(HX_HEAD)} hx-confirm="Retry publishing this post now?" data-confirm-label="Retry">${btn({ label: "Retry", variant: "primary", icon: "reconnect" })}</form>`
+  const retry = (post.status === "failed" || post.status === "unknown") && !channelRemoved
+    ? html`<form method="post" action="${back}/retry" hx-post="${back}/retry" ${raw(HX_HEAD)} hx-confirm="${retryConfirm(post.status)}" data-confirm-label="Retry">${retrySeen(post)}${btn({ label: "Retry", variant: "primary", icon: "reconnect" })}</form>`
     : "";
   const confirm = post.status === "held" && post.tiktok_confirmation === "required"
     ? html`<a class="btn btn-primary" href="${back}/confirm">Review TikTok settings</a>` : "";
-  const cancel = ["scheduled", "held", "failed", "unknown"].includes(post.status)
+  const remove = post.status === "unknown"
+    ? html`<form method="post" action="${back}/delete" hx-post="${back}/delete" ${raw(HX_HEAD)} hx-confirm="${deleteConfirm(linkedPosts)}" data-confirm-label="Delete post">${btn({ label: "Delete post", variant: "danger", icon: "close" })}</form>`
+    : "";
+  const cancel = ["scheduled", "held", "failed"].includes(post.status)
     ? html`<form method="post" action="${back}/cancel" hx-post="${back}/cancel" ${raw(HX_HEAD)} hx-confirm="Cancel this post? It will not be published." data-confirm-label="Cancel post">${btn({ label: "Cancel", variant: "danger", icon: "close" })}</form>`
     : "";
-  if (!retry && !cancel && !confirm) return html``;
-  return html`<div class="action-bar">${confirm}${retry}${cancel}${cancel && !confirm && !channelRemoved && isPending(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
+  if (!retry && !cancel && !confirm && !remove) return html``;
+  return html`<div class="action-bar">${confirm}${retry}${remove}${cancel}${cancel && !confirm && !channelRemoved && isPending(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
 }
 
-function postDetailHead(item: QueueItem): Html {
+async function postDetailHead(item: QueueItem): Promise<Html> {
   const { post, channel, channelName } = item;
   const edge = STATUS_TONE[post.status];
   return html`<section class="detail-head tone-edge-${edge}" id="post-detail-head">
@@ -133,7 +139,7 @@ function postDetailHead(item: QueueItem): Html {
         </div>
       </div>
     </div>
-    ${detailActions(post, !!channel.deleted_at)}
+    ${detailActions(post, !!channel.deleted_at, post.status === "unknown" ? await linkedPostCount(post.workspace_id, post.id) : 0)}
   </section>`;
 }
 
@@ -159,7 +165,7 @@ async function postDetailPage(c: Context): Promise<Response> {
   );
 
   const payloadJson = JSON.stringify(post.payload, null, 2);
-  const header = postDetailHead(item);
+  const header = await postDetailHead(item);
 
   const errorPanel = post.last_error
     ? html`<section class="panel panel-error">
@@ -238,7 +244,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
       if (c.req.header("HX-Target") === "post-detail-head") {
         if (!item) return c.text("not found", 404);
         if (!conflict && c.req.path.endsWith("/reschedule")) c.header("HX-Refresh", "true");
-        return c.html(postDetailHead(item), conflict ? 409 : 200);
+        return c.html(await postDetailHead(item), conflict ? 409 : 200);
       }
       if (!item && !conflict) return c.text("not found", 404);
       const tz = await resolveZone(getCookie(c, TZ_COOKIE));
@@ -255,6 +261,10 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
     const form = await c.req.parseBody();
     return editDeliveryText(id, ws, String(form.text ?? ""));
   }, () => "Text saved."));
-  r.post("/queue/:id/retry", guard, action((ws, id) => retryPost(id, ws), () => "Post re-queued"));
+  r.post("/queue/:id/retry", guard, action(async (ws, id, c) => {
+    const { seenStatus, seenAttempts } = await c.req.parseBody();
+    return retryPost(id, ws, seenStatus ? { status: String(seenStatus), attempts: Number(seenAttempts) } : undefined);
+  }, () => "Post re-queued"));
+  r.post("/queue/:id/delete", guard, action((ws, id) => deleteUnknownPublication(id, ws), () => "Post deleted from PostStack"));
   r.post("/queue/:id/cancel", guard, action((ws, id) => cancelDelivery(id, ws), () => "Post canceled"));
 }

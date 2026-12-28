@@ -77,6 +77,14 @@ export function parseRetryAfterMs(headers: Headers, now: number = Date.now()): n
   return DEFAULT_RATE_LIMIT_BACKOFF_MS;
 }
 
+/** The platform may have accepted the send, but its answer does not say so. */
+export class UnclearSendError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnclearSendError";
+  }
+}
+
 /**
  * Known terminal Meta messaging-policy subcodes — retrying cannot fix any of these, so the
  * delivery is dropped rather than ground through the retry budget to the dead-letter queue. Kept
@@ -258,6 +266,6 @@ export function deliveryErrorText(error: unknown): string {
 /** The request may have reached the platform, so repeating it could deliver the same thing twice. */
 export function isAmbiguousSendError(error: unknown): error is Error {
   if (!(error instanceof Error) || "beforeSend" in error) return false;
-  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  if (error instanceof UnclearSendError || error.name === "TimeoutError" || error.name === "AbortError") return true;
   return hasCode(error, BROKEN_OFF);
 }

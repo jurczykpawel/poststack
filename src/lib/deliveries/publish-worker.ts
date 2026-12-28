@@ -20,6 +20,7 @@ import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
 import type { PublishRequest } from "@/lib/providers/types";
 import { MediaIngestingError, resolveMediaDetails } from "./resolve-media";
+import { documentProblem } from "@/lib/media/kinds";
 import { redactSecrets, loggable, errorText, publicErrorText } from "@/lib/redact";
 import { disclosureForPlatform } from "@/lib/ai-disclosure/mapping";
 import { dispatchAlert } from "@/lib/notifications/alert";
@@ -208,7 +209,7 @@ async function withinDailyCap(channelId: string, perDay: number): Promise<boolea
  * failures so a first-comment hiccup never affects the published post.
  */
 async function enqueueFirstComment(
-  channel: { id: string; platform: Platform; default_first_comment: string | null },
+  channel: { id: string; platform: Platform; default_first_comment: string | null; metadata: unknown },
   request: PublishRequest,
   providerPostId: string,
   deliveryId: string,
@@ -225,7 +226,9 @@ async function enqueueFirstComment(
 
 async function completePublish(post: DeliveryRow, channel: typeof channels.$inferSelect, providerHandle: string, publicPostId?: string, providerUrl?: string) {
   const publishedUrl = httpUrl(providerUrl) ?? (publicPostId ? postUrlFor(channel.platform, publicPostId, channel.username) : null);
-  const request = post.payload as PublishRequest;
+  // Threads can confirm a publication without its post id; the handle is then only the container's.
+  const unknownId = channel.platform === "threads" && post.status === "processing" && !publicPostId ? { _postIdUnknown: true } : {};
+  const request = { ...(post.payload as PublishRequest), ...unknownId };
   const aiDisclosureSent = await buildAiDisclosureSent(post.id, post.workspace_id, request);
   const sentAt = new Date();
   const autoStory = (request.autoStory ?? channel.default_auto_story)
@@ -235,7 +238,7 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   const storyKey = `auto-story:${post.id}`;
   const changed = await db.transaction(async (tx) => {
     await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.workspace_id, post.workspace_id), eq(posts.delivery_id, post.id))).orderBy(posts.id).for("update");
-    const rows = await tx.update(deliveries).set({ status: "sent", sent_at: sentAt, provider_handle: providerHandle, payload: sql`(${deliveries.payload} - '_youtubeUploadSession') || ${JSON.stringify(publishedUrl ? { _publishedUrl: publishedUrl } : {})}::jsonb`, last_error: null, updated_at: new Date() })
+    const rows = await tx.update(deliveries).set({ status: "sent", sent_at: sentAt, provider_handle: providerHandle, payload: sql`(${deliveries.payload} - '_youtubeUploadSession') || ${JSON.stringify({ ...unknownId, ...(publishedUrl ? { _publishedUrl: publishedUrl } : {}) })}::jsonb`, last_error: null, updated_at: new Date() })
       .where(and(eq(deliveries.id, post.id), eq(deliveries.workspace_id, post.workspace_id), inArray(deliveries.status, ["sending", "processing"]))).returning({ id: deliveries.id });
     if (!rows.length) return false;
     await tx.update(posts).set({ status: "published", published_at: sentAt, platform_post_id: providerHandle, ...(publishedUrl ? { published_url: publishedUrl } : {}), updated_at: new Date(), ...(aiDisclosureSent ? { ai_disclosure_sent: aiDisclosureSent } : {}) })
@@ -256,7 +259,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
   const post = await db.query.deliveries.findFirst({ where: eq(deliveries.id, postId) });
   if (!post) return; // gone
   if (post.tiktok_confirmation === "required") return;
-  if (["sent", "failed", "canceled"].includes(post.status)) return; // terminal
+  if (["sent", "failed", "canceled", "unknown"].includes(post.status)) return; // terminal; only Retry moves an unconfirmed one
   const ws = post.workspace_id;
   const dueAt = new Date();
   if (post.status === "scheduled" && post.scheduled_at.getTime() > dueAt.getTime()) {
@@ -439,6 +442,9 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   let mediaKinds: string[];
   try {
     const media = await resolveMediaDetails(request.media, ws);
+    // A file still downloading when the post was scheduled had no kind to check then.
+    const problem = documentProblem(channel.platform, request.format, media.map(m => m.kind));
+    if (problem) throw new PermanentError(problem);
     if (channel.platform === "youtube") {
       request.format = youtubeFormat(request, media);
       await setStatus(postId, ws, "sending", { format: request.format, payload: request });

@@ -648,6 +648,8 @@ Storage credentials need multipart upload, abort, read, copy and delete operatio
 URLs must support HEAD and GET Range for chunked publishing. `PROVIDER_DOWNLOAD_MAX_BYTES` still
 sets a separate upload ceiling when configured. YouTube deliveries save their upload session for
 recovery; LinkedIn video uploads use the platform's multipart instructions and 500 MiB ceiling.
+LinkedIn PDF documents (`contentType: "document"`) take one PDF up to 100 MB and 300 pages with a
+title; the media library refuses a larger PDF. Other platforms do not take PDF files.
 
 Creator profile and Direct Post permissions are available at
 `GET /api/v1/channels/{channelId}/tiktok/creator-info` (`channels:read` scope) and the
@@ -664,6 +666,10 @@ The other publishing channels — **X, LinkedIn, Threads, YouTube, Facebook & In
 directly, subject to each platform's own developer-app setup and API access tier. LinkedIn can
 publish as your profile or as Company Pages you administer — see
 [DEPLOY → LinkedIn Company Pages](docs/DEPLOY.md#linkedin-company-pages).
+
+The automatic first comment (PRO) works on Facebook, Instagram, YouTube, X and Threads. On Threads it needs one more permission (see
+[DEPLOY → Comments on Threads](docs/DEPLOY.md#comments-on-threads)). On X it is a reply to
+your post of up to 280 characters; X charges the app owner for each one, and more when it has a link.
 
 A YouTube video is published as a Short when it is square or vertical and up to 3 minutes long.
 YouTube blocks Shorts over 1 minute worldwide if they have an active copyright claim.

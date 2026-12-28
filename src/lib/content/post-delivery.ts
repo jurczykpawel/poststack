@@ -14,7 +14,7 @@ export async function withPostDeliveries<T extends Pick<PostRow, "delivery_id">>
   const ids = rows.flatMap((row) => row.delivery_id ? [row.delivery_id] : []);
   const linked = ids.length ? await db.select({
     delivery: deliveries,
-    channel: { platform: channels.platform, default_first_comment: channels.default_first_comment },
+    channel: { platform: channels.platform, default_first_comment: channels.default_first_comment, metadata: channels.metadata },
   }).from(deliveries).innerJoin(channels, and(
     eq(deliveries.channel_id, channels.id), eq(channels.workspace_id, workspaceId),
   )).where(and(eq(deliveries.workspace_id, workspaceId), inArray(deliveries.id, ids))) : [];

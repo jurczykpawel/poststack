@@ -648,3 +648,38 @@ describe("DELETE /api/v1/media/:id", () => {
     }
   });
 });
+
+describe("PDF upload and file names", () => {
+  const pdf = (text: string) => new TextEncoder().encode(`%PDF-1.7\n${text}`);
+  const upload = async (body: Uint8Array, query = "", type = "application/pdf") => {
+    const res = await app.request(`/api/v1/media${query}`, { method: "POST", headers: { authorization: `Bearer ${RAW_KEY}`, "content-type": type }, body: new Uint8Array(body) });
+    return { status: res.status, data: ((await res.json()) as { data: Record<string, unknown> | null }).data };
+  };
+
+  it("stores a PDF as a document with its cleaned name, and the first name stays", async () => {
+    if (!TEST_DB) return;
+    const first = await upload(pdf("a"), `?fileName=${encodeURIComponent("../Plan 2027.pdf")}`);
+    expect(first).toMatchObject({ status: 201, data: { kind: "document", mime: "application/pdf", fileName: "Plan 2027.pdf" } });
+    expect(first.data!.url).toMatch(/\.pdf$/);
+    expect((await upload(pdf("a"), "?fileName=other.pdf")).data).toMatchObject({ id: first.data!.id, fileName: "Plan 2027.pdf" });
+    const list = await app.request("/api/v1/media", { headers: { authorization: `Bearer ${RAW_KEY}` } });
+    expect(((await list.json()) as { data: unknown[] }).data).toContainEqual({ id: first.data!.id, url: first.data!.url, kind: "document", fileName: "Plan 2027.pdf" });
+  });
+
+  it("refuses a file that only claims to be a PDF", async () => {
+    if (!TEST_DB) return;
+    expect((await upload(new TextEncoder().encode("hello"))).status).toBe(400);
+  });
+
+  it.each([
+    [undefined, "My guide.pdf"],
+    ["Named by client.pdf", "Named by client.pdf"],
+  ])("names a URL import (fileName %s)", async (fileName, expected) => {
+    if (!TEST_DB) return;
+    const res = await app.request("/api/v1/media", { method: "POST", headers: { authorization: `Bearer ${RAW_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ url: `https://cdn.example.com/${fileName ? "x" : "y"}/My%20guide.pdf?sig=1`, ...(fileName ? { fileName } : {}) }) });
+    expect(res.status).toBe(202);
+    const { data } = (await res.json()) as { data: { id: string } };
+    expect(await db.query.media.findFirst({ where: eq(schema.media.id, data.id) })).toMatchObject({ file_name: expected });
+  });
+});

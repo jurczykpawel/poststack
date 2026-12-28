@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { channels, media, deliveries, posts, postPreviews, outboundDeliveries } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
@@ -8,9 +9,10 @@ import { safeFetch, SsrfError } from "./ssrf";
 import { casKey, SHA256_HEX } from "./cas";
 import { ingestStage, ingestStream } from "./ingest-stream";
 import { withIngestSlot } from "./ingest-limit";
+import { cleanFileName, fileNameFromUrl, PDF_RE, UNNAMED_DOCUMENT, type MediaKind } from "./kinds";
 
 export interface ProbeResult {
-  kind: "video" | "image";
+  kind: MediaKind;
   mime?: string;
   width?: number;
   height?: number;
@@ -40,6 +42,7 @@ export interface RegisterByUrlDeps {
   probe: Prober;
   resolve?: (host: string) => Promise<string[]>;
   handleId?: string;
+  fileName?: string | null;
 }
 
 /**
@@ -76,7 +79,7 @@ export async function registerByUrl(
           height: existing.height ?? undefined, durationSec: existing.duration_sec ?? undefined }
         : await ingestStage("probe", () => deps.probe(prefix, headerMime, file));
       return ingestStage("upload", () => registerKnownMedia(
-        { ...probe, checksum, size, mime: probe.mime ?? headerMime },
+        { ...probe, checksum, size, mime: probe.mime ?? headerMime, fileName: deps.fileName ?? fileNameFromUrl(url) },
         { storage: deps.storage, temporary, handleId: deps.handleId }, workspaceId,
       ));
     });
@@ -94,6 +97,13 @@ export async function getMedia(id: string, workspaceId: string): Promise<MediaRo
   return canonical ? { ...canonical, id: row.id, created_at: row.created_at, source_url: row.source_url, canonical_id: row.canonical_id } : row;
 }
 
+/** The name to show when this media address is a PDF document, else undefined. */
+export async function documentName(url: string, workspaceId: string): Promise<string | undefined> {
+  const row = await db.query.media.findFirst({ where: and(eq(media.workspace_id, workspaceId), or(eq(media.url, url), eq(media.source_url, url))), columns: { id: true } });
+  const asset = row && await getMedia(row.id, workspaceId);
+  if (asset?.kind === "document" || (!asset?.kind && PDF_RE.test(url))) return asset?.file_name ?? UNNAMED_DOCUMENT;
+}
+
 // ---------------------------------------------------------------------------
 // registerKnownMedia — link a content-addressed object by reference (no re-upload)
 // ---------------------------------------------------------------------------
@@ -101,11 +111,13 @@ export async function getMedia(id: string, workspaceId: string): Promise<MediaRo
 export interface KnownMedia {
   checksum: string;
   mime?: string;
-  kind: "video" | "image";
+  kind: MediaKind;
   size?: number;
   width?: number;
   height?: number;
   durationSec?: number;
+  /** Kept from the first registration of these bytes. */
+  fileName?: string | null;
 }
 
 export interface RegisterKnownDeps {
@@ -169,6 +181,7 @@ export async function registerKnownMedia(
         width: m.width ?? null,
         height: m.height ?? null,
         duration_sec: m.durationSec ?? null,
+        file_name: cleanFileName(m.fileName),
         status: "ready",
       }).onConflictDoNothing({ target: [media.workspace_id, media.checksum] }).returning();
       row = inserted ?? (await tx.query.media.findFirst({ where: byChecksum }))!;
@@ -189,11 +202,23 @@ export async function registerKnownMedia(
   throw new ApiError("conflict", "Media changed during registration. Retry the upload.", 409);
 }
 
+const canonicalMedia = alias(media, "canonical");
+
+/** Library rows behind a cover address, also the one a file was imported from; a library file that is
+ *  not a picture is refused. An unknown address or a file still downloading (no kind yet) is accepted. */
+export async function assertImageCover(tx: MediaTx | typeof db, workspaceId: string, coverUrl: unknown) {
+  if (typeof coverUrl !== "string" || !coverUrl) return [];
+  const rows = await tx.select({ id: media.id, own: media.kind, canonical: canonicalMedia.kind }).from(media)
+    .leftJoin(canonicalMedia, and(eq(canonicalMedia.id, media.canonical_id), eq(canonicalMedia.workspace_id, workspaceId)))
+    .where(and(eq(media.workspace_id, workspaceId), or(eq(media.url, coverUrl), eq(media.source_url, coverUrl))));
+  if (rows.some(row => (row.canonical || row.own || "image") !== "image")) throw new ApiError("invalid_request", "The cover must be an image. The library file at this cover URL is not one.", 422);
+  return rows;
+}
+
 // Keep the media rows stable until the delivery's media IDs have been written to its payload.
 export async function lockDeliveryMedia(tx: MediaTx, workspaceId: string, mediaIds: string[], coverUrl?: unknown) {
   const scope = eq(media.workspace_id, workspaceId);
-  const covers = typeof coverUrl === "string" && coverUrl ? await tx.select({ id: media.id }).from(media)
-    .where(and(scope, eq(media.url, coverUrl))) : [];
+  const covers = await assertImageCover(tx, workspaceId, coverUrl);
   const ids = [...new Set([...mediaIds.map(id => id.toLowerCase()), ...covers.map(row => row.id)])];
   if (!ids.length) return;
   const rows = await tx.select({ id: media.id }).from(media)
@@ -204,7 +229,7 @@ export async function lockDeliveryMedia(tx: MediaTx, workspaceId: string, mediaI
 }
 
 export function listReadyMedia(workspaceId: string) {
-  return db.query.media.findMany({ where: and(eq(media.workspace_id, workspaceId), eq(media.status, "ready"), isNull(media.canonical_id)), orderBy: [desc(media.created_at), desc(media.id)], limit: 100, columns: { id: true, url: true, kind: true } });
+  return db.query.media.findMany({ where: and(eq(media.workspace_id, workspaceId), eq(media.status, "ready"), isNull(media.canonical_id)), orderBy: [desc(media.created_at), desc(media.id)], limit: 100, columns: { id: true, url: true, kind: true, file_name: true } });
 }
 
 export async function deleteMedia(requestedId: string, deps: { storage: Storage }, workspaceId: string) {
@@ -274,7 +299,8 @@ export async function deleteMedia(requestedId: string, deps: { storage: Storage 
       });
       const statuses = new Set(blockers.rows.map(blocker => blocker.status));
       const message = [`Media is in use by ${names.join(", ")}.`];
-      if (["scheduled", "held", "failed", "unknown"].some(status => statuses.has(status))) message.push("Cancel the post to delete the file.");
+      if (["scheduled", "held", "failed"].some(status => statuses.has(status))) message.push("Cancel the post to delete the file.");
+      if (statuses.has("unknown")) message.push("Delete the post with an unconfirmed publication to delete the file.");
       if (statuses.has("sending") || statuses.has("processing")) message.push("Wait for publishing to finish before deleting the file.");
       if (statuses.has("sent")) message.push("Wait until one hour after publication and until any automatic Story has finished before deleting the file.");
       throw new ApiError("conflict", message.join(" "), 409);
