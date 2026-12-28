@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-28
+
 ### Added
 - The automatic first comment (PRO) now works on Threads, as a reply to your post of up to 500 characters. If Threads publishes your post without returning its ID, the comment is skipped and the post says why. Connecting asks for the same permissions as before; **Allow comments on Threads** on the channel page adds `threads_manage_replies`, and reconnecting keeps it.
 - The automatic first comment (PRO) now works on X: it is posted as a reply to your post. X charges the app owner for each one, and more when it contains a link. An X comment longer than 280 characters is refused before publishing; a saved channel default that is too long leaves the post as it is and reports why the comment was not posted.
