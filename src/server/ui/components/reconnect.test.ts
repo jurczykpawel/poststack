@@ -31,3 +31,12 @@ describe("LinkedIn Company Page reconnect", () => {
     expect(reconnectHref({ ...base, platform: "linkedin", metadata: null })).toBe("/api/oauth/connect/linkedin");
   });
 });
+
+describe("Threads reconnect", () => {
+  it("asks for comments again only when the channel has them", () => {
+    const threads = { ...base, platform: "threads" };
+    expect(reconnectHref({ ...threads, metadata: { granted_scopes: ["threads_basic", "threads_manage_replies"] } })).toBe("/api/oauth/connect/threads?comments=1");
+    expect(reconnectHref({ ...threads, metadata: { granted_scopes: ["threads_basic"] } })).toBe("/api/oauth/connect/threads");
+    expect(reconnectHref({ ...threads, metadata: null })).toBe("/api/oauth/connect/threads");
+  });
+});

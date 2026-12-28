@@ -1023,6 +1023,29 @@ describe("publish worker (AUD27)", () => {
     }
   });
 
+  it.each([
+    ["queues the Threads comment when the scopes were never read", {}, true, true],
+    ["queues the Threads comment when replies are granted", { granted_scopes: ["threads_manage_replies"] }, true, true],
+    ["skips the Threads comment without the permission", { granted_scopes: ["threads_basic"] }, true, false],
+    ["does not queue a Threads comment on a free instance", {}, false, false],
+  ])("%s", async (_name, metadata, pro, queued) => {
+    if (!TEST_DB) return;
+    const { channelId, postId } = await igScenario({ defaultFirstComment: "hi" });
+    await db.update(schema.channels).set({ platform: "threads", metadata }).where(eq(schema.channels.id, channelId));
+    const enqueue = await spyFirstCommentEnqueue();
+    const spy = vi.spyOn((await import("@/lib/providers/threads")).threadsProvider, "publish").mockResolvedValue({ providerHandle: "18000000000000001" });
+    try {
+      if (!pro) await (await import("@/lib/license/gate")).clearLicense();
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>) !== null).toBe(queued);
+    } finally {
+      spy.mockRestore();
+      enqueue.mockRestore();
+      if (!pro) await licenseInstance();
+    }
+  });
+
   it("publishes an X post whose saved default comment is too long, and leaves the comment to report it", async () => {
     if (!TEST_DB) return;
     const { channelId, postId } = await igScenario({ defaultFirstComment: "a".repeat(281) });

@@ -10,6 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Added
+- The automatic first comment (PRO) now works on Threads, as a reply to your post of up to 500 characters. Connecting asks for the same permissions as before; **Allow comments on Threads** on the channel page adds `threads_manage_replies`, and reconnecting keeps it.
 - The automatic first comment (PRO) now works on X: it is posted as a reply to your post. X charges the app owner for each one, and more when it contains a link. An X comment longer than 280 characters is refused before publishing; a saved channel default that is too long leaves the post as it is and reports why the comment was not posted.
 - LinkedIn: publish a PDF as a scrollable document from your profile or Company Page. Choose the “Document (PDF)” type, pick a PDF from your library or computer and give it a title. PDFs up to 100 MB and 300 pages; the media library also accepts them through the API, with an optional file name.
 

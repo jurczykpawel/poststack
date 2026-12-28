@@ -1,5 +1,5 @@
 {
-  "source": "Publish responses for platforms with no connected TEST channel on 2026-11-04 (PROVFIX1), so nothing could be recorded live. X: docs.x.com create-post (POST /2/tweets, 201). Threads: developers.facebook.com/documentation/threads/posts (POST /threads, POST /threads_publish). LinkedIn: learn.microsoft.com posts-api (POST /rest/posts, 201, id in x-restli-id: urn:li:share or urn:li:ugcPost) and videos-api Get a Video (GET /rest/videos/{urn}), li-lms-2026-10; PROD stores urn:li:ugcPost:<19 digits> for video posts. Documents: learn.microsoft.com documents-api (initializeUpload and Get a single document), li-lms-2026-10. X reply and errors (2026-12-28): docs.x.com create-post, rate-limits (429 body, retry-after) and response-codes-and-errors (problem format). Identifiers are inert placeholders of the documented shape.",
+  "source": "Publish responses for platforms with no connected TEST channel on 2026-11-04 (PROVFIX1), so nothing could be recorded live. X: docs.x.com create-post (POST /2/tweets, 201). Threads: developers.facebook.com/documentation/threads/posts (POST /threads, POST /threads_publish). LinkedIn: learn.microsoft.com posts-api (POST /rest/posts, 201, id in x-restli-id: urn:li:share or urn:li:ugcPost) and videos-api Get a Video (GET /rest/videos/{urn}), li-lms-2026-10; PROD stores urn:li:ugcPost:<19 digits> for video posts. Documents: learn.microsoft.com documents-api (initializeUpload and Get a single document), li-lms-2026-10. X reply and errors (2026-12-28): docs.x.com create-post, rate-limits (429 body, retry-after) and response-codes-and-errors (problem format). Threads reply, debug_token and errors (2026-12-28): developers.facebook.com/documentation/threads (retrieve-and-manage-replies/create-replies, troubleshooting, troubleshooting/debug-access-token) and the Graph API error format with its documented codes (graph-api/guides/error-handling: 4, 10, 190, 200). Identifiers are inert placeholders of the documented shape.",
   "x": {
     "createPost": { "status": 201, "body": { "data": { "id": "1445880548472328192", "text": "Hello world!", "edit_history_tweet_ids": ["1445880548472328192"] } } },
     "createReply": { "status": 201, "body": { "data": { "id": "1445880548472328193", "text": "Link in the comments", "edit_history_tweet_ids": ["1445880548472328193"] } } },
@@ -10,7 +10,14 @@
   },
   "threads": {
     "createContainer": { "status": 200, "body": { "id": "17889615691921648" } },
-    "publish": { "status": 200, "body": { "id": "18027939643135016" } }
+    "publish": { "status": 200, "body": { "id": "18027939643135016" } },
+    "containerFinished": { "status": 200, "body": { "id": "17889615691921648", "status": "FINISHED" } },
+    "containerInProgress": { "status": 200, "body": { "id": "17889615691921648", "status": "IN_PROGRESS" } },
+    "debugToken": { "status": 200, "body": { "data": { "type": "USER", "application": "Threads API Test App", "data_access_expires_at": 1754846089, "expires_at": 1752254132, "is_valid": true, "issued_at": 1747070132, "scopes": ["threads_basic", "threads_content_publish", "threads_manage_replies"], "user_id": "1234567890123456" } } },
+    "rateLimited": { "status": 400, "body": { "error": { "message": "(#4) Application request limit reached", "type": "OAuthException", "code": 4 } } },
+    "tokenExpired": { "status": 400, "body": { "error": { "message": "Error validating access token: Session has expired", "type": "OAuthException", "code": 190 } } },
+    "noPermission": { "status": 400, "body": { "error": { "message": "(#10) Application does not have permission for this action", "type": "OAuthException", "code": 10 } } },
+    "permissionsError": { "status": 403, "body": { "error": { "message": "(#200) Requires threads_manage_replies permission", "type": "OAuthException", "code": 200 } } }
   },
   "linkedin": {
     "restPost": { "status": 201, "headers": { "x-restli-id": "urn:li:share:6844785523593134080" } },

@@ -197,12 +197,14 @@ describe("unified Compose section", () => {
     await db.insert(brands).values({ workspace_id: workspaceId, key: "fcx", name: "FCX" });
     await db.insert(channels).values([
       { workspace_id: workspaceId, platform: "twitter", platform_id: "x1", display_name: "X1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "x1", status: "active" },
+      { workspace_id: workspaceId, platform: "threads", platform_id: "th1", display_name: "TH1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "th1", status: "active" },
       { workspace_id: workspaceId, platform: "linkedin", platform_id: "li1", display_name: "LI1", brand_key: "fcx", token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "li1", status: "active" },
     ]);
     const out = await (await app.request("/compose", { headers: { cookie } })).text();
     const data = JSON.parse(out.match(/<script id="ps-compose-data" type="application\/json">([\s\S]*?)<\/script>/)![1]);
     const comment = Object.fromEntries(data.fcx.platforms.map((p: { platform: string; comment: unknown }) => [p.platform, p.comment]));
     expect(comment.x).toEqual({ max: 280, note: "X charges the app owner for every comment, and more when it contains a link." });
+    expect(comment.threads).toMatchObject({ max: 500 });
     expect(comment.linkedin).toBeNull();
   });
 

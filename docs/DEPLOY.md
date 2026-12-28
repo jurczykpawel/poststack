@@ -419,6 +419,17 @@ PUT accepts an object mapping the environment key names to non-empty values; omi
 stay unchanged. Responses include source (`db`, `env`, `unset`) and masked secret status only.
 See `/api/docs` for the accepted keys.
 
+### Comments on Threads
+
+The **Threads** tile requests `threads_basic` and `threads_content_publish`. The automatic first
+comment also needs `threads_manage_replies`. Add that permission to your Meta app (app dashboard →
+**Use cases** → the Threads API use case → permissions), then open the Threads channel in PostStack
+and click **Allow comments on Threads** in its **First comment** panel. Reconnecting that channel
+asks for the permission again.
+
+Accounts that have a role in the Meta app (for example Threads testers) can grant it without App
+Review. Any other account needs the permission to pass App Review with Advanced Access.
+
 ### LinkedIn Company Pages
 
 The **LinkedIn** tile connects your personal profile (`openid`, `profile`, `w_member_social`)

@@ -43,16 +43,29 @@ describe("firstCommentEligibility", () => {
     vi.mocked(hasFeature).mockResolvedValue(false);
     expect(await firstCommentEligibility(x, {})).toEqual({ text: "default", reason: "unlicensed" });
   });
-  it.each(["facebook", "instagram", "youtube", "twitter"] as const)("has a way to comment on %s", (platform) => {
+  it.each(["facebook", "instagram", "youtube", "twitter", "threads"] as const)("has a way to comment on %s", (platform) => {
     expect(firstCommenter(platform)).toBeDefined();
   });
-  it.each(["linkedin", "threads", "telegram", "gmail", "tiktok", "discord"] as const)("has none on %s", (platform) => {
+  it.each(["linkedin", "telegram", "gmail", "tiktok", "discord"] as const)("has none on %s", (platform) => {
     expect(firstCommenter(platform)).toBeUndefined();
   });
   it("says how much to shorten an X comment, and only there", () => {
     expect(firstCommentTooLong("twitter", "a".repeat(280))).toBeUndefined();
     expect(firstCommentTooLong("twitter", "a".repeat(283))).toBe("First comment is too long for X (Twitter): shorten it by 3 characters (limit 280).");
     expect(firstCommentTooLong("instagram", "a".repeat(5000))).toBeUndefined();
+  });
+  it("takes 500 characters on Threads", () => {
+    expect(firstCommentTooLong("threads", "a".repeat(500))).toBeUndefined();
+    expect(firstCommentTooLong("threads", "a".repeat(501))).toBe("First comment is too long for Threads: shorten it by 1 character (limit 500).");
+  });
+  it.each([
+    ["never read", null, undefined],
+    ["read without any scope list", {}, undefined],
+    ["granted", { granted_scopes: ["threads_basic", "threads_manage_replies"] }, undefined],
+    ["not granted", { granted_scopes: ["threads_basic", "threads_content_publish"] }, "missing_permission"],
+  ])("goes by the recorded Threads scopes: %s", async (_name, metadata, reason) => {
+    const threads = { platform: "threads" as const, default_first_comment: "hi", metadata };
+    expect(await firstCommentEligibility(threads, {})).toEqual({ text: "hi", ...(reason ? { reason } : {}) });
   });
   it("treats absent text as empty", async () => {
     expect(await firstCommentEligibility({ ...channel, default_first_comment: null }, {})).toEqual({

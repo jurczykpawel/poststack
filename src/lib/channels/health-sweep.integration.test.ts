@@ -284,3 +284,37 @@ it("records scopes during a manual health check", async () => {
   expect(await runHealthCheck(WS, id)).toBe("active");
   expect((await db.query.channels.findFirst({ where: eq(s.channels.id, id) }))?.metadata).toMatchObject({ granted_scopes: ["pages_manage_posts"] });
 });
+
+describe("Threads scopes on a health check", () => {
+  function threads(scopes: string[] | null) {
+    vi.mocked(fetch).mockImplementation(async (input) => String(input).includes("/debug_token")
+      ? (scopes ? Response.json({ data: { is_valid: true, scopes } }) : new Response(null, { status: 500 }))
+      : Response.json({ id: "th", username: "member" }));
+    process.env.THREADS_CLIENT_ID = "th-id";
+    process.env.THREADS_CLIENT_SECRET = "th-secret";
+  }
+  const metadata = async (id: string) => (await db.query.channels.findFirst({ where: eq(s.channels.id, id) }))?.metadata;
+
+  it.each(["manual", "sweep"])("records them, and a failed read keeps the record (%s)", async (mode) => {
+    if (!TEST_DB) return;
+    const { runHealthCheck } = await import("./service");
+    const id = await channel("threads", "TH");
+    const check = () => mode === "manual" ? runHealthCheck(WS, id) : sweep.sweepChannelHealth();
+    threads(["threads_basic"]);
+    await check();
+    expect(await metadata(id)).toMatchObject({ granted_scopes: ["threads_basic"] });
+    threads(null);
+    await check();
+    expect(await metadata(id)).toMatchObject({ granted_scopes: ["threads_basic"] });
+    expect(await statusOf(id)).toBe("active");
+  });
+
+  it("does not let another workspace check or change the channel", async () => {
+    if (!TEST_DB) return;
+    const { runHealthCheck } = await import("./service");
+    const id = await channel("threads", "TH");
+    threads(["threads_basic"]);
+    await expect(runHealthCheck("00000000-0000-0000-0000-0000000000ff", id)).rejects.toThrow();
+    expect(await metadata(id)).toEqual({});
+  });
+});

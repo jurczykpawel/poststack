@@ -11,13 +11,15 @@ export const runtime = "nodejs";
 // LinkedIn, Threads). Meta + YouTube keep their dedicated routes. One handler for every provider
 // that exposes an oauthConfig(); the per-platform quirks live in the provider, not here.
 // `?pages=1` starts the "connect pages" variant (e.g. LinkedIn Company Pages → picker).
+// `?comments=1` also asks for the permission to comment (Threads).
 export async function GET(request: Request, platform: string): Promise<Response> {
   const auth = await authenticateSession(request).catch(() => null);
   if (!auth) return ApiErrors.unauthorized();
   try {
     const redirectUri = `${env.APP_URL}/api/oauth/connect/${platform}/callback`;
-    const subAccounts = new URL(request.url).searchParams.get("pages") === "1";
-    const { url, cookies } = await startPublishOAuth(platform, redirectUri, auth, { subAccounts });
+    const query = new URL(request.url).searchParams;
+    const { url, cookies } = await startPublishOAuth(platform, redirectUri, auth,
+      { subAccounts: query.get("pages") === "1", ...(query.get("comments") === "1" ? { comments: true } : {}) });
     const headers = new Headers({ Location: url });
     for (const c of cookies) headers.append("Set-Cookie", c);
     return new Response(null, { status: 302, headers });

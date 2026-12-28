@@ -2129,6 +2129,79 @@ describe("outgoing-first-comment worker on X", () => {
   });
 });
 
+describe("outgoing-first-comment worker on Threads", () => {
+  type Doc = { status: number; body: unknown };
+  const th = xDocs.threads;
+  const fetcher = vi.fn();
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ platform: "threads" }).where(eq(s.channels.id, CH));
+    fetcher.mockReset();
+    vi.stubGlobal("fetch", fetcher);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  function answers(publish: Doc | Error, create: Doc = th.createContainer) {
+    fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+      const step = String(url).includes("threads_publish") ? publish : init?.method === "POST" ? create : th.containerFinished;
+      if (step instanceof Error) throw step;
+      return Response.json(step.body, { status: step.status });
+    });
+  }
+  async function run(times = 2) {
+    const key = `d-threads-${Math.random()}`;
+    for (let i = 0; i < times; i++) await w.processOutgoingFirstComment({ channelId: CH, postId: "18000000000000001", text: "Link in the comments", idempotencyKey: key }, helpers);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+    const channel = await db.query.channels.findFirst({ where: eq(s.channels.id, CH) });
+    return { key, row, channel };
+  }
+  const published = () => fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish")).length;
+
+  it("publishes the reply once", async () => {
+    if (!TEST_DB) return;
+    answers(th.publish);
+    const { row } = await run();
+    expect(published()).toBe(1);
+    expect([row?.status, row?.platform_message_id]).toEqual(["sent", th.publish.body.id]);
+  });
+  it.each([["a 500", { status: 500, body: {} }], ["an abort", new DOMException("aborted", "AbortError")], ["no id", { status: 200, body: {} }]])(
+    "never publishes again after %s", async (_name, publish) => {
+      if (!TEST_DB) return;
+      answers(publish);
+      const { row } = await run();
+      expect(published()).toBe(1);
+      expect(row?.status).toBe("unknown");
+    });
+  it("leaves the comment for a retry when nothing was published", async () => {
+    if (!TEST_DB) return;
+    answers(th.publish, { status: 500, body: {} });
+    await expect(run(1)).rejects.toThrow("Threads could not prepare the comment.");
+    expect(published()).toBe(0);
+  });
+  it("waits after a rate limit", async () => {
+    if (!TEST_DB) return;
+    answers(th.rateLimited);
+    const { key, row } = await run(1);
+    expect(row?.status).toBe("failed");
+    expect((await db.execute(sql`select 1 from graphile_worker._private_jobs where key = ${`ratelimit:${key}`}`)).rows).toHaveLength(1);
+  });
+  it("keeps the comment waiting after an expired token", async () => {
+    if (!TEST_DB) return;
+    answers(th.tokenExpired);
+    expect((await run(1)).row?.status).toBe("held");
+    expect(health.markChannelNeedsReauth).toHaveBeenCalled();
+  });
+  it("gives up without permission and leaves the channel active", async () => {
+    if (!TEST_DB) return;
+    answers(th.publish, th.noPermission);
+    const { row, channel } = await run();
+    expect(row?.status).toBe("expired");
+    expect(row?.last_error).toContain("Allow comments on Threads");
+    expect(published()).toBe(0);
+    expect(channel?.status).toBe("active");
+    expect(health.markChannelNeedsReauth).not.toHaveBeenCalled();
+  });
+});
+
 describe("sequence-step worker", () => {
   // Meta steps are only sent inside the 24 h window; keep the shared conversation fresh for the tests below.
   beforeEach(async () => {

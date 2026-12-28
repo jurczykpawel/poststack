@@ -3,6 +3,53 @@ import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
 import { setPro, watchConsole } from "./helpers";
 
+test("Threads offers to allow comments until the permission is there", async ({ page }, testInfo) => {
+  await setPro(page.request);
+  const client = new Client({ connectionString: E2E_DATABASE_URL });
+  await client.connect();
+  let id = "";
+  try {
+    const { rows: [ws] } = await client.query("select workspace_id from brands where key='e2e-brand' limit 1");
+    ({ rows: [{ id }] } = await client.query(
+      `insert into channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status, connection_mode, brand_key, metadata)
+       values ($1, 'threads', 'e2e-fc-threads', 'threads', 'x', 'wh', 'active', 'oauth', 'e2e-brand', $2) returning id`,
+      [ws.workspace_id, { granted_scopes: ["threads_basic", "threads_content_publish"] }]));
+    const { errors } = watchConsole(page);
+    for (const width of [1440, 390]) {
+      await client.query("update channels set metadata = $2 where id = $1", [id, { granted_scopes: ["threads_basic", "threads_content_publish"] }]);
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/channels/${id}`);
+      const panel = page.locator("#first-comment-panel");
+      await expect(panel).toContainText("Up to 500 characters.");
+      await expect(panel.getByRole("link", { name: "Allow comments on Threads" })).toHaveAttribute("href", "/api/oauth/connect/threads?comments=1");
+      await panel.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`threads-before-${width}.png`) });
+
+      await client.query("update channels set metadata = $2 where id = $1", [id, { granted_scopes: ["threads_manage_replies"] }]);
+      await page.reload();
+      await expect(panel).toContainText("Up to 500 characters.");
+      await expect(panel.getByRole("link", { name: "Allow comments on Threads" })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Reconnect" }).first()).toHaveAttribute("href", "/api/oauth/connect/threads?comments=1");
+      await panel.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`threads-after-${width}.png`) });
+
+      await page.goto("/compose");
+      await page.getByRole("button", { name: "Brand", exact: true }).click();
+      await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+      const threads = page.locator("details.auto").filter({ has: page.locator(".auto-t", { hasText: /^Threads/ }) });
+      await threads.locator("summary").click();
+      await threads.getByRole("textbox", { name: /First comment/ }).fill("a".repeat(505));
+      await expect(threads.locator(".compose-counter")).toHaveText("505 / 500");
+      await threads.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`threads-compose-${width}.png`) });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await client.query("delete from channels where id=$1", [id]);
+    await client.end();
+  }
+});
+
 // Nothing is published: the publish button is never clicked.
 test("first comment is offered for X with its limit and cost note, not for LinkedIn", async ({ page }, testInfo) => {
   await setPro(page.request);
