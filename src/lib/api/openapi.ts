@@ -693,9 +693,9 @@ export const openApiSpec = {
     "/deliveries/{deliveryId}/cancel": {
       post: {
         ...requiresScope("posts:write"), tags: ["Publishing"], summary: "Cancel a pending delivery",
-        description: "Cancels scheduled or held deliveries and returns linked posts to planned with deliveryId cleared, so they can be published again.",
+        description: "Cancels scheduled, held or failed deliveries and returns linked posts to planned with deliveryId cleared, so they can be published again. An `unknown` delivery (the platform did not confirm the publication) may already be published and is refused with 409: check the platform first, then retry it from the Queue or delete the post with DELETE /posts/{postId}.",
         parameters: [{ name: "deliveryId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { "204": { description: "Canceled" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "No longer pending" } },
+        responses: { "204": { description: "Canceled" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { description: "Delivery not found" }, "409": { description: "No longer pending, or publication unconfirmed: check the platform first" } },
       },
     },
     "/deliveries/{deliveryId}/publish-now": {

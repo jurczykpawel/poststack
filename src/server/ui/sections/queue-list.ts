@@ -13,7 +13,7 @@ import { rescheduleForm } from "../components/reschedule";
 import { statusBadge } from "../components/status";
 import { urlLink } from "../components/url";
 import {
-  QUEUE_SECTIONS, channelOptions, getQueueItem, isPending, isQueueSection, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
+  QUEUE_SECTIONS, channelOptions, getQueueItem, isPending, isQueueSection, linkedPostCount, linkedPostText, queueCounts, scheduledDays, sectionPage, sectionRows,
   type QueueFilters, type QueueRow, type QueueSection,
 } from "./queue-data";
 
@@ -58,13 +58,21 @@ function actionForm(id: string, verb: string, label: string, opts: { confirm?: s
 const PUBLISH_CONFIRM = "Publish this post now?";
 const RETRY_CONFIRM = "Retry publishing this post now?";
 const CANCEL_CONFIRM = "Cancel this post? It will not be published.";
+export const retryConfirm = (status: string) => status === "unknown"
+  ? "This post may already be published. Check the platform first. Retrying can publish it a second time."
+  : RETRY_CONFIRM;
+export const deleteConfirm = (linkedPosts: number) =>
+  `${linkedPosts > 1 ? `Delete the ${linkedPosts} posts that share this publication` : "Delete this post"} from PostStack? It may still be published on the platform. Deleting it here does not remove it there.`;
 
 /** One visible action and a menu; everything else lives in the post's panel. */
 function rowActions(r: QueueRow, st: ListState): Html | string {
   const open = listHref(PATH, st, { open: r.id });
   if (r.status === "failed" || r.status === "unknown") {
-    const retry = r.status === "failed" && !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-secondary btn-sm" }) : "";
-    return html`<span class="q-act">${retry}${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" })}</span>`;
+    const retry = !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: retryConfirm(r.status), className: "btn btn-secondary btn-sm" }) : "";
+    const drop = r.status === "unknown"
+      ? actionForm(r.id, "delete", "Delete post", { confirm: deleteConfirm(r.linkedPosts), className: "btn btn-ghost btn-sm" })
+      : actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" });
+    return html`<span class="q-act">${retry}${drop}</span>`;
   }
   if (!isPending(r.status)) return "";
   const review = r.tiktokConfirmation === "required";
@@ -190,8 +198,9 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
           ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
-          ${post.status === "failed" && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: RETRY_CONFIRM, className: "btn btn-primary btn-sm" }) : ""}
-          ${isPending(post.status) || post.status === "failed" || post.status === "unknown" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
+          ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm" }) : ""}
+          ${post.status === "unknown" ? actionForm(post.id, "delete", "Delete post", { confirm: deleteConfirm(await linkedPostCount(workspaceId, post.id)), className: "btn btn-danger btn-sm" }) : ""}
+          ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>
         <details class="q-tech"><summary class="muted">Technical details</summary><pre class="dl-json">${shown}</pre><a class="btn btn-ghost btn-sm" href="${act}">Full post page</a></details>`,
     },

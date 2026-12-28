@@ -274,7 +274,8 @@ export async function deleteMedia(requestedId: string, deps: { storage: Storage 
       });
       const statuses = new Set(blockers.rows.map(blocker => blocker.status));
       const message = [`Media is in use by ${names.join(", ")}.`];
-      if (["scheduled", "held", "failed", "unknown"].some(status => statuses.has(status))) message.push("Cancel the post to delete the file.");
+      if (["scheduled", "held", "failed"].some(status => statuses.has(status))) message.push("Cancel the post to delete the file.");
+      if (statuses.has("unknown")) message.push("Delete the post with an unconfirmed publication to delete the file.");
       if (statuses.has("sending") || statuses.has("processing")) message.push("Wait for publishing to finish before deleting the file.");
       if (statuses.has("sent")) message.push("Wait until one hour after publication and until any automatic Story has finished before deleting the file.");
       throw new ApiError("conflict", message.join(" "), 409);

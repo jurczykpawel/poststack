@@ -13,6 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - Published LinkedIn posts now have a link to the live post, including posts published earlier.
+- A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.
 
 ## [0.30.0] - 2026-12-28
 

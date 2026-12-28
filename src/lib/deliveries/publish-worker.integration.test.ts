@@ -1104,8 +1104,6 @@ describe("TikTok delivery lifecycle", () => {
     await processPublish({ postId }, helpers);
     expect(await status(postId)).toBe("unknown");
     await db.update(schema.channels).set({ deleted_at: null }).where(channel);
-    const { retryPost } = await import("./service");
-    await expect(retryPost(postId, WS)).rejects.toMatchObject({ status: 409 });
     await processPublish({ postId }, helpers);
     expect(calls.mock.calls.filter(([url]) => String(url).includes("video/init"))).toHaveLength(1);
   });

@@ -355,22 +355,38 @@ async function stopPostDelivery(id: string, workspaceId: string, tx: DbTx): Prom
   const [delivery] = await tx.select({ status: deliveries.status }).from(deliveries)
     .where(and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId))).for("update");
   if (delivery?.status === "sending" || delivery?.status === "processing") throw new ApiError("conflict", "This post is being published. Try again when it finishes.", 409);
-  await cancelPendingDelivery(deliveryId, workspaceId, tx);
+  await cancelPendingDelivery(deliveryId, workspaceId, tx, true);
 }
 
 export async function deletePost(id: string, workspaceId: string): Promise<boolean> {
+  return db.transaction((tx) => deletePostTx(id, workspaceId, tx));
+}
+
+/** Removes an unconfirmed publication from PostStack: every post sharing it, then the publication itself. */
+export async function deleteUnknownPublication(deliveryId: string, workspaceId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const linked = await tx.select({ id: posts.id }).from(posts)
+      .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, deliveryId))).orderBy(posts.id).for("update");
+    const [delivery] = await tx.select({ status: deliveries.status }).from(deliveries)
+      .where(and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId))).for("update");
+    if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
+    if (delivery.status !== "unknown") throw new ApiError("conflict", "Only a post with an unconfirmed publication can be deleted here.", 409);
+    for (const post of linked) await deletePostTx(post.id, workspaceId, tx);
+    await cancelPendingDelivery(deliveryId, workspaceId, tx, true);
+  });
+}
+
+async function deletePostTx(id: string, workspaceId: string, tx: DbTx): Promise<boolean> {
   // The post's auto-reply blob carries the id of the `comment_keyword` rule provisioned from it
   // (autoreply/provision.ts). Delete that rule with the post so it stops answering comments and
   // does not linger in the rules list. Workspace-scoped on both deletes.
-  return db.transaction(async (tx) => {
-    await stopPostDelivery(id, workspaceId, tx);
-    const rows = await tx.delete(posts).where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning({ autoReply: posts.auto_reply });
-    if (rows.length === 0) return false;
-    const ruleId = (rows[0].autoReply as { ruleId?: unknown } | null)?.ruleId;
-    if (typeof ruleId === "string") {
-      if (await ruleHasPendingApprovals(ruleId, workspaceId, tx)) throw new ApiError("conflict", RULE_PENDING_APPROVALS_MESSAGE, 409);
-      await tx.delete(autoReplyRules).where(and(eq(autoReplyRules.id, ruleId), eq(autoReplyRules.workspace_id, workspaceId)));
-    }
-    return true;
-  });
+  await stopPostDelivery(id, workspaceId, tx);
+  const rows = await tx.delete(posts).where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning({ autoReply: posts.auto_reply });
+  if (rows.length === 0) return false;
+  const ruleId = (rows[0].autoReply as { ruleId?: unknown } | null)?.ruleId;
+  if (typeof ruleId === "string") {
+    if (await ruleHasPendingApprovals(ruleId, workspaceId, tx)) throw new ApiError("conflict", RULE_PENDING_APPROVALS_MESSAGE, 409);
+    await tx.delete(autoReplyRules).where(and(eq(autoReplyRules.id, ruleId), eq(autoReplyRules.workspace_id, workspaceId)));
+  }
+  return true;
 }
