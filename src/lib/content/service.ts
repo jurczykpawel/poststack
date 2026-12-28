@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
 import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
-import { lockDeliveryMedia } from "@/lib/media/service";
+import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
 import { validate } from "@/lib/providers/validate";
 import { getProviderForPlatform } from "@/lib/providers";
@@ -203,6 +203,7 @@ export async function createPost(input: PostWritable, workspaceId: string, idemp
   await assertContentWorkspace(input.contentId, workspaceId, tx);
   const values = mapFields(input, POST_MAP, POST_DATES, POST_BLANK_TO_NULL) as typeof posts.$inferInsert;
   values.workspace_id = workspaceId;
+  await assertImageCover(tx, workspaceId, values.cover_url);
   if (idempotencyKey) Object.assign(values, { idempotency_key: idempotencyKey, idempotency_hash: requestHash });
   const [row] = await tx.insert(posts).values(values).onConflictDoNothing().returning();
   if (row) return row;
@@ -259,6 +260,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     await rescheduleDelivery(existing.delivery_id, workspaceId, patch.scheduledDate, tx);
   }
   const values = mapFields(patch, POST_MAP, POST_DATES, POST_BLANK_TO_NULL);
+  await assertImageCover(tx, workspaceId, values.cover_url);
   const editorialOnly = new Set(["scheduledDate", "status", "notes", "assetStatus", "assetNotes", "sourceRef", "publishedUrl", "publishedAt", "postizId"]);
   if (existing.delivery_id && Object.keys(patch).some((key) => !editorialOnly.has(key))) {
     const [delivery] = await tx.select().from(deliveries).where(and(

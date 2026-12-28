@@ -20,7 +20,7 @@ import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader } from "../components/toast";
 import { deleteUnknownPublication, editDeliveryText } from "@/lib/content/service";
 import { getQueueItem, isPending, linkedPostCount, resolveZone, type QueueItem } from "./queue-data";
-import { currentListUrl, deleteConfirm, renderQueue, retryConfirm } from "./queue-list";
+import { currentListUrl, deleteConfirm, renderQueue, retryConfirm, retrySeen } from "./queue-list";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { outboundDeliveries } from "@/db/schema";
@@ -110,7 +110,7 @@ const HX_HEAD = `hx-target="#post-detail-head" hx-swap="outerHTML"`;
 function detailActions(post: DeliveryRow, channelRemoved: boolean, linkedPosts: number): Html {
   const back = `/queue/${post.id}`;
   const retry = (post.status === "failed" || post.status === "unknown") && !channelRemoved
-    ? html`<form method="post" action="${back}/retry" hx-post="${back}/retry" ${raw(HX_HEAD)} hx-confirm="${retryConfirm(post.status)}" data-confirm-label="Retry">${btn({ label: "Retry", variant: "primary", icon: "reconnect" })}</form>`
+    ? html`<form method="post" action="${back}/retry" hx-post="${back}/retry" ${raw(HX_HEAD)} hx-confirm="${retryConfirm(post.status)}" data-confirm-label="Retry">${retrySeen(post)}${btn({ label: "Retry", variant: "primary", icon: "reconnect" })}</form>`
     : "";
   const confirm = post.status === "held" && post.tiktok_confirmation === "required"
     ? html`<a class="btn btn-primary" href="${back}/confirm">Review TikTok settings</a>` : "";
@@ -261,7 +261,10 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
     const form = await c.req.parseBody();
     return editDeliveryText(id, ws, String(form.text ?? ""));
   }, () => "Text saved."));
-  r.post("/queue/:id/retry", guard, action((ws, id) => retryPost(id, ws), () => "Post re-queued"));
+  r.post("/queue/:id/retry", guard, action(async (ws, id, c) => {
+    const { seenStatus, seenAttempts } = await c.req.parseBody();
+    return retryPost(id, ws, seenStatus ? { status: String(seenStatus), attempts: Number(seenAttempts) } : undefined);
+  }, () => "Post re-queued"));
   r.post("/queue/:id/delete", guard, action((ws, id) => deleteUnknownPublication(id, ws), () => "Post deleted from PostStack"));
   r.post("/queue/:id/cancel", guard, action((ws, id) => cancelDelivery(id, ws), () => "Post canceled"));
 }

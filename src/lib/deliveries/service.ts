@@ -139,6 +139,7 @@ export async function getDelivery(id: string, workspaceId: string): Promise<Deli
   });
 }
 
+const POST_CHANGED = "This post has changed. Refresh the list and try again.";
 export const CHECK_PLATFORM_FIRST = "This post may already be published. Check the platform first, then retry it from the Queue or delete the post.";
 
 /** Cancels a delivery that is not being sent or finished; false when its status does not allow it.
@@ -204,14 +205,17 @@ export async function publishDeliveryNow(id: string, workspaceId: string): Promi
 }
 
 /**
- * Re-queue a failed or unconfirmed post (-> scheduled, fire now). The status predicate is the
- * compare-and-swap idempotency guard; the read is a friendly early-exit. `jobKey: publish:<id>` dedupes.
+ * Re-queue a failed or unconfirmed post (-> scheduled, fire now). `seen` is what the viewer's Retry
+ * button was drawn with; without it only a failed post qualifies. The status and attempts predicate is
+ * the compare-and-swap guard; the read is a friendly early-exit. `jobKey: publish:<id>` dedupes.
  */
-export async function retryPost(id: string, workspaceId: string): Promise<DeliveryRow> {
+export async function retryPost(id: string, workspaceId: string, seen?: { status: string; attempts: number }): Promise<DeliveryRow> {
   const existing = await db.query.deliveries.findFirst({
     where: and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)),
   });
   if (!existing) throw new ApiError("not_found", "Post not found", 404);
+  const current = seen ? existing.status === seen.status && existing.attempts === seen.attempts : existing.status !== "unknown";
+  if (!current) throw new ApiError("conflict", POST_CHANGED, 409);
   if (existing.status !== "failed" && existing.status !== "unknown") {
     throw new ApiError("conflict", "Post is not retryable", 409);
   }
@@ -229,9 +233,9 @@ export async function retryPost(id: string, workspaceId: string): Promise<Delive
         scheduled_at: now,
         updated_at: now,
       })
-      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, existing.status)))
+      .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId), eq(deliveries.status, existing.status), eq(deliveries.attempts, existing.attempts)))
       .returning();
-    if (!row) throw new ApiError("conflict", "Post is not retryable", 409);
+    if (!row) throw new ApiError("conflict", POST_CHANGED, 409);
     await addJobTx(tx, "publish", { postId: id }, { runAt: now, jobKey: `publish:${id}` });
     return row;
   });

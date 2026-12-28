@@ -201,11 +201,20 @@ export async function registerKnownMedia(
   throw new ApiError("conflict", "Media changed during registration. Retry the upload.", 409);
 }
 
+/** Library rows behind a cover address; a library file that is not a picture is refused. An address
+ *  the library does not know, or a file still downloading (no kind yet), is accepted. */
+export async function assertImageCover(tx: MediaTx | typeof db, workspaceId: string, coverUrl: unknown) {
+  if (typeof coverUrl !== "string" || !coverUrl) return [];
+  const rows = await tx.select({ id: media.id, kind: media.kind }).from(media)
+    .where(and(eq(media.workspace_id, workspaceId), eq(media.url, coverUrl)));
+  if (rows.some(row => row.kind && row.kind !== "image")) throw new ApiError("invalid_request", "The cover must be an image. The library file at this cover URL is not one.", 422);
+  return rows;
+}
+
 // Keep the media rows stable until the delivery's media IDs have been written to its payload.
 export async function lockDeliveryMedia(tx: MediaTx, workspaceId: string, mediaIds: string[], coverUrl?: unknown) {
   const scope = eq(media.workspace_id, workspaceId);
-  const covers = typeof coverUrl === "string" && coverUrl ? await tx.select({ id: media.id }).from(media)
-    .where(and(scope, eq(media.url, coverUrl))) : [];
+  const covers = await assertImageCover(tx, workspaceId, coverUrl);
   const ids = [...new Set([...mediaIds.map(id => id.toLowerCase()), ...covers.map(row => row.id)])];
   if (!ids.length) return;
   const rows = await tx.select({ id: media.id }).from(media)

@@ -1872,3 +1872,19 @@ describe("publish worker and a PDF that was still downloading when scheduled", (
     expect(publish).not.toHaveBeenCalled();
   });
 });
+
+describe("an old job for an unconfirmed publication", () => {
+  it("leaves it unconfirmed through a channel pause, resume and drain", async () => {
+    if (!TEST_DB) return;
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "second" });
+    const { channelId, postId } = await scenario("paused");
+    await db.update(schema.deliveries).set({ status: "unknown" }).where(eq(schema.deliveries.id, postId));
+    await processPublish({ postId }, helpers);
+    await db.update(schema.channels).set({ status: "active" }).where(eq(schema.channels.id, channelId));
+    await drainChannel(channelId);
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    expect(publish).not.toHaveBeenCalled();
+    publish.mockRestore();
+  });
+});

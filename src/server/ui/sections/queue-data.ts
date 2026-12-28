@@ -32,6 +32,7 @@ export interface QueueRow {
   channelName: string;
   channelRemoved: boolean;
   linkedPosts: number;
+  attempts: number;
 }
 
 export interface QueueFilters {
@@ -45,6 +46,7 @@ const ROW_COLUMNS = {
   id: deliveries.id,
   tiktokConfirmation: deliveries.tiktok_confirmation,
   status: deliveries.status,
+  attempts: deliveries.attempts,
   format: deliveries.format,
   scheduledAt: deliveries.scheduled_at,
   lastError: deliveries.last_error,

@@ -259,7 +259,7 @@ export async function processPublish(payload: { postId: string }, helpers: JobHe
   const post = await db.query.deliveries.findFirst({ where: eq(deliveries.id, postId) });
   if (!post) return; // gone
   if (post.tiktok_confirmation === "required") return;
-  if (["sent", "failed", "canceled"].includes(post.status)) return; // terminal
+  if (["sent", "failed", "canceled", "unknown"].includes(post.status)) return; // terminal; only Retry moves an unconfirmed one
   const ws = post.workspace_id;
   const dueAt = new Date();
   if (post.status === "scheduled" && post.scheduled_at.getTime() > dueAt.getTime()) {

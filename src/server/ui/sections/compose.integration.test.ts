@@ -181,6 +181,21 @@ describe("unified Compose section", () => {
     expect(ps.every((p) => p.video_url === "https://cdn/reel.mp4")).toBe(true);
   });
 
+  it("POST with a library video as the cover shows the reason and saves nothing", async () => {
+    if (!TEST_DB) return;
+    const { media } = await import("@/db/schema");
+    const url = "https://cdn.example.test/not-a-picture";
+    await db.insert(media).values({ workspace_id: workspaceId, checksum: `cv${Math.random()}`, storage_key: "k", url, kind: "video" });
+    const res = await app.request("/compose", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ payload: JSON.stringify({ brand: "techskills.academy", title: "Bad cover", contentType: "reel", mediaUrl: "https://cdn/reel.mp4", coverUrl: url, posts: [{ platform: "instagram" }] }) }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain("cover must be an image");
+    expect(await db.query.content.findFirst({ where: and(eq(content.workspace_id, workspaceId), eq(content.title, "Bad cover")) })).toBeUndefined();
+  });
+
   it("renders the per-platform Automation section (first comment, auto-story, auto-reply)", async () => {
     if (!TEST_DB) return;
     const out = await (await app.request("/compose", { headers: { cookie } })).text();

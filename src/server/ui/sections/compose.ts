@@ -836,8 +836,8 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
     let saved: Awaited<ReturnType<typeof composeContent>>;
     try { saved = await composeContent(parsed, a.workspaceId, draftId); }
     catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 409) throw e;
-      return show(e.message, 409, parsed);
+      if (!(e instanceof ApiError) || (e.status !== 409 && e.status !== 422)) throw e;
+      return show(e.message, e.status, parsed);
     }
     const { contentId, postIds } = saved;
     if (consentChannelId && tik) {
