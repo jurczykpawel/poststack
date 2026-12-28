@@ -9,6 +9,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.31.0]
+
+### Fixed
+- Published LinkedIn posts now have a link to the live post, including posts published earlier.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added
