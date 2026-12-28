@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.
 - A very long word no longer makes the content page scroll sideways.
 - A wrong Discord webhook address is now reported right under the field.
+- A Discord channel that needs reconnecting has a Reconnect button at the top, the setup steps explain how to create a webhook, and channels without an inbox no longer show AI reply settings.
 
 ## [0.30.0] - 2026-12-28
 

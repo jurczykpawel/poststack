@@ -104,3 +104,20 @@ test("a wrong Discord webhook address is reported in view, next to the field", a
     expect(message!.y).toBeLessThan(button!.y);
   }
 });
+
+test("a Discord channel that needs reauth leads to the form from the top", async ({ page }) => {
+  await setPro(page.request);
+  const channel = await discord("needs_reauth");
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 844 });
+    await gotoOk(page, `/channels/${channel}`);
+    await expect(page.getByText("AI-drafted replies")).toHaveCount(0);
+    await expect(page.getByText("New Webhook")).toBeVisible();
+    await shot(page, `343-channel-${width}`);
+    const reconnect = page.locator("#ch-detail-head").getByRole("link", { name: "Reconnect" });
+    await expect(reconnect).toBeInViewport();
+    await reconnect.click();
+    await expect(page.getByLabel("Webhook URL")).toBeInViewport();
+    await shot(page, `343-form-${width}`, false);
+  }
+});

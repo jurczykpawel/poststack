@@ -1,6 +1,6 @@
 # Publish to Discord (PRO)
 
-In Discord, open **Edit Channel → Integrations → Webhooks** on a regular text channel. Create a webhook, give it a recognizable name and copy its URL. Keep the URL private. Anyone with it can post to the channel.
+In Discord, open **Edit Channel → Integrations → Webhooks** on a regular text channel. Select **New Webhook**, choose the text channel, give it a recognizable name and select **Copy Webhook URL**. Keep the URL private. Anyone with it can post to the channel.
 
 In **Channels → Connect channel → Discord**, paste the URL and connect. PostStack checks the webhook and displays its name. Assign the channel to a brand, select the brand in Compose and schedule a post. Forum channels require a thread and are unsupported.
 
