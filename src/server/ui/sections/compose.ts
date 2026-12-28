@@ -683,7 +683,7 @@ async function composePage(
             </div>
           </section>
 
-          <template x-if="sel.tiktok"><div x-effect="tt.photo = type === 'image' || type === 'carousel'">${tiktokPanel()}</div></template>
+          <template x-if="sel.tiktok"><div x-effect="tt.photo = type === 'image' || type === 'carousel'; tt.document = type === 'document' || mediaDocument(mediaUrl.trim())">${tiktokPanel()}</div></template>
           <template x-if="sel.youtube">${youtubePanel()}</template>
 
           <div class="compose-pubbar" x-show="brand" x-cloak>

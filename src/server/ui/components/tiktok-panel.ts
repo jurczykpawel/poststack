@@ -6,7 +6,7 @@ export function tiktokPanelScript() {
 }
 
 /** Host provides tt (psTikTokPanel), mediaUrl, coverUrl, captionFor('tiktok'), sel.tiktok.override,
- *  isOn('tiktok'), publishMode, tiktokScheduleText() and tiktokConsentKey(); sets tt.photo for photo posts.
+ *  isOn('tiktok'), publishMode, tiktokScheduleText() and tiktokConsentKey(); sets tt.photo for photo posts and tt.document for PDFs.
  *  Recreate tt with the current creator result and channel id for every confirmation screen.
  *  The host route enables HTTPS video playback in its document policy, as Compose does. */
 export function tiktokPanel() {
@@ -50,7 +50,8 @@ export function tiktokPanel() {
       </div>
       <img x-show="tt.photo &amp;&amp; mediaUrl" :src="tt.photo ? mediaUrl : ''" alt="TikTok photo cover preview" style="width:100%;max-height:360px;object-fit:contain" />
       <p class="card-hint" x-show="tt.photo">TikTok photos are pulled from your media URL, so it must be in the verified domain or URL prefix. The first photo is the cover.</p>
-      <video x-show="mediaUrl &amp;&amp; !tt.photo" :src="isOn('tiktok') &amp;&amp; !tt.photo ? mediaUrl : ''" :poster="coverUrl" controls preload="metadata" aria-label="TikTok video preview"
+      <p class="notice notice-warn" role="status" x-show="tt.document">TikTok does not take documents. Choose a video or photos.</p>
+      <video x-show="mediaUrl &amp;&amp; !tt.photo &amp;&amp; !tt.document" :src="isOn('tiktok') &amp;&amp; !tt.photo &amp;&amp; !tt.document ? mediaUrl : ''" :poster="coverUrl" controls preload="metadata" aria-label="TikTok video preview"
         style="width:100%;max-height:360px" @loadedmetadata="tt.videoDurationSec = $el.duration" @emptied="tt.videoDurationSec = 0"></video>
       <label class="fld"><span>TikTok caption</span><textarea rows="3" aria-label="TikTok caption" x-model="sel.tiktok.override" :placeholder="captionFor('tiktok')"  :maxlength="tt.photo ? 4000 : 2200"></textarea></label>
       <p class="card-hint" x-show="!sel.tiktok.override.trim() &amp;&amp; captionFor('tiktok')" x-text="'Inherited caption: ' + captionFor('tiktok')"></p>

@@ -35,6 +35,9 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Schedule", exact: true }).click();
     await page.locator('input[type="datetime-local"]').fill("2030-01-15T14:30");
     await expect(page.locator("#compose-blockers")).toContainText("A PDF works only on LinkedIn. Turn off");
+    const tiktok = page.getByRole("region", { name: "TikTok publishing" });
+    await expect(tiktok.getByText("TikTok does not take documents.")).toBeVisible();
+    await expect(tiktok.locator("video")).toBeHidden();
     await shot("compose-blocked");
     for (const other of ["Instagram", "Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: other }).click();
     await expect(page.locator("#compose-blockers")).toBeHidden();
