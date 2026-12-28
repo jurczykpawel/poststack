@@ -526,6 +526,7 @@ describe("content badge follows its posts", () => {
     expect(listed(await page("/content?status=draft"))).toEqual([draft]);
     expect(listed(await page("/content?status=scheduled"))).toEqual([scheduled, imported].sort());
     expect(listed(await page("/content?status=needs_attention"))).toEqual([failed]);
+    expect((await page("/content")).match(/Open to fix/g)).toHaveLength(1);
     const options = (await page("/content")).split('name="status"')[1]!.split("</select>")[0]!;
     expect([...options.matchAll(/value="([^"]*)"/g)].map((m) => m[1])).toEqual(["", "draft", "needs_attention", "scheduled"]);
     expect(options).toContain(">Needs attention</option>");

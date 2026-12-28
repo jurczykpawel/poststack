@@ -75,6 +75,7 @@ test("first comment is offered for X with its limit and cost note, not for Linke
       await x.locator("summary").click();
       const field = x.getByRole("textbox", { name: /First comment/ });
       await expect(x).toContainText("X charges the app owner for every comment, and more when it contains a link.");
+      await expect(field).toHaveAttribute("placeholder", /Full guide/);
       await field.fill("a".repeat(285));
       await expect(x.locator(".compose-counter")).toHaveText("285 / 280");
       await page.getByRole("button", { name: "Publish now", exact: true }).click();

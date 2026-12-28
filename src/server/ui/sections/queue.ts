@@ -143,6 +143,15 @@ async function postDetailHead(item: QueueItem): Promise<Html> {
   </section>`;
 }
 
+/** Kept in the page also when empty: an action replaces it together with the header. */
+function errorPanel(post: DeliveryRow, oob = false): Html {
+  return html`<div id="post-detail-error"${oob ? raw(' hx-swap-oob="true"') : ""}>${post.last_error
+    ? html`<section class="panel panel-error">
+        <div class="panel-head"><h3>Last error</h3></div>
+        <div class="panel-body"><p class="q-err-full">${post.last_error}</p></div>
+      </section>`
+    : ""}</div>`;
+}
 
 async function postDetailPage(c: Context): Promise<Response> {
   const a = await auth(c);
@@ -167,13 +176,6 @@ async function postDetailPage(c: Context): Promise<Response> {
   const payloadJson = JSON.stringify(post.payload, null, 2);
   const header = await postDetailHead(item);
 
-  const errorPanel = post.last_error
-    ? html`<section class="panel panel-error">
-        <div class="panel-head"><h3>Last error</h3></div>
-        <div class="panel-body"><p class="q-err-full">${post.last_error}</p></div>
-      </section>`
-    : "";
-
   const mediaPanel = medias.length
     ? html`<section class="panel">
         <div class="panel-head"><h3>Media</h3><span class="panel-count">${medias.length}</span></div>
@@ -190,7 +192,7 @@ async function postDetailPage(c: Context): Promise<Response> {
       breadcrumb: `Queue / ${post.id.slice(0, 8)}`,
       primaryAction: btn({ label: "All posts", href: "/queue", variant: "ghost" }),
       body: html`${header}
-        ${errorPanel}
+        ${errorPanel(post)}
         <div class="detail-grid">
           <section class="panel">
             <div class="panel-head"><h3>Delivery</h3></div>
@@ -244,7 +246,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
       if (c.req.header("HX-Target") === "post-detail-head") {
         if (!item) return c.text("not found", 404);
         if (!conflict && c.req.path.endsWith("/reschedule")) c.header("HX-Refresh", "true");
-        return c.html(await postDetailHead(item), conflict ? 409 : 200);
+        return c.html(html`${await postDetailHead(item)}${errorPanel(item.post, true)}`, conflict ? 409 : 200);
       }
       if (!item && !conflict) return c.text("not found", 404);
       const tz = await resolveZone(getCookie(c, TZ_COOKIE));

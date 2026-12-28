@@ -102,6 +102,32 @@
     if (kind) show(kind);
     return response;
   };
+  // An upload that stops moving is given up: a proxy can refuse a large file at once, and the browser
+  // then neither sends the rest nor passes the answer on.
+  window.psUpload = function (address, file, type) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new window.XMLHttpRequest(), size = Math.ceil(file.size / 1048576) + " MB", timer, stalled = false;
+      var refused = new Error("The upload was stopped before it reached PostStack (" + size + "). A proxy in front of it may accept smaller files only, for example up to 100 MB on Cloudflare.");
+      function watch() { window.clearTimeout(timer); timer = window.setTimeout(function () { stalled = true; xhr.abort(); }, 30000); }
+      xhr.open("POST", address);
+      xhr.setRequestHeader("Content-Type", type);
+      if (account()) xhr.setRequestHeader("X-PS-Account", account());
+      xhr.upload.onprogress = watch;
+      xhr.upload.onload = function () { window.clearTimeout(timer); };
+      xhr.onloadend = function () {
+        window.clearTimeout(timer);
+        if (stalled) return reject(refused);
+        var kind = refusal(function (name) { return xhr.getResponseHeader(name); }), body = null;
+        if (kind) show(kind);
+        try { body = JSON.parse(xhr.responseText); } catch { /* A proxy answers with its own page. */ }
+        if (xhr.status >= 200 && xhr.status < 300 && body?.data) return resolve(body.data);
+        if (xhr.status === 413 && !body?.error) return reject(refused);
+        reject(new Error(body?.error?.message || (xhr.status ? "Upload failed (" + xhr.status + ")." : "Upload failed. Check your connection and try again.")));
+      };
+      watch();
+      xhr.send(file);
+    });
+  };
   // A navigation would lose what was typed, so ask first; offline it goes ahead and fails as before.
   // A clicked link with no session goes ahead too, to the sign-in page.
   function ifSameAccount(proceed, refused, link) {

@@ -21,7 +21,8 @@ import { publishPosts } from "@/lib/content/publish-batch";
 import { resolveFormat } from "@/lib/content/publish";
 import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
-import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
+import { mediaMaxBytes } from "@/lib/media/read-capped";
+import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_MAX_BYTES, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
 import { sequences as sequencesTbl, channels } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { renderPage } from "../layout";
@@ -296,8 +297,11 @@ function composeScript(): Html {
           }
         },
         async uploadMedia(file) {
-          if (!file) return; this.mediaBusy = true;
-          try { var r = await fetch("/api/v1/media?fileName=" + encodeURIComponent(file.name || ""), { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file }); var b = await r.json(); if (!r.ok) throw new Error(b.error?.message || "Upload failed."); this.addMedia(b.data.url, b.data.kind, b.data.fileName); }
+          if (!file) return;
+          var pdf = file.type === "application/pdf" || /\\.pdf$/i.test(file.name), max = pdf ? seqCfg.documentMaxBytes : seqCfg.mediaMaxBytes;
+          if (max && file.size > max) { this.mediaNotice = (pdf ? "A PDF" : "A file") + " can be up to " + Math.floor(max / 1048576) + " MB. This one has " + Math.ceil(file.size / 1048576) + " MB."; return; }
+          this.mediaBusy = true; this.mediaNotice = "";
+          try { var m = await window.psUpload("/api/v1/media?fileName=" + encodeURIComponent(file.name || ""), file, file.type || "application/octet-stream"); this.addMedia(m.url, m.kind, m.fileName); }
           catch (e) { this.mediaNotice = e.message; } finally { this.mediaBusy = false; }
         },
         brand: "", title: "", language: "", type: "video", mediaUrl: "", coverUrl: "", baseDescription: "", baseHashtags: "",
@@ -481,6 +485,8 @@ async function composePage(
   const seqJson = JSON.stringify({
     videoCarouselHint: FACEBOOK_VIDEO_CAROUSEL_HINT,
     carouselMinHint: carouselMinMessage({ min: 2, kinds: ["image", "video"] }),
+    mediaMaxBytes: mediaMaxBytes(),
+    documentMaxBytes: Math.min(DOCUMENT_MAX_BYTES, mediaMaxBytes()),
     tiktokConfirmAtSend: (await getConfig("TIKTOK_CONFIRM_AT_SEND")) === "true",
     canSequence: features.has("sequences"),
     sequences,
@@ -592,6 +598,7 @@ async function composePage(
                   </template>
                 </div>
               </div>
+              <p class="card-hint" x-show="type === 'document'" x-cloak>LinkedIn takes one PDF up to 100 MB and 300 pages.</p>
               <p class="notice notice-info" role="status" x-show="mediaBusy" x-cloak>Preparing media…</p>
               <template x-if="mediaVideo(mediaUrl.trim())"><video hidden preload="metadata" :src="mediaUrl.trim()" @loadedmetadata="videoSec = $el.duration" @emptied="videoSec = 0"></video></template>
               <p class="notice notice-info" role="status" data-story-split x-show="storySplitNotice()" x-text="storySplitNotice()" x-cloak></p>
@@ -626,7 +633,7 @@ async function composePage(
             </div>
           </section>
 
-          <section class="panel" x-show="brand && selectedPlatforms().length" x-cloak>
+          <section class="panel" x-show="brand && autoTargets().length" x-cloak>
             <div class="panel-head"><h3>Automations</h3><span class="panel-sub">fire on publish</span></div>
             <div class="compose-body">
               <template x-for="p in autoTargets()" :key="'auto-'+p.platform">
@@ -634,7 +641,7 @@ async function composePage(
                   <summary>${icon("chevron", "auto-chev", 14)}<span class="auto-glyph" :style="'color:'+p.color" x-html="p.glyph"></span><span class="auto-t" x-text="p.name"></span><span class="auto-n" x-text="autoLabels(p.platform)"></span></summary>
                   <div class="auto-body">
                     <template x-if="canComment(p.platform) && licFirstComment">
-                      <label class="fld"><span>First comment <small>(auto-posted under the post)</small></span><textarea x-model="sel[p.platform].firstComment" rows="2" placeholder="e.g. 👇 Comment WORD and I'll DM you the link"></textarea>
+                      <label class="fld"><span>First comment <small>(auto-posted under the post)</small></span><textarea x-model="sel[p.platform].firstComment" rows="2" :placeholder="canAutoReply(p.platform) ? 'e.g. 👇 Comment WORD and I\\'ll DM you the link' : 'e.g. 👇 Full guide: https://example.com'"></textarea>
                         <small class="compose-counter" x-show="commentOpt(p.platform)?.max" :class="commentOver(p.platform) ? 'over' : ''" x-text="size(p.platform, (sel[p.platform].firstComment || '').trim()) + ' / ' + commentOpt(p.platform)?.max"></small>
                         <small class="card-hint" x-show="commentOpt(p.platform)?.note" x-text="commentOpt(p.platform)?.note"></small></label>
                     </template>
