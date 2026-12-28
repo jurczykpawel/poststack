@@ -76,8 +76,12 @@ const CAP_LABEL: { cap: Parameters<typeof can>[1]; label: string }[] = [
   { cap: "dm", label: "DM" },
   { cap: "poll_comments", label: "poll" },
 ];
+const capabilityCtx = (ch: PublicChannel) => ({ platform: ch.platform, connection_mode: ch.connection_mode, metadata: ch.metadata });
+/** Channels that only publish have no conversations to show. */
+const hasInbox = (ch: PublicChannel): boolean =>
+  (["comment_reply", "dm", "poll_comments"] as const).some((cap) => can(capabilityCtx(ch), cap));
 export function capabilityBadges(ch: PublicChannel): Html {
-  const ctx = { platform: ch.platform, connection_mode: ch.connection_mode, metadata: ch.metadata };
+  const ctx = capabilityCtx(ch);
   let on = CAP_LABEL.filter((c) => can(ctx, c.cap));
   // A13: a `facebook_only` IG channel cannot reliably RECEIVE DMs at Standard Access (see messagingHint),
   // so the structural "DM" capability pill is misleading here — drop it. UI-only: the structural
@@ -1047,16 +1051,16 @@ async function channelDetailPage(c: Context): Promise<Response> {
       primaryAction: btn({ label: "All channels", href: "/channels", variant: "ghost" }),
       body: html`${await detailHead(a.workspaceId, ch)}
         <div class="action-bar" style="margin:.5rem 0">
-          ${btn({ label: "View inbox", href: `/inbox?channel=${ch.id}`, variant: "secondary" })}
+          ${hasInbox(ch) ? btn({ label: "View inbox", href: `/inbox?channel=${ch.id}`, variant: "secondary" }) : ""}
           ${btn({ label: "Published posts", href: `/queue?channel=${ch.id}`, variant: "secondary" })}
         </div>
         ${stats
           ? html`<section class="panel"><div class="panel-head"><h3>Stats</h3></div>
               <div class="set-body" style="display:flex;flex-wrap:wrap;gap:1.5rem">
                 <div><div class="kpi-n">${stats.posts}</div><div class="kpi-l">Posts published</div></div>
-                <div><div class="kpi-n">${stats.conversations}</div><div class="kpi-l">Conversations</div></div>
+                ${hasInbox(ch) ? html`<div><div class="kpi-n">${stats.conversations}</div><div class="kpi-l">Conversations</div></div>
                 <div><div class="kpi-n">${stats.messages}</div><div class="kpi-l">Messages</div></div>
-                <div><div class="kpi-n">${stats.comments}</div><div class="kpi-l">Comments</div></div>
+                <div><div class="kpi-n">${stats.comments}</div><div class="kpi-l">Comments</div></div>` : ""}
               </div></section>`
           : html`<section class="panel"><div class="set-body"><p class="set-lead" style="margin:0">${icon("lock", "ico", 13)} Channel stats (posts & messages) are a PRO feature.</p></div></section>`}
         ${insightsPanel}
