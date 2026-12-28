@@ -18,6 +18,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A post whose publication the platform did not confirm is published again only when you choose Retry: pausing and resuming its channel no longer sends it.
 - Retry pressed on a page that is out of date is refused with a message to refresh the list.
 - A video or PDF from the library can no longer be used as a cover (422).
+- An X post that X accepted without returning its ID is shown as unconfirmed instead of failed, so Retry warns about a possible duplicate.
 - Published LinkedIn posts now have a link to the live post, including posts published earlier.
 - A dropped connection while a picture or PDF is uploading to LinkedIn is now retried automatically instead of leaving the post unconfirmed.
 - A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { xProvider } from "./x";
 import { isProvider } from "./index";
-import { PaymentRequiredError, PermissionError, RateLimitedError, TokenInvalidError } from "./errors";
+import { PaymentRequiredError, PermissionError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -71,6 +71,18 @@ describe("x provider", () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status })));
       await expect(xProvider.commentOnPost!(tokens, "1", "hi")).rejects.toBeInstanceOf(kind);
     });
+
+  it.each([["{}", 201], ["null", 201], ["null", 503]])("leaves a post answered %s with %i unconfirmed", async (body, status) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
+    const error = await xProvider.publish({ tokens, accountId: "u1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransientError);
+    expect((error as TransientError).phase).toBe("commit_uncertain");
+  });
+
+  it("keeps the refusal of a post answered with a null body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 401 })));
+    await expect(xProvider.publish({ tokens, accountId: "u1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] })).rejects.toBeInstanceOf(TokenInvalidError);
+  });
 
   it("publish a text post returns the tweet id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(docs.x.createPost.body, { status: docs.x.createPost.status })));

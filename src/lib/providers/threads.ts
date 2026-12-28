@@ -147,7 +147,7 @@ async function threadsRequest(tokens: TokenSet, path: string, body?: Record<stri
     ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
     signal: AbortSignal.timeout(30_000),
   });
-  const json = await res.json().catch(() => ({})) as ThreadsJson;
+  const json = (await res.json().catch(() => null) ?? {}) as ThreadsJson;
   const failure = (phase: PublishPhase = "commit_uncertain") =>
     classifyHttp(res.status, json.error?.message, phase, { headers: res.headers, provider: "threads", body: json });
   return { res, json, ok: res.ok && !json.error, failure };

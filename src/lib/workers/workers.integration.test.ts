@@ -2163,7 +2163,7 @@ describe("outgoing-first-comment worker on Threads", () => {
     expect(published()).toBe(1);
     expect([row?.status, row?.platform_message_id]).toEqual(["sent", th.publish.body.id]);
   });
-  it.each([["a 500", { status: 500, body: {} }], ["an abort", new DOMException("aborted", "AbortError")], ["no id", { status: 200, body: {} }]])(
+  it.each([["a 500", { status: 500, body: {} }], ["a 503 with a null body", { status: 503, body: null }], ["an abort", new DOMException("aborted", "AbortError")], ["no id", { status: 200, body: {} }]])(
     "never publishes again after %s", async (_name, publish) => {
       if (!TEST_DB) return;
       answers(publish);

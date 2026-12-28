@@ -867,6 +867,14 @@ describe("publishPost: the cover must be a picture", () => {
     expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
   });
 
+  it("refuses the address a library PDF was imported from", async () => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://source/file" });
+    const [file] = await db.insert(schema.media).values({ workspace_id: WS, checksum: "imported", storage_key: "k", url: "https://cdn/imported", kind: "document" }).returning();
+    await db.insert(schema.media).values({ workspace_id: WS, checksum: "pending:1", storage_key: "", url: "", kind: "", source_url: "https://source/file", canonical_id: file!.id });
+    await expect(publishPost({ ...ids, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422 });
+  });
+
   it("takes a library picture as the cover", async () => {
     if (!TEST_DB) return;
     const ids = await fixtures({ cover_url: "https://cdn/file" });

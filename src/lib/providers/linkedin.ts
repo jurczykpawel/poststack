@@ -185,7 +185,7 @@ const beforePost = (url: string, init: RequestInit) => fetch(url, init).catch(()
 /** Images and Documents API: initialize, then send the whole file to the given LinkedIn address. */
 async function uploadAsset(accessToken: string, owner: string, mediaUrl: string, kind: "image" | "document", maxBytes: number): Promise<string> {
   const init = await beforePost(`${REST}/${kind}s?action=initializeUpload`, { method: "POST", headers: restHeaders(accessToken), body: JSON.stringify({ initializeUploadRequest: { owner } }) });
-  const json = await init.json().catch(() => ({})) as { value?: { image?: string; document?: string; uploadUrl?: string }; message?: string };
+  const json = (await init.json().catch(() => null) ?? {}) as { value?: { image?: string; document?: string; uploadUrl?: string }; message?: string };
   if (!init.ok) throw classifyHttp(init.status, json.message, "pre_commit", { headers: init.headers, provider: "linkedin", body: json });
   const urn = json.value?.[kind];
   const uploadUrl = json.value?.uploadUrl;
@@ -203,7 +203,7 @@ async function uploadVideo(accessToken: string, owner: string, url: string): Pro
   const size = await sourceSize(url, Math.min(500 * 1024 * 1024, Number(process.env.PROVIDER_DOWNLOAD_MAX_BYTES ?? process.env.MEDIA_MAX_BYTES ?? 4 * 1024 ** 3)));
   const headers = restHeaders(accessToken);
   const init = await fetch(`${REST}/videos?action=initializeUpload`, { method: "POST", headers, body: JSON.stringify({ initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } }) });
-  const json = await init.json().catch(() => ({})) as { message?: string; value?: { video: string; uploadToken?: string; uploadInstructions: { firstByte: number; lastByte: number; uploadUrl: string }[] } };
+  const json = (await init.json().catch(() => null) ?? {}) as { message?: string; value?: { video: string; uploadToken?: string; uploadInstructions: { firstByte: number; lastByte: number; uploadUrl: string }[] } };
   if (!init.ok) throw classifyHttp(init.status, json.message ?? "linkedin: video initialization failed", "pre_commit", { headers: init.headers, provider: "linkedin", body: json });
   const value = json.value;
   if (!value?.video || !Array.isArray(value.uploadInstructions) || !value.uploadInstructions.length) throw new PermanentError("linkedin: missing upload instructions");
@@ -240,7 +240,7 @@ async function waitUntilProcessed(accessToken: string, kind: keyof typeof PROCES
     const res = await fetch(`${REST}/${kind}s/${encodeURIComponent(urn)}`, { headers: restHeaders(accessToken), redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
     if (res) {
       if (res.status >= 400 && res.status < 500 && res.status !== 429) return void await res.body?.cancel();
-      const json = await res.json().catch(() => ({})) as { status?: string };
+      const json = (await res.json().catch(() => null) ?? {}) as { status?: string };
       if (json.status === "AVAILABLE") return;
       if (json.status === "PROCESSING_FAILED") throw new PermanentError(PROCESSING_FAILED[kind]);
     }

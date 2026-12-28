@@ -9,7 +9,7 @@ vi.mock("@/lib/net/safe-fetch", async (original) => {
 });
 import { linkedinProvider } from "./linkedin";
 import { isProvider } from "./index";
-import { PermanentError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
+import { PermanentError, PermissionError, RateLimitedError, TokenInvalidError, TransientError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -223,6 +223,12 @@ describe("linkedin lost connection", () => {
     const error = await publish("image", { count: 1 }).catch((e: unknown) => e) as TransientError;
     expect(error).toBeInstanceOf(TransientError);
     expect(error.phase).toBe("pre_commit");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("keeps a refusal answered with a null body", async () => {
+    const calls = stubRest((url) => url.includes("initializeUpload") ? new Response("null", { status: 403 }) : undefined);
+    await expect(publish("image", { count: 1 })).rejects.toBeInstanceOf(PermissionError);
     expect(posts(calls)).toHaveLength(0);
   });
 

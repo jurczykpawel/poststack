@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { channels, media, deliveries, posts, postPreviews, outboundDeliveries } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
@@ -201,13 +202,16 @@ export async function registerKnownMedia(
   throw new ApiError("conflict", "Media changed during registration. Retry the upload.", 409);
 }
 
-/** Library rows behind a cover address; a library file that is not a picture is refused. An address
- *  the library does not know, or a file still downloading (no kind yet), is accepted. */
+const canonicalMedia = alias(media, "canonical");
+
+/** Library rows behind a cover address, also the one a file was imported from; a library file that is
+ *  not a picture is refused. An unknown address or a file still downloading (no kind yet) is accepted. */
 export async function assertImageCover(tx: MediaTx | typeof db, workspaceId: string, coverUrl: unknown) {
   if (typeof coverUrl !== "string" || !coverUrl) return [];
-  const rows = await tx.select({ id: media.id, kind: media.kind }).from(media)
-    .where(and(eq(media.workspace_id, workspaceId), eq(media.url, coverUrl)));
-  if (rows.some(row => row.kind && row.kind !== "image")) throw new ApiError("invalid_request", "The cover must be an image. The library file at this cover URL is not one.", 422);
+  const rows = await tx.select({ id: media.id, own: media.kind, canonical: canonicalMedia.kind }).from(media)
+    .leftJoin(canonicalMedia, and(eq(canonicalMedia.id, media.canonical_id), eq(canonicalMedia.workspace_id, workspaceId)))
+    .where(and(eq(media.workspace_id, workspaceId), or(eq(media.url, coverUrl), eq(media.source_url, coverUrl))));
+  if (rows.some(row => (row.canonical || row.own || "image") !== "image")) throw new ApiError("invalid_request", "The cover must be an image. The library file at this cover URL is not one.", 422);
   return rows;
 }
 
