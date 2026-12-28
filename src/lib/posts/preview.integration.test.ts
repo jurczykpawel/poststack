@@ -255,6 +255,13 @@ describe("deliveryPostCard (a post PostStack published)", () => {
     expect(await preview.deliveryPostCard(WS, DELIVERY)).toMatchObject({ url: `https://x.com/i/web/status/${id}` });
   });
 
+  it("shows the picture of a file imported from a URL", async () => {
+    if (!TEST_DB) return;
+    const [handle] = await db.insert(s.media).values({ workspace_id: WS, checksum: "pending:import", storage_key: "", url: "", kind: "", canonical_id: MEDIA }).returning();
+    await db.update(s.deliveries).set({ payload: { format: "post", media: [{ mediaId: handle!.id }] } }).where(eq(s.deliveries.id, DELIVERY));
+    expect(await preview.deliveryPostCard(WS, DELIVERY)).toMatchObject({ imageUrl: "https://cdn.poststack.test/media/a.jpg", video: false });
+  });
+
   it("names a PDF document instead of showing a picture", async () => {
     if (!TEST_DB) return;
     await db.update(s.media).set({ kind: "document", file_name: "Guide <1>.pdf" }).where(eq(s.media.workspace_id, WS));
