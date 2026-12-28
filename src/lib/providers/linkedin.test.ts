@@ -226,6 +226,25 @@ describe("linkedin lost connection", () => {
     expect(posts(calls)).toHaveLength(0);
   });
 
+  it.each([
+    ["reading the file size", (_url: string, method: string) => method === "HEAD"],
+    ["initialization", (url: string) => url.includes("initializeUpload")],
+    ["reading a part of the file", (url: string, method: string) => url.startsWith("https://cdn.example") && method === "GET"],
+    ["sending a part", (url: string) => url.includes("dms-uploads")],
+    ["finalization", (url: string) => url.includes("finalizeUpload")],
+  ])("a video is safe to run again when it drops at %s", async (_name, at) => {
+    const calls = stubRest((url, method) => at(url, method) ? drop() : undefined);
+    const error = await publish("video", { count: 1 }).catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.phase).toBe("pre_commit");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("a video stays uncertain once the post request has started", async () => {
+    stubRest((url) => url.endsWith("/rest/posts") ? drop() : undefined);
+    await expect(publish("video", { count: 1 })).rejects.toBeInstanceOf(TypeError);
+  });
+
   it("keeps a refusal answered with a null body", async () => {
     const calls = stubRest((url) => url.includes("initializeUpload") ? new Response("null", { status: 403 }) : undefined);
     await expect(publish("image", { count: 1 })).rejects.toBeInstanceOf(PermissionError);

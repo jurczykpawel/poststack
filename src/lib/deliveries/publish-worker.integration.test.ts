@@ -526,9 +526,43 @@ describe("publish worker (AUD27)", () => {
   it("retry after a crash mid-send (status 'sending', no reconcile) -> unknown", async () => {
     if (!TEST_DB) return;
     const { postId } = await scenario();
-    await db.update(schema.deliveries).set({ status: "sending" }).where(eq(schema.deliveries.id, postId));
+    await db.update(schema.deliveries).set({ status: "sending", attempt_started_at: new Date(Date.now() - 16 * 60_000) }).where(eq(schema.deliveries.id, postId));
     await processPublish({ postId }, helpers);
     expect(await status(postId)).toBe("unknown");
+  });
+
+  it.each([null, "an earlier attempt could not reach the platform"])("a second job during a running send waits for its claim to expire (reason before the send: %s)", async (reason) => {
+    if (!TEST_DB) return;
+    const { postId } = await scenario();
+    await db.update(schema.deliveries).set({ last_error: reason }).where(eq(schema.deliveries.id, postId));
+    const editorialId = await linkEditorial(postId);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(r => { entered = r; });
+    const gate = new Promise<void>(r => { release = r; });
+    const spy = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockImplementation(async () => {
+      entered();
+      await gate;
+      return { providerHandle: "post_once", url: "https://www.tiktok.com/@me/video/1" };
+    });
+    const first = processPublish({ postId }, helpers);
+    try {
+      await started;
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sending");
+      const claim = (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!.attempt_started_at!;
+      expect(new Date((await publishJobByKey(`publish:${postId}`))!.run_at).getTime()).toBe(claim.getTime() + 15 * 60_000);
+      release();
+      await first;
+      const row = (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!;
+      expect(row).toMatchObject({ status: "sent", provider_handle: "post_once", payload: { _publishedUrl: "https://www.tiktok.com/@me/video/1" } });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(await events(editorialId)).not.toContain("post.unknown");
+    } finally {
+      release();
+      await first;
+      spy.mockRestore();
+    }
   });
 
   const editorialStatus = async (deliveryId: string) =>
@@ -1646,6 +1680,42 @@ describe("problem alert for a failed post", () => {
       expect(alerts()).toEqual([]);
       expect(await db.query.events.findMany({ where: eq(schema.events.workspace_id, WS) })).toEqual([]);
     } finally { lookup.mockRestore(); }
+  });
+
+  const HOUR = 60 * 60_000;
+  const unreachable = "The platform could not be reached. We will try again automatically.";
+  async function failBeforePublication(postId: string, attempts: number, ageMs: number) {
+    await db.update(schema.deliveries).set({ status: "scheduled", attempts, scheduled_at: new Date(Date.now() - ageMs) })
+      .where(eq(schema.deliveries.id, postId));
+    const provider = (await import("@/lib/providers/tiktok")).tiktokProvider;
+    const spy = vi.spyOn(provider, "publish").mockRejectedValue(new errs.TransientError(unreachable, "pre_commit"));
+    try { await processPublish({ postId }, helpers); } finally { spy.mockRestore(); }
+    return (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!;
+  }
+
+  it.each([["9 attempts over 25 h", 8, 25], ["10 attempts over 23 h", 9, 23]])("keeps retrying before publication after %s", async (_name, before, hours) => {
+    const { postId } = await scenario();
+    expect(await failBeforePublication(postId, before, hours * HOUR)).toMatchObject({ status: "scheduled", last_error: unreachable });
+    expect(alerts()).toEqual([]);
+  });
+
+  it("gives up after 10 attempts over 24 h with the last reason and one alert", async () => {
+    const { postId } = await scenario();
+    const row = await failBeforePublication(postId, 9, 24 * HOUR);
+    expect(row).toMatchObject({ status: "failed", attempts: 10, last_error: "The platform could not be reached." });
+    await processPublish({ postId }, helpers);
+    expect(await failedEvents()).toHaveLength(1);
+    expect(alerts()).toEqual([expect.objectContaining({ type: "delivery_failed", detail: "The platform could not be reached." })]);
+  });
+
+  it("counts a new series of attempts after Retry", async () => {
+    const { retryPost } = await import("./service");
+    const { postId } = await scenario();
+    await failBeforePublication(postId, 9, 25 * HOUR);
+    const retried = await retryPost(postId, WS);
+    expect(retried.attempts).toBe(10);
+    expect(await failBeforePublication(postId, 10, 25 * HOUR)).toMatchObject({ status: "scheduled", attempts: 11 });
+    expect(await failBeforePublication(postId, 19, 25 * HOUR)).toMatchObject({ status: "failed", attempts: 20 });
   });
 
   it("alerts once when the channel was removed, naming that channel", async () => {

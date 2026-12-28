@@ -229,6 +229,8 @@ export async function retryPost(id: string, workspaceId: string, seen?: { status
         tiktok_confirmation: "scheduled",
         last_error: null,
         attempt_started_at: null,
+        // `attempts` keeps growing (a drawn Retry button is matched by it); the new series counts from here.
+        payload: sql`${deliveries.payload} || ${JSON.stringify({ _retriedAtAttempt: existing.attempts })}::jsonb`,
         run_at: now,
         scheduled_at: now,
         updated_at: now,
