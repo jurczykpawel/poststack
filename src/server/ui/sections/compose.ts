@@ -389,7 +389,7 @@ function composeScript(): Html {
             articleUrl: this.type === "article" ? this.articleUrl.trim() || undefined : undefined,
             brand: this.brand, title: this.title.trim(), contentType: this.allMedia().length > 1 ? "carousel" : this.type,
             mediaUrls: this.allMedia().length > 1 || this.type === "carousel" ? this.allMedia() : undefined,
-            mediaUrl: this.mediaUrl.trim(), coverUrl: this.coverUrl.trim() || undefined,
+            mediaUrl: this.mediaUrl.trim(), coverUrl: this.type === "text" ? undefined : this.coverUrl.trim() || undefined,
             language: this.language || undefined,
             baseDescription: this.baseDescription || undefined, baseHashtags: this.baseHashtags || undefined,
             posts: this.selectedPlatforms().map((p) => {

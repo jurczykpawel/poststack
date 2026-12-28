@@ -442,14 +442,14 @@ interface ComposeState {
   mediaImage(url: string): boolean; mediaVideo(url: string): boolean;
   tiktokScheduleText(): string; storySplitNotice(): string; videoSec: number; licAutoStory: boolean;
   availPlatforms: Array<{ platform: string; autoStory?: boolean; autoStoryMode?: string }>;
-  brand: string; title: string; type: string; mediaUrl: string; baseDescription: string; baseHashtags: string;
+  brand: string; title: string; type: string; mediaUrl: string; coverUrl: string; baseDescription: string; baseHashtags: string;
   publishMode: string; scheduleAt: string; language: string;
   sel: Record<string, { on: boolean; override: string; autoStory?: boolean; autoStoryMode?: string }>;
   tt: { mode: string; privacy: string; disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean;
     consent: boolean; consentKey: string; allowDuet: boolean; videoDurationSec: number };
   onBrandChange(): void; tiktokConsentKey(): string; canSubmit(): boolean; blockers(): string[];
   capCount(): { n: number; lim: number; over: boolean }; limit(platform: string): number;
-  captionFor(platform: string): string; buildPayload(): { articleUrl?: string; language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
+  captionFor(platform: string): string; buildPayload(): { articleUrl?: string; coverUrl?: string; language?: string; posts: Array<Record<string, unknown>>; publish: { at?: string } };
 }
 async function composeState(): Promise<ComposeState> {
   const out = await pageHtml();
@@ -650,6 +650,15 @@ it("says on the content page when a post could not be published from Compose", a
   const location = res.headers.get("location")!;
   expect(await (await app.request(location, { headers: { cookie } })).text()).toContain("1 post was not published or scheduled");
   expect(await (await app.request(location.split("?")[0]!, { headers: { cookie } })).text()).not.toContain("was not published or scheduled");
+});
+
+it("leaves a cover typed before switching to Text out of the payload", async () => {
+  const c = await composeState();
+  c.brand = "techskills.academy"; c.onBrandChange();
+  c.title = "Text"; c.type = "video"; c.coverUrl = "https://cdn.example.test/cover.png";
+  expect(c.buildPayload().coverUrl).toBe("https://cdn.example.test/cover.png");
+  c.type = "text"; c.coverUrl = "abc";
+  expect(c.buildPayload().coverUrl).toBeUndefined();
 });
 
 it("includes the selected language in the browser payload", async () => {
