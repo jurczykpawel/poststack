@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-28
+
 ### Added
 - PRO workspaces can schedule text, images, videos and mixed media for Discord text channels using a channel webhook. Health checks pause publishing if the webhook moves to another channel.
 
