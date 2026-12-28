@@ -50,9 +50,9 @@ function dayName(day: string, tz: string): { long: string; short: string } {
 // Every action sits inside the list's htmx scope; only the address must stay where it is.
 const STAY = raw('hx-push-url="false"');
 
-function actionForm(id: string, verb: string, label: string, opts: { confirm?: string; className: string }): Html {
+function actionForm(id: string, verb: string, label: string, opts: { confirm?: string; className: string; fields?: Html }): Html {
   const act = `/queue/${id}/${verb}`;
-  return html`<form class="q-form" method="post" action="${act}" hx-post="${act}" ${STAY} hx-disabled-elt="find button"${opts.confirm ? html` hx-confirm="${opts.confirm}" data-confirm-label="${label}"` : ""}><button class="${opts.className}" type="submit">${label}</button></form>`;
+  return html`<form class="q-form" method="post" action="${act}" hx-post="${act}" ${STAY} hx-disabled-elt="find button"${opts.confirm ? html` hx-confirm="${opts.confirm}" data-confirm-label="${label}"` : ""}>${opts.fields ?? ""}<button class="${opts.className}" type="submit">${label}</button></form>`;
 }
 
 const PUBLISH_CONFIRM = "Publish this post now?";
@@ -61,6 +61,9 @@ const CANCEL_CONFIRM = "Cancel this post? It will not be published.";
 export const retryConfirm = (status: string) => status === "unknown"
   ? "This post may already be published. Check the platform first. Retrying can publish it a second time."
   : RETRY_CONFIRM;
+/** What the viewer sees when pressing Retry; the server refuses it once the post has moved on. */
+export const retrySeen = (p: { status: string; attempts: number }) =>
+  html`<input type="hidden" name="seenStatus" value="${p.status}"><input type="hidden" name="seenAttempts" value="${p.attempts}">`;
 export const deleteConfirm = (linkedPosts: number) =>
   `${linkedPosts > 1 ? `Delete the ${linkedPosts} posts that share this publication` : "Delete this post"} from PostStack? It may still be published on the platform. Deleting it here does not remove it there.`;
 
@@ -68,7 +71,7 @@ export const deleteConfirm = (linkedPosts: number) =>
 function rowActions(r: QueueRow, st: ListState): Html | string {
   const open = listHref(PATH, st, { open: r.id });
   if (r.status === "failed" || r.status === "unknown") {
-    const retry = !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: retryConfirm(r.status), className: "btn btn-secondary btn-sm" }) : "";
+    const retry = !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: retryConfirm(r.status), className: "btn btn-secondary btn-sm", fields: retrySeen(r) }) : "";
     const drop = r.status === "unknown"
       ? actionForm(r.id, "delete", "Delete post", { confirm: deleteConfirm(r.linkedPosts), className: "btn btn-ghost btn-sm" })
       : actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" });
@@ -198,7 +201,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
           ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
-          ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm" }) : ""}
+          ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm", fields: retrySeen(post) }) : ""}
           ${post.status === "unknown" ? actionForm(post.id, "delete", "Delete post", { confirm: deleteConfirm(await linkedPostCount(workspaceId, post.id)), className: "btn btn-danger btn-sm" }) : ""}
           ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
         </div>

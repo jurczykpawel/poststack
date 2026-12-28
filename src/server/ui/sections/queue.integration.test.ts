@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { users, workspaces, channels, deliveries, outboundDeliveries, rateLimitCounters } from "@/db/schema";
 import { licenseInstance } from "@/lib/license/__fixtures__/license-instance";
@@ -199,8 +199,44 @@ describe("queue section", () => {
   it("Retry re-queues an unconfirmed publication", async () => {
     if (!TEST_DB) return;
     const { id } = await seedDelivery("unknown", "boom");
-    expect((await app.request(`/queue/${id}/retry`, { method: "POST", headers: htmx() })).status).toBe(200);
+    expect((await retry(id, "unknown", 0)).status).toBe(200);
     expect(await statusOf(id)).toBe("scheduled");
+  });
+
+  const retry = (id: string, seenStatus?: string, seenAttempts?: number) => app.request(`/queue/${id}/retry`, {
+    method: "POST", headers: htmx(),
+    body: seenStatus ? new URLSearchParams({ seenStatus, seenAttempts: String(seenAttempts) }).toString() : "",
+  });
+  const jobs = async (id: string) => (await db.execute(sql`select 1 from graphile_worker.jobs where key = ${`publish:${id}`}`)).rows.length;
+
+  it("Retry from a card shown before the post changed is refused and queues nothing", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("failed");
+    expect((await retry(id, "failed", 0)).status).toBe(200);
+    await db.update(deliveries).set({ status: "unknown", attempts: 1 }).where(eq(deliveries.id, id));
+    await db.execute(sql`select graphile_worker.remove_job(${`publish:${id}`})`);
+    for (const seen of [["failed", 0], ["unknown", 0], []] as [string?, number?][]) {
+      const res = await retry(id, ...seen);
+      expect(res.status).toBe(409);
+      expect(res.headers.get("HX-Trigger")).toContain("This post has changed. Refresh the list");
+    }
+    expect(await statusOf(id)).toBe("unknown");
+    expect(await jobs(id)).toBe(0);
+    expect((await retry(id, "unknown", 1)).status).toBe(200);
+    expect(await jobs(id)).toBe(1);
+  });
+
+  it("every Retry form carries the state and attempts it was drawn with", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("unknown");
+    await db.update(deliveries).set({ attempts: 2 }).where(eq(deliveries.id, id));
+    for (const out of await views(id)) {
+      const forms = out.match(new RegExp(`<form[^>]*action="/queue/${id}/retry"[\\s\\S]*?</form>`, "g"))!;
+      for (const form of forms) {
+        expect(form).toContain('name="seenStatus" value="unknown"');
+        expect(form).toContain('name="seenAttempts" value="2"');
+      }
+    }
   });
 
   it("editing the date or text does not put an unconfirmed post back in the plan", async () => {

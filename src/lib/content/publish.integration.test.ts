@@ -854,3 +854,23 @@ describe("publishPost with a PDF document", () => {
     expect(await db.query.deliveries.findMany({ where: eq(schema.deliveries.workspace_id, WS) })).toHaveLength(0);
   });
 });
+
+describe("publishPost: the cover must be a picture", () => {
+  const cover = async (kind: string, url: string) => db.insert(schema.media)
+    .values({ workspace_id: WS, checksum: `c${Math.random()}`, storage_key: "k", url, kind });
+
+  it.each(["document", "video"])("refuses a library %s as the cover", async (kind) => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://cdn/file" });
+    await cover(kind, "https://cdn/file");
+    await expect(publishPost({ ...ids, when: "now" }, WS, fakeRegister)).rejects.toMatchObject({ status: 422, message: expect.stringContaining("cover must be an image") });
+    expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
+  });
+
+  it("takes a library picture as the cover", async () => {
+    if (!TEST_DB) return;
+    const ids = await fixtures({ cover_url: "https://cdn/file" });
+    await cover("image", "https://cdn/file");
+    expect((await publishPost({ ...ids, when: "now" }, WS, fakeRegister)).delivery.status).toBe("scheduled");
+  });
+});

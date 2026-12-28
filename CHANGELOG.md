@@ -15,6 +15,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - LinkedIn: publish a PDF as a scrollable document from your profile or Company Page. Choose the “Document (PDF)” type, pick a PDF from your library or computer and give it a title. PDFs up to 100 MB and 300 pages; the media library also accepts them through the API, with an optional file name.
 
 ### Fixed
+- A post whose publication the platform did not confirm is published again only when you choose Retry: pausing and resuming its channel no longer sends it.
+- Retry pressed on a page that is out of date is refused with a message to refresh the list.
+- A video or PDF from the library can no longer be used as a cover (422).
 - Published LinkedIn posts now have a link to the live post, including posts published earlier.
 - A post whose publication the platform did not confirm can no longer be canceled and sent back to the plan, in the dashboard or through the API (409). Check the platform, then retry it (this can publish it twice) or delete it from PostStack.
 - A very long word no longer makes the content page scroll sideways.

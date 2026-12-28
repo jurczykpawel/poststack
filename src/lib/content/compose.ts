@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { createContent, createPost } from "./service";
 import { ApiError } from "@/lib/api/response";
 import { db } from "@/lib/db";
+import { assertImageCover } from "@/lib/media/service";
 import { content as contentTable, posts as postsTable } from "@/db/schema";
 import type { EditorialPlatform } from "@/lib/brands/platforms";
 import { VIDEO_TYPES, tiktokPostSettings, youtubePostSettings, type TikTokPostSettings, type YouTubePostSettings, type AutoReplyInput } from "./schemas";
@@ -50,6 +51,7 @@ export function isVideoMedia(mediaUrl: string, contentType?: string): boolean {
 export async function composeContent(input: ComposeInput, workspaceId: string, draftId?: string): Promise<{ contentId: string; postIds: string[] }> {
   if (!input.brand?.trim()) throw new Error("brand is required");
   if (!input.title?.trim()) throw new Error("title is required");
+  await assertImageCover(db, workspaceId, input.coverUrl); // before anything is written
   const urls = (input.mediaUrls ?? [input.mediaUrl]).filter(Boolean);
   const carousel = urls.length > 1 || input.contentType === "carousel";
   const video = isVideoMedia(input.mediaUrl, input.contentType);

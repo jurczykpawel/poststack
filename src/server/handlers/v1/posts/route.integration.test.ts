@@ -172,6 +172,16 @@ describe.skipIf(!TEST_DB)("/api/v1/posts", () => {
     expect((await late.json()).error.message).toContain("already publishing");
     expect((await db.query.posts.findFirst({ where: eq(s.posts.id, postId) }))!.description).toBe("Price 99");
   });
+  it("refuses a library file that is not a picture as the cover when saving", async () => {
+    const url = "https://example.com/brief.pdf";
+    await db.insert(s.media).values({ workspace_id: WS, checksum: `pdf${Math.random()}`, storage_key: "pdf", url, kind: "document" });
+    const { postId } = await deliveryFixture();
+    for (const res of [await call("POST", "/posts", { platform: "instagram", coverUrl: url }), await call("PATCH", `/posts/${postId}`, { coverUrl: url })]) {
+      expect(res.status).toBe(422);
+      expect((await res.json()).error.message).toContain("cover must be an image");
+    }
+    expect((await db.query.posts.findFirst({ where: eq(s.posts.id, postId) }))!.cover_url).toBeNull();
+  });
   it("waits for a delivery claim and rejects the edit after it becomes sending", async () => {
     const { postId, delivery } = await deliveryFixture();
     let ready!: () => void;
