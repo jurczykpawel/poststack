@@ -1,4 +1,5 @@
 import { validateComposeCarousel } from "./compose-media";
+import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { carouselMaxMessage, carouselMinMessage, photoLimit, photoMaxMessage, photosOnlyMessage } from "@/lib/providers/validate";
 import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
@@ -114,7 +115,7 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { captionLimits: Record<string, number>; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { comment: { max: number | null; note: string | null } | null; captionLimits: Record<string, number>; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
 /** Longest caption per content type on this platform, never past what the composer itself accepts. */
 function captionLimits(platform: string): Record<string, number> {
@@ -143,7 +144,9 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
         .filter((s) => s.channel && !noTarget(s))
         .map((s) => {
           const photoMax = photoLimit(getProviderForPlatform(s.platform).capabilities());
+          const commenter = firstCommenter(s.platform);
           return {
+          comment: commenter ? { max: commenter.limit?.max ?? null, note: commenter.note ?? null } : null,
           photoMax,
           photosOnlyHint: photosOnlyMessage(photoMax),
           autoStory: channelRows.find(c => c.id === s.channel!.id)?.default_auto_story,
@@ -284,10 +287,11 @@ function composeScript(): Html {
         get hasBrands() { return this.brandList.length > 0; },
         STORY: { facebook: true, instagram: true },
         AUTOREPLY: { facebook: true, instagram: true },
-        COMMENT: { facebook: true, instagram: true, youtube: true },
         canStory(p) { return !!this.STORY[p]; },
         canAutoReply(p) { return !!this.AUTOREPLY[p]; },
-        canComment(p) { return !!this.COMMENT[p]; },
+        commentOpt(p) { return this.availPlatforms.find(x => x.platform === p)?.comment || null; },
+        canComment(p) { return !!this.commentOpt(p); },
+        commentOver(p) { var max = this.commentOpt(p)?.max; return max && this.licFirstComment ? Math.max(0, ((this.sel[p] && this.sel[p].firstComment) || "").trim().length - max) : 0; },
         hasAutomation(p) { return this.canComment(p) || this.canStory(p) || this.canAutoReply(p); },
         autoTargets() { return this.selectedPlatforms().filter((p) => this.hasAutomation(p.platform)); },
         onBrandChange() {
@@ -351,6 +355,7 @@ function composeScript(): Html {
         blockers() {
           var b = [], draft = this.publishMode === "draft", sp = this.selectedPlatforms(), media = this.allMedia();
           if (!this.brand) b.push("Choose a brand");
+          if (!draft) sp.forEach(p => { var over = this.commentOver(p.platform); if (over) b.push("Shorten the " + p.name + " first comment by " + over + (over === 1 ? " character" : " characters")); });
           if (!this.title.trim()) b.push("Add a title");
           if (this.mediaBusy) b.push("Wait for the media upload to finish");
           if (!draft && !["article", "text"].includes(this.type) && !this.mediaUrl.trim()) b.push("Add media");
@@ -596,7 +601,9 @@ async function composePage(
                   <summary>${icon("chevron", "auto-chev", 14)}<span class="auto-glyph" :style="'color:'+p.color" x-html="p.glyph"></span><span class="auto-t" x-text="p.name"></span><span class="auto-n" x-text="autoLabels(p.platform)"></span></summary>
                   <div class="auto-body">
                     <template x-if="canComment(p.platform) && licFirstComment">
-                      <label class="fld"><span>First comment <small>(auto-posted under the post)</small></span><textarea x-model="sel[p.platform].firstComment" rows="2" placeholder="e.g. 👇 Comment WORD and I'll DM you the link"></textarea></label>
+                      <label class="fld"><span>First comment <small>(auto-posted under the post)</small></span><textarea x-model="sel[p.platform].firstComment" rows="2" placeholder="e.g. 👇 Comment WORD and I'll DM you the link"></textarea>
+                        <small class="compose-counter" x-show="commentOpt(p.platform)?.max" :class="commentOver(p.platform) ? 'over' : ''" x-text="(sel[p.platform].firstComment || '').trim().length + ' / ' + commentOpt(p.platform)?.max"></small>
+                        <small class="card-hint" x-show="commentOpt(p.platform)?.note" x-text="commentOpt(p.platform)?.note"></small></label>
                     </template>
                     <template x-if="canComment(p.platform) && !licFirstComment">${lockChip("First comment")}</template>
                     <template x-if="canStory(p.platform) && licAutoStory">

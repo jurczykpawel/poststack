@@ -54,6 +54,18 @@ describe("x provider", () => {
     await expect(xProvider.healthCheck(tokens)).rejects.toThrow(); // not coerced into accountId
   });
 
+  it("comments on a post with one reply to it", async () => {
+    const fetch = vi.fn(async () => Response.json(docs.x.createReply.body, { status: docs.x.createReply.status }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await xProvider.commentOnPost!(tokens, "1445880548472328192", "Link in the comments"))
+      .toEqual({ platformMessageId: docs.x.createReply.body.data.id });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.twitter.com/2/tweets");
+    expect(request.method).toBe("POST");
+    expect(JSON.parse(String(request.body))).toEqual({ text: "Link in the comments", reply: { in_reply_to_tweet_id: "1445880548472328192" } });
+  });
+
   it("publish a text post returns the tweet id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(docs.x.createPost.body, { status: docs.x.createPost.status })));
     const h = await xProvider.publish({ tokens, accountId: "u1", request: { format: "text", media: [], caption: "hi" }, mediaUrls: [] });

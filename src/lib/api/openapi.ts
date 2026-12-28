@@ -163,7 +163,7 @@ export const openApiSpec = {
               storySegmentsPending: { type: "boolean", description: "Instagram deliveries only: true while a media URL is still being ingested, so storySegments is not known yet; read the post again after ingest." },
               firstComment: {
                 type: "object",
-                description: "Existing outbound ledger status takes precedence. Without a row, eligibility is evaluated NOW, not recorded at publish time: awaiting_publish unless sent, then no_text, unlicensed, unsupported_platform, private_post in that order. A sent, eligible delivery awaiting its comment worker has not_attempted with no reason.",
+                description: "The automatic first comment (Facebook, Instagram, YouTube, X). A firstComment over 280 characters on an X post is refused with 422 before publishing (PRO); a too long saved channel default does not stop the post, the comment ends `expired` with the reason in lastError. An X comment is a reply to the post, billed by X to the app owner (more with a link). Existing outbound ledger status takes precedence. Without a row, eligibility is evaluated NOW, not recorded at publish time: awaiting_publish unless sent, then no_text, unlicensed, unsupported_platform, private_post in that order. A sent, eligible delivery awaiting its comment worker has not_attempted with no reason.",
                 required: ["status", "commentId", "attempts", "lastError"],
                 properties: {
                   status: { type: "string", enum: ["pending", "sending", "sent", "failed", "held", "expired", "unknown", "not_attempted"] },

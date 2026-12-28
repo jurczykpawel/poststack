@@ -156,6 +156,14 @@ describe("channels service — getChannel + mutations are workspace-scoped", () 
     expect((await svc.getChannel(WS_A, id))?.default_first_comment).toBeNull();
   });
 
+  it("refuses a default first comment longer than the platform takes and keeps the saved one", async () => {
+    if (!TEST_DB) return;
+    const id = await makeChannel(WS_A, { platform: "twitter", platformId: "FCX" });
+    await svc.setChannelDefaultFirstComment(WS_A, id, "a".repeat(280));
+    await expect(svc.setChannelDefaultFirstComment(WS_A, id, "b".repeat(285))).rejects.toThrow("shorten it by 5 characters");
+    expect((await svc.getChannel(WS_A, id))?.default_first_comment).toBe("a".repeat(280));
+  });
+
   it("AIDISC2: setChannelDefaultAiDisclosure sets, trims, and clears the channel's declaration", async () => {
     if (!TEST_DB) return;
     const id = await makeChannel(WS_A, { platform: "instagram", platformId: "AID1" });

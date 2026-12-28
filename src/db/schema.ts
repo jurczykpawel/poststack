@@ -279,7 +279,7 @@ export const channels = pgTable("channels", {
 	// FIRSTCOMMENT1: default "first comment" auto-posted under every post published to this channel
 	// (link-in-first-comment / CTA / hashtags). NULL/empty = off. A per-post `firstComment` on the
 	// PublishRequest overrides it. Only used on publishable platforms whose provider implements
-	// commentOnPost (facebook / instagram / youtube).
+	// commentOnPost (facebook / instagram / youtube / x).
 	default_first_comment: text("default_first_comment"),
 	default_auto_story: boolean("default_auto_story").default(false).notNull(),
 	default_auto_story_mode: autoStoryMode("default_auto_story_mode").default("card").notNull(),

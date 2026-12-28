@@ -1,8 +1,66 @@
 import type { Platform } from "@/db/schema";
 import type { PublishRequest } from "@/lib/providers/types";
-import { hasFeature } from "@/lib/license/gate";
 import { getProvider, getSupportedPlatforms } from "@/lib/platforms/registry";
 import { youtubePrivacy } from "@/lib/providers/youtube";
+import type { TokenData } from "@/lib/platforms/base";
+import { MessagingPolicyError, RateLimitError, UnclearSendError } from "@/lib/platforms/errors";
+import { getProviderForPlatform, isPublishablePlatform } from "@/lib/providers";
+import { PermanentError, RateLimitedError, TransientError } from "@/lib/providers/errors";
+import { toTokenSet } from "@/lib/providers/token-codec";
+import { ApiError } from "@/lib/api/response";
+
+/** Loaded on use: the delivery service imports this file, and the license reads the env on load. */
+const licensed = async () => (await import("@/lib/license/gate")).hasFeature("first_comment");
+
+export interface FirstCommenter {
+  /** Longest comment the platform takes, and its name for the message; absent = not checked here. */
+  limit?: { max: number; label: string };
+  /** Shown next to the comment field. */
+  note?: string;
+  send(tokens: TokenData, postId: string, text: string): Promise<{ platformMessageId: string | null }>;
+}
+
+/** How a comment goes under an own post: the inbox provider's way, else the publish provider's. */
+export function firstCommenter(platform: string): FirstCommenter | undefined {
+  if (getSupportedPlatforms().includes(platform as Platform)) {
+    const inbox = getProvider(platform as Platform);
+    if (inbox.commentOnPost) return { send: (tokens, postId, text) => inbox.commentOnPost!(tokens, postId, text) };
+  }
+  if (!isPublishablePlatform(platform)) return undefined;
+  const publisher = getProviderForPlatform(platform);
+  if (!publisher.commentOnPost) return undefined;
+  const max = publisher.capabilities(platform).find((c) => c.format === "text")?.caption?.maxLength;
+  return {
+    limit: max ? { max, label: publisher.label } : undefined,
+    note: publisher.commentNotice,
+    async send(tokens, postId, text) {
+      const tooLong = firstCommentTooLong(platform, text);
+      if (tooLong) throw new MessagingPolicyError(tooLong);
+      try {
+        return await publisher.commentOnPost!(toTokenSet(tokens), postId, text);
+      } catch (error) {
+        // In the delivery's terms; a dead token is understood as it is.
+        if (error instanceof RateLimitedError) throw new RateLimitError(error.message, error.retryAfterSeconds * 1000);
+        if (error instanceof PermanentError) throw new MessagingPolicyError(error.message);
+        if (error instanceof TransientError && error.phase === "commit_uncertain") throw new UnclearSendError(error.message);
+        throw error;
+      }
+    },
+  };
+}
+
+export function firstCommentTooLong(platform: string, text: string): string | undefined {
+  const limit = firstCommenter(platform)?.limit;
+  const over = limit ? text.trim().length - limit.max : 0;
+  if (over <= 0) return undefined;
+  return `First comment is too long for ${limit!.label}: shorten it by ${over} character${over === 1 ? "" : "s"} (limit ${limit!.max}).`;
+}
+
+/** Refuse a post's own too long comment before anything goes out; only where it would be sent. */
+export async function assertFirstCommentFits(platform: string, comment: string | undefined): Promise<void> {
+  const tooLong = comment ? firstCommentTooLong(platform, comment) : undefined;
+  if (tooLong && await licensed()) throw new ApiError("invalid_request", tooLong, 422);
+}
 
 export type FirstCommentSkipReason = "no_text" | "unlicensed" | "unsupported_platform" | "private_post";
 
@@ -13,10 +71,8 @@ export async function firstCommentEligibility(
 ): Promise<{ text: string; reason?: FirstCommentSkipReason }> {
   const text = (request.firstComment ?? channel.default_first_comment ?? "").trim();
   if (!text) return { text, reason: "no_text" };
-  if (!(await hasFeature("first_comment"))) return { text, reason: "unlicensed" };
-  if (!getSupportedPlatforms().includes(channel.platform) || !getProvider(channel.platform).commentOnPost) {
-    return { text, reason: "unsupported_platform" };
-  }
+  if (!(await licensed())) return { text, reason: "unlicensed" };
+  if (!firstCommenter(channel.platform)) return { text, reason: "unsupported_platform" };
   // YouTube refuses comments on a private video (403), so the comment could only fail and alert.
   if (channel.platform === "youtube" && youtubePrivacy(request.options) === "private") return { text, reason: "private_post" };
   return { text };

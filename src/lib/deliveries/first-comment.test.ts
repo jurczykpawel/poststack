@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { firstCommentEligibility } from "./first-comment";
+import { firstCommenter, firstCommentEligibility, firstCommentTooLong } from "./first-comment";
 import { hasFeature } from "@/lib/license/gate";
 
 vi.mock("@/lib/env", () => ({ env: {} }));
@@ -35,6 +35,24 @@ describe("firstCommentEligibility", () => {
   });
   it.each(["unlisted", "public"])("comments on a YouTube video published as %s (recorded: accepted on unlisted)", async (privacyStatus) => {
     expect(await firstCommentEligibility({ ...channel, platform: "youtube" }, { options: { privacyStatus } })).toEqual({ text: "default" });
+  });
+  it("comments on X, and an empty override still suppresses the default there", async () => {
+    const x = { ...channel, platform: "twitter" as const };
+    expect(await firstCommentEligibility(x, {})).toEqual({ text: "default" });
+    expect(await firstCommentEligibility(x, { firstComment: "" })).toEqual({ text: "", reason: "no_text" });
+    vi.mocked(hasFeature).mockResolvedValue(false);
+    expect(await firstCommentEligibility(x, {})).toEqual({ text: "default", reason: "unlicensed" });
+  });
+  it.each(["facebook", "instagram", "youtube", "twitter"] as const)("has a way to comment on %s", (platform) => {
+    expect(firstCommenter(platform)).toBeDefined();
+  });
+  it.each(["linkedin", "threads", "telegram", "gmail", "tiktok", "discord"] as const)("has none on %s", (platform) => {
+    expect(firstCommenter(platform)).toBeUndefined();
+  });
+  it("says how much to shorten an X comment, and only there", () => {
+    expect(firstCommentTooLong("twitter", "a".repeat(280))).toBeUndefined();
+    expect(firstCommentTooLong("twitter", "a".repeat(283))).toBe("First comment is too long for X (Twitter): shorten it by 3 characters (limit 280).");
+    expect(firstCommentTooLong("instagram", "a".repeat(5000))).toBeUndefined();
   });
   it("treats absent text as empty", async () => {
     expect(await firstCommentEligibility({ ...channel, default_first_comment: null }, {})).toEqual({

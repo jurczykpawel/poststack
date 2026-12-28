@@ -14,6 +14,7 @@ import { youtubeFormat } from "@/lib/providers/youtube-format";
 import { PermanentError } from "@/lib/providers/errors";
 import { assertTikTokPhotoUrls, isTikTokPhotoFormat, TIKTOK_PHOTO_DOMAIN_MSG } from "@/lib/providers/tiktok";
 import { parseScheduledAt } from "./schedule";
+import { assertFirstCommentFits } from "./first-comment";
 
 export type DeliveryRow = typeof deliveries.$inferSelect;
 
@@ -32,6 +33,7 @@ export type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function validateDeliveryRequest(request: PublishRequest, workspaceId: string, platform: string, waitForMedia = false, channel?: { video_carousel?: string }) {
   const v = validate(getProviderForPlatform(platform), request, { platform });
   if (!v.ok) throw new ApiError("invalid_request", v.errors.join("; "), 422);
+  await assertFirstCommentFits(platform, request.firstComment);
 
   const assets = [];
   const allowIngesting = waitForMedia && !(platform === "facebook" && request.format === "carousel");

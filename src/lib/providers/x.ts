@@ -2,7 +2,7 @@ import { oauthCredentials } from "./oauth-credentials";
 import { postUrlFor } from "@/lib/posts/post-url";
 import type { TokenSet } from "./types";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle } from "./types";
-import { PermanentError } from "./errors";
+import { PermanentError, TransientError } from "./errors";
 import { classifyHttp, oauth2Refresh } from "./http";
 import { asString } from "./util";
 
@@ -13,6 +13,19 @@ const CAPS: FormatCapability[] = [
   { format: "image", media: { min: 1, max: 4, kinds: ["image"] }, caption: { maxLength: 280, required: false }, mediaIngestion: "chunked_upload" },
   { format: "video", media: { min: 1, max: 1, kinds: ["video"] }, caption: { maxLength: 280, required: false }, mediaIngestion: "chunked_upload" },
 ];
+
+/** `POST /2/tweets`, for a post and for a reply to one. */
+async function createTweet(tokens: TokenSet, body: Record<string, unknown>, signal?: AbortSignal) {
+  const res = await fetch(`${API}/tweets`, {
+    method: "POST", signal,
+    headers: { authorization: `Bearer ${tokens.accessToken}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as { data?: { id?: unknown }; detail?: string };
+  const id = asString(json.data?.id); // PSA51: narrow before trusting
+  const failure = () => classifyHttp(res.status, json.detail, "commit_uncertain", { headers: res.headers, provider: "x", body: json });
+  return { res, id, failure };
+}
 
 export const xProvider: Provider = {
   id: "x",
@@ -62,6 +75,16 @@ export const xProvider: Provider = {
     return { accountId: id, displayName: json.data?.username, handle: json.data?.username };
   },
 
+  commentNotice: "X charges the app owner for every comment, and more when it contains a link.",
+
+  async commentOnPost(tokens: TokenSet, postId: string, message: string) {
+    const { res, id, failure } = await createTweet(tokens, { text: message, reply: { in_reply_to_tweet_id: postId } }, AbortSignal.timeout(30_000));
+    // A server error or a success without an id may still have posted the reply.
+    if (res.status >= 500 || (res.ok && !id)) throw new TransientError(`X did not confirm the comment (${res.status}).`);
+    if (!res.ok || !id) throw failure();
+    return { platformMessageId: id };
+  },
+
   async publish({ tokens, request }): Promise<PublishHandle> {
     if (request.format !== "text") {
       // Media (image/video) needs a prior chunked media upload (v1.1 media/upload INIT/APPEND/FINALIZE)
@@ -72,17 +95,11 @@ export const xProvider: Provider = {
     // tweet-create call itself, not the (unimplemented) media-upload call above.
     const aiDisclosed =
       typeof request.options?.aiDisclosed === "boolean" ? request.options.aiDisclosed : undefined;
-    const res = await fetch(`${API}/tweets`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokens.accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        text: request.caption ?? "",
-        ...(aiDisclosed !== undefined ? { made_with_ai: aiDisclosed } : {}),
-      }),
+    const { res, id: handle, failure } = await createTweet(tokens, {
+      text: request.caption ?? "",
+      ...(aiDisclosed !== undefined ? { made_with_ai: aiDisclosed } : {}),
     });
-    const json = (await res.json().catch(() => ({}))) as { data?: { id?: unknown }; detail?: string };
-    const handle = asString(json.data?.id); // PSA51: narrow before trusting
-    if (!res.ok || !handle) throw classifyHttp(res.status, json.detail, "commit_uncertain", { headers: res.headers, provider: "x", body: json });
+    if (!res.ok || !handle) throw failure();
     return { providerHandle: handle, url: postUrlFor("twitter", handle) ?? undefined };
   },
 };
