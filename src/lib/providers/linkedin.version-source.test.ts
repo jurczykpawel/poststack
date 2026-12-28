@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LINKEDIN_API_VERSION } from "./linkedin";
 
@@ -31,13 +32,20 @@ it.each([
 ])("LinkedIn reminder for %s in %s returns %s", (version, today, expected) => {
   const workflow = readFileSync(".github/workflows/linkedin-api-version-check.yml", "utf8");
   const script = workflow.split("run: |\n")[1].split("\n      - ")[0];
-  const result = spawnSync("bash", ["-eo", "pipefail", "-c", script
-    .replace("src/lib/providers/linkedin.ts", "/dev/stdin")
-    .replace("$(date -u +%Y%m)", today)], {
-    input: `export const LINKEDIN_API_VERSION = "${version}";\n`,
-    env: { ...process.env, GITHUB_OUTPUT: "/dev/stdout" },
-    encoding: "utf8",
-  });
-  expect(result.status).toBe(expected === null ? 1 : 0);
-  if (expected !== null) expect(result.stdout).toContain(`due=${expected}`);
+  const root = mkdtempSync(join(tmpdir(), "linkedin-reminder-"));
+  try {
+    const output = join(root, "output");
+    writeFileSync(output, "");
+    mkdirSync(join(root, "src/lib/providers"), { recursive: true });
+    writeFileSync(join(root, "src/lib/providers/linkedin.ts"), `export const LINKEDIN_API_VERSION = "${version}";\n`);
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script.replace("$(date -u +%Y%m)", today)], {
+      cwd: root,
+      env: { ...process.env, GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(expected === null ? 1 : 0);
+    if (expected !== null) expect(readFileSync(output, "utf8")).toContain(`due=${expected}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
