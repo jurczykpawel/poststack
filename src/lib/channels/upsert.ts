@@ -96,6 +96,8 @@ export async function upsertChannels(
     grantedScopes?: string[];
     deferDrain?: boolean;
     reconnectPlatformId?: string;
+    /** Called with the encrypted token each account was written with. */
+    onSaved?: (platformId: string, tokenEncrypted: string) => void;
     explicitlySelected?: boolean;
     /** Link these channels to a managed connection (account_sources.id). Stamped on derived channels. */
     sourceId?: string | null;
@@ -262,6 +264,7 @@ export async function upsertChannels(
         .returning({ id: channels.id });
 
       if (!channel) continue;
+      opts.onSaved?.(account.platformId, encryptedTokens);
       const recovered = await recovery.enqueue(channel.id);
       out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live && recovery.status !== "disabled", displayName: account.displayName });
     }

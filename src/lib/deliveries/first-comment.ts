@@ -66,12 +66,12 @@ export async function assertFirstCommentFits(platform: string, comment: string |
   if (tooLong && await licensed()) throw new ApiError("invalid_request", tooLong, 422);
 }
 
-export type FirstCommentSkipReason = "no_text" | "unlicensed" | "unsupported_platform" | "missing_permission" | "private_post";
+export type FirstCommentSkipReason = "no_text" | "unlicensed" | "unsupported_platform" | "missing_permission" | "private_post" | "post_id_unknown";
 
 /** Shared eligibility for enqueue and read-time explanation; an empty override suppresses defaults. */
 export async function firstCommentEligibility(
   channel: { platform: Platform; default_first_comment: string | null; metadata?: unknown },
-  request: Pick<PublishRequest, "firstComment" | "options">,
+  request: Pick<PublishRequest, "firstComment" | "options"> & { _postIdUnknown?: boolean },
 ): Promise<{ text: string; reason?: FirstCommentSkipReason }> {
   const text = (request.firstComment ?? channel.default_first_comment ?? "").trim();
   if (!text) return { text, reason: "no_text" };
@@ -83,5 +83,7 @@ export async function firstCommentEligibility(
   if (commenter.scope && granted && !granted.includes(commenter.scope)) return { text, reason: "missing_permission" };
   // YouTube refuses comments on a private video (403), so the comment could only fail and alert.
   if (channel.platform === "youtube" && youtubePrivacy(request.options) === "private") return { text, reason: "private_post" };
+  // Set at publication: there is no post to reply to.
+  if (request._postIdUnknown) return { text, reason: "post_id_unknown" };
   return { text };
 }

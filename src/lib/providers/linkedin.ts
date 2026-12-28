@@ -1,4 +1,5 @@
 import { oauthCredentials } from "./oauth-credentials";
+import { postUrlFor } from "@/lib/posts/post-url";
 import { safeFetch } from "@/lib/media/ssrf";
 import { sourceSize, sourceRange } from "./range-source";
 import { readProviderBody } from "./download";
@@ -155,7 +156,7 @@ async function createPost(accessToken: string, author: string, caption: string, 
   const id = res.headers.get("x-restli-id");
   await ensureOk(res, "post failed", "commit_uncertain");
   if (!id) throw new TransientError("LinkedIn accepted the post but returned no post id. Check LinkedIn before sending it again.", "commit_uncertain");
-  return { providerHandle: id };
+  return { providerHandle: id, url: postUrlFor("linkedin", id) ?? undefined };
 }
 
 /** Throw the classified error of a refused request; drop the unread body of an accepted one. */
@@ -176,9 +177,14 @@ async function uploadDocument(accessToken: string, owner: string, mediaUrl: stri
   return document;
 }
 
+/** For upload steps: nothing is published yet, so a lost connection is safe to run again. */
+const beforePost = (url: string, init: RequestInit) => fetch(url, init).catch(() => {
+  throw new TransientError("LinkedIn could not be reached during the upload. We will try again automatically.", "pre_commit");
+});
+
 /** Images and Documents API: initialize, then send the whole file to the given LinkedIn address. */
 async function uploadAsset(accessToken: string, owner: string, mediaUrl: string, kind: "image" | "document", maxBytes: number): Promise<string> {
-  const init = await fetch(`${REST}/${kind}s?action=initializeUpload`, { method: "POST", headers: restHeaders(accessToken), body: JSON.stringify({ initializeUploadRequest: { owner } }) });
+  const init = await beforePost(`${REST}/${kind}s?action=initializeUpload`, { method: "POST", headers: restHeaders(accessToken), body: JSON.stringify({ initializeUploadRequest: { owner } }) });
   const json = await init.json().catch(() => ({})) as { value?: { image?: string; document?: string; uploadUrl?: string }; message?: string };
   if (!init.ok) throw classifyHttp(init.status, json.message, "pre_commit", { headers: init.headers, provider: "linkedin", body: json });
   const urn = json.value?.[kind];
@@ -188,7 +194,7 @@ async function uploadAsset(accessToken: string, owner: string, mediaUrl: string,
   const src = await safeFetch(mediaUrl);
   if (!src.ok) { await src.body?.cancel(); throw new PermanentError(`linkedin: cannot fetch media (${src.status})`); }
   const bytes = await readProviderBody(src, maxBytes);
-  const put = await fetch(uploadUrl, { method: "PUT", redirect: "error", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/octet-stream" }, body: bytes });
+  const put = await beforePost(uploadUrl, { method: "PUT", redirect: "error", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/octet-stream" }, body: bytes });
   await ensureOk(put, `${kind} upload failed`);
   return urn;
 }

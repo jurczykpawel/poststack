@@ -2202,6 +2202,34 @@ describe("outgoing-first-comment worker on Threads", () => {
   });
 });
 
+describe("outgoing-first-comment worker on X", () => {
+  const fetcher = vi.fn();
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.update(s.channels).set({ platform: "twitter" }).where(eq(s.channels.id, CH));
+    fetcher.mockReset();
+    vi.stubGlobal("fetch", fetcher);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["a dropped connection", () => { throw new TypeError("fetch failed"); }],
+    ["a timeout", () => { throw new DOMException("timed out", "TimeoutError"); }],
+    ["a null body", () => new Response("null", { status: 201 })],
+    ["an unreadable body", () => new Response("<", { status: 201 })],
+  ])("sends at most one reply after %s", async (_name, answer) => {
+    if (!TEST_DB) return;
+    fetcher.mockImplementation(async () => answer());
+    const key = `d-x-${Math.random()}`;
+    for (let i = 0; i < 2; i++) {
+      await w.processOutgoingFirstComment({ channelId: CH, postId: "1445880548472328192", text: "Link", idempotencyKey: key }, helpers).catch(() => {});
+    }
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(row?.status).toBe("unknown");
+  });
+});
+
 describe("sequence-step worker", () => {
   // Meta steps are only sent inside the 24 h window; keep the shared conversation fresh for the tests below.
   beforeEach(async () => {

@@ -157,7 +157,9 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
   const platform = platformForConnectId(args.platform) as Platform;
   // License gate: a non-Meta channel needs `non_meta_channels` (throws ProRequiredError → 402).
   await assertChannelsAllowed(workspaceId, platform, [account]);
+  let savedToken: string | undefined;
   await upsertChannels(workspaceId, platform, [account], {
+    onSaved: (platformId, token) => { if (platformId === info.accountId) savedToken = token; },
     connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? info.accountId : undefined,
     grantedScopes: tokens.grantedScopes,
   });
@@ -168,10 +170,10 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
       eq(channels.platform, platform),
       eq(channels.platform_id, info.accountId),
     ),
-    columns: { id: true, token_encrypted: true },
+    columns: { id: true },
   });
-  // Best effort: an unreadable answer keeps the earlier record.
-  await recordGrantedScopes(ch!.id, await provider.inspectScopes?.(tokens), workspaceId, ch!.token_encrypted).catch(() => {});
+  // Best effort: an unreadable answer keeps the earlier record. Only the token saved here gets these scopes.
+  await recordGrantedScopes(ch!.id, await provider.inspectScopes?.(tokens), workspaceId, savedToken!).catch(() => {});
   // Sweep any pre-migration handle-keyed orphan for this same account (SEEDCH1 self-cleanup).
   await softDeleteReauthOrphans(workspaceId, platform, info.handle, ch!.id);
   return { channelId: ch!.id, accountId: info.accountId, clearCookies: [clearOAuthStateCookie(), clearPkceCookie()] };

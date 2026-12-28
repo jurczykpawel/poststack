@@ -64,7 +64,7 @@ beforeEach(async () => {
   channelId = await addChannel(workspaceId, "Main page");
 });
 
-async function addChannel(ws: string, name: string, platform: "facebook" | "tiktok" | "linkedin" = "facebook"): Promise<string> {
+async function addChannel(ws: string, name: string, platform: "facebook" | "tiktok" | "linkedin" | "threads" = "facebook"): Promise<string> {
   const [ch] = await db.insert(channels).values({
     workspace_id: ws, platform, platform_id: `acct-${Math.random()}`, display_name: name,
     token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: "w", status: "active",
@@ -406,6 +406,14 @@ describe("queue post panel", () => {
     expect(out).toContain("https://example.test/p/1");
     expect(out).not.toContain(`/queue/${id}/cancel`);
     expect(out).toContain(`href="/queue/${id}"`);
+  });
+
+  it("says why no first comment followed a published Threads post", async () => {
+    if (!TEST_DB) return;
+    const ch = await addChannel(workspaceId, "Talk", "threads");
+    const id = await seed({ status: "sent", channel: ch, caption: "Out" });
+    await db.update(deliveries).set({ payload: { format: "text", media: [], caption: "Out", firstComment: "Link", _postIdUnknown: true } }).where(eq(deliveries.id, id));
+    expect(await page(`/queue?open=${id}`)).toContain("First comment not posted: Threads did not return the ID of this post.");
   });
 
   it("leaves TikTok settings review as the only path for a post waiting on it", async () => {

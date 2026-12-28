@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { xProvider } from "./x";
 import { isProvider } from "./index";
-import { TokenInvalidError } from "./errors";
+import { PaymentRequiredError, PermissionError, RateLimitedError, TokenInvalidError } from "./errors";
 import docs from "../../../tests/fixtures/provider-docs/publish-responses.json";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -65,6 +65,12 @@ describe("x provider", () => {
     expect(request.method).toBe("POST");
     expect(JSON.parse(String(request.body))).toEqual({ text: "Link in the comments", reply: { in_reply_to_tweet_id: "1445880548472328192" } });
   });
+
+  it.each([[429, RateLimitedError], [401, TokenInvalidError], [402, PaymentRequiredError], [403, PermissionError]])(
+    "keeps the refusal of a comment answered %i with a null body", async (status, kind) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status })));
+      await expect(xProvider.commentOnPost!(tokens, "1", "hi")).rejects.toBeInstanceOf(kind);
+    });
 
   it("publish a text post returns the tweet id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(docs.x.createPost.body, { status: docs.x.createPost.status })));

@@ -1580,6 +1580,25 @@ describe("Threads durable publication", () => {
     expect(fetcher.mock.calls.every(([, init]) => !init?.method)).toBe(true);
     expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }))!.provider_handle).toBe("container-1");
   });
+  it("skips the first comment and says why when the post id stays unknown", async () => {
+    const { postId } = await threadsScenario();
+    await db.update(schema.deliveries).set({ payload: { format: "text", media: [], caption: "hi", firstComment: "Link" } }).where(eq(schema.deliveries.id, postId));
+    const enqueue = await spyFirstCommentEnqueue();
+    try {
+      threadsHttp();
+      await processPublish({ postId }, helpers);
+      await processPublish({ postId }, helpers);
+      threadsHttp("FINISHED", true); // the publish answer is lost
+      await processPublish({ postId }, helpers);
+      threadsHttp("PUBLISHED");
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("sent");
+      expect(firstCommentCall(enqueue as unknown as ReturnType<typeof vi.fn>)).toBeNull();
+      const { withPostDeliveries } = await import("@/lib/content/post-delivery");
+      const [read] = await withPostDeliveries([{ delivery_id: postId }], WS);
+      expect(read!.delivery!.firstComment).toMatchObject({ status: "not_attempted", reason: "post_id_unknown" });
+    } finally { enqueue.mockRestore(); }
+  });
   it("records the container error on both delivery and editorial post", async () => {
     const { postId, editorialId } = await threadsScenario();
     threadsHttp("ERROR");

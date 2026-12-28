@@ -215,6 +215,30 @@ describe("linkedin video processing", () => {
   });
 });
 
+describe("linkedin lost connection", () => {
+  const drop = () => { throw new TypeError("fetch failed"); };
+
+  it.each(["initializeUpload", "dms-uploads"])("is safe to run again when it drops at %s", async (step) => {
+    const calls = stubRest((url) => url.includes(step) ? drop() : undefined);
+    const error = await publish("image", { count: 1 }).catch((e: unknown) => e) as TransientError;
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.phase).toBe("pre_commit");
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("stays uncertain once the post request has started", async () => {
+    stubRest((url) => url.endsWith("/rest/posts") ? drop() : undefined);
+    const error = await publish("text").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TypeError);
+  });
+
+  it("returns the address of the new post", async () => {
+    stubRest();
+    const id = docs.linkedin.restPost.headers["x-restli-id"];
+    expect((await publish("text")).url).toBe(`https://www.linkedin.com/feed/update/${id}/`);
+  });
+});
+
 describe("linkedin PDF document", () => {
   const urn = docs.linkedin.documentUpload.body.value.document;
   const upload = docs.linkedin.documentUpload.body.value.uploadUrl;

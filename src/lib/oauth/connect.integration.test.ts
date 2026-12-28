@@ -440,6 +440,17 @@ describe("Threads permissions", () => {
     expect((await connectThreads()).metadata).toMatchObject({ granted_scopes: granted });
   });
 
+  it("leaves a token saved by a later connection without this connection's permissions", async () => {
+    scopes = [...BASE.split(","), "threads_manage_replies"];
+    const { encryptTokens } = await import("@/lib/crypto");
+    const events = await import("@/lib/events");
+    // Runs right after this connection saved its token: another one saves its own.
+    vi.spyOn(events, "emitEventNow").mockImplementationOnce(async () => {
+      await db.update(s.channels).set({ token_encrypted: encryptTokens({ access_token: "OTHER" }) }).where(eq(s.channels.workspace_id, WS));
+    });
+    expect((await connectThreads()).metadata?.granted_scopes).toBeUndefined();
+  });
+
   it("connects without a record when the read fails the first time", async () => {
     scopes = null;
     expect((await connectThreads()).metadata?.granted_scopes).toBeUndefined();

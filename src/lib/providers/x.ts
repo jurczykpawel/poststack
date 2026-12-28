@@ -21,10 +21,11 @@ async function createTweet(tokens: TokenSet, body: Record<string, unknown>, sign
     headers: { authorization: `Bearer ${tokens.accessToken}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  const json = (await res.json().catch(() => ({}))) as { data?: { id?: unknown }; detail?: string };
+  const parsed = (await res.json().catch(() => ({}))) as { data?: { id?: unknown }; detail?: string } | null;
+  const json = parsed ?? {};
   const id = asString(json.data?.id); // PSA51: narrow before trusting
   const failure = () => classifyHttp(res.status, json.detail, "commit_uncertain", { headers: res.headers, provider: "x", body: json });
-  return { res, id, failure };
+  return { res, id, failure, empty: parsed === null };
 }
 
 export const xProvider: Provider = {
@@ -78,7 +79,13 @@ export const xProvider: Provider = {
   commentNotice: "X charges the app owner for every comment, and more when it contains a link.",
 
   async commentOnPost(tokens: TokenSet, postId: string, message: string) {
-    const { res, id, failure } = await createTweet(tokens, { text: message, reply: { in_reply_to_tweet_id: postId } }, AbortSignal.timeout(30_000));
+    let answer;
+    try {
+      answer = await createTweet(tokens, { text: message, reply: { in_reply_to_tweet_id: postId } }, AbortSignal.timeout(30_000));
+    } catch {
+      throw new TransientError("X did not confirm the comment.");
+    }
+    const { res, id, failure } = answer;
     // A server error or a success without an id may still have posted the reply.
     if (res.status >= 500 || (res.ok && !id)) throw new TransientError(`X did not confirm the comment (${res.status}).`);
     if (!res.ok || !id) throw failure();
@@ -95,10 +102,12 @@ export const xProvider: Provider = {
     // tweet-create call itself, not the (unimplemented) media-upload call above.
     const aiDisclosed =
       typeof request.options?.aiDisclosed === "boolean" ? request.options.aiDisclosed : undefined;
-    const { res, id: handle, failure } = await createTweet(tokens, {
+    const { res, id: handle, failure, empty } = await createTweet(tokens, {
       text: request.caption ?? "",
       ...(aiDisclosed !== undefined ? { made_with_ai: aiDisclosed } : {}),
     });
+    // A `null` answer says nothing either way.
+    if (empty) throw new TransientError(`X did not confirm the post (${res.status}).`);
     if (!res.ok || !handle) throw failure();
     return { providerHandle: handle, url: postUrlFor("twitter", handle) ?? undefined };
   },

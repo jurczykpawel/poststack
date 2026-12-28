@@ -226,7 +226,9 @@ async function enqueueFirstComment(
 
 async function completePublish(post: DeliveryRow, channel: typeof channels.$inferSelect, providerHandle: string, publicPostId?: string, providerUrl?: string) {
   const publishedUrl = httpUrl(providerUrl) ?? (publicPostId ? postUrlFor(channel.platform, publicPostId, channel.username) : null);
-  const request = post.payload as PublishRequest;
+  // Threads can confirm a publication without its post id; the handle is then only the container's.
+  const unknownId = channel.platform === "threads" && post.status === "processing" && !publicPostId ? { _postIdUnknown: true } : {};
+  const request = { ...(post.payload as PublishRequest), ...unknownId };
   const aiDisclosureSent = await buildAiDisclosureSent(post.id, post.workspace_id, request);
   const sentAt = new Date();
   const autoStory = (request.autoStory ?? channel.default_auto_story)
@@ -236,7 +238,7 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   const storyKey = `auto-story:${post.id}`;
   const changed = await db.transaction(async (tx) => {
     await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.workspace_id, post.workspace_id), eq(posts.delivery_id, post.id))).orderBy(posts.id).for("update");
-    const rows = await tx.update(deliveries).set({ status: "sent", sent_at: sentAt, provider_handle: providerHandle, payload: sql`(${deliveries.payload} - '_youtubeUploadSession') || ${JSON.stringify(publishedUrl ? { _publishedUrl: publishedUrl } : {})}::jsonb`, last_error: null, updated_at: new Date() })
+    const rows = await tx.update(deliveries).set({ status: "sent", sent_at: sentAt, provider_handle: providerHandle, payload: sql`(${deliveries.payload} - '_youtubeUploadSession') || ${JSON.stringify({ ...unknownId, ...(publishedUrl ? { _publishedUrl: publishedUrl } : {}) })}::jsonb`, last_error: null, updated_at: new Date() })
       .where(and(eq(deliveries.id, post.id), eq(deliveries.workspace_id, post.workspace_id), inArray(deliveries.status, ["sending", "processing"]))).returning({ id: deliveries.id });
     if (!rows.length) return false;
     await tx.update(posts).set({ status: "published", published_at: sentAt, platform_post_id: providerHandle, ...(publishedUrl ? { published_url: publishedUrl } : {}), updated_at: new Date(), ...(aiDisclosureSent ? { ai_disclosure_sent: aiDisclosureSent } : {}) })

@@ -9,6 +9,8 @@ import { icon } from "../components/icons";
 import { platformGlyph } from "../components/platform";
 import { postPreview } from "../components/post-preview";
 import { deliveryPostCard } from "@/lib/posts/preview";
+import { firstCommentEligibility } from "@/lib/deliveries/first-comment";
+import type { PublishRequest } from "@/lib/providers/types";
 import { rescheduleForm } from "../components/reschedule";
 import { statusBadge } from "../components/status";
 import { urlLink } from "../components/url";
@@ -168,6 +170,8 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
   const { post, channel, channelName } = item;
   const payload = post.payload as { caption?: string; title?: string; media?: unknown[] } | null;
   const [linked, card] = await Promise.all([linkedPostText(workspaceId, post.id), post.status === "sent" ? deliveryPostCard(workspaceId, post.id) : undefined]);
+  const noComment = post.status === "sent"
+    && (await firstCommentEligibility(channel, post.payload as PublishRequest)).reason === "post_id_unknown";
   const mediaCount = Array.isArray(payload?.media) ? payload.media.length : 0;
   const review = post.tiktok_confirmation === "required";
   const editable = isPending(post.status) && !review && !channel.deleted_at;
@@ -181,6 +185,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
       body: html`<p class="q-panel-status">${statusBadge(post.status)} <span class="q-fmt">${post.format}</span></p>
         ${mediaCount > 1 ? html`<p class="q-panel-status" data-media-count>Media <span class="panel-count">${mediaCount}</span></p>` : ""}
         ${post.last_error ? html`<p class="dl-problem q-panel-error">${post.last_error}</p>` : ""}
+        ${noComment ? html`<p class="muted q-hint-line">First comment not posted: Threads did not return the ID of this post.</p>` : ""}
         ${editable
           ? html`<form class="q-edit" method="post" action="${act}/text" hx-post="${act}/text" ${STAY} hx-disabled-elt="find button">
               <label class="dl-label" for="q-text">Text</label>
