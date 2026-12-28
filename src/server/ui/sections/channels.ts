@@ -505,11 +505,11 @@ function tokenTile(o: ConnectOpts, discord = false): Html {
 
 function discordForm(): Html {
   return html`<p>In Discord, open Edit Channel → Integrations → Webhooks → Copy Webhook URL.</p>
-    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''">
+    <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.token.value = ''" @htmx:after-swap="$event.target.scrollIntoView({ block: 'nearest' })">
       <input type="hidden" name="platform" value="discord" />
-      <label class="label">Webhook URL<input class="input" type="password" name="token" ${SERVICE_SECRET_ATTRS} required /></label>
+      <label class="label">Webhook URL<input class="input" type="password" name="token" aria-describedby="discord-url-error" ${SERVICE_SECRET_ATTRS} required /></label>
+      <div class="ct-err" role="alert" id="discord-url-error"></div>
       <button class="btn btn-primary btn-sm" type="submit">Connect Discord</button>
-      <div class="ct-err" role="alert"></div>
     </form>`;
 }
 

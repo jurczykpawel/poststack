@@ -84,3 +84,23 @@ test("an unconfirmed publication offers Retry and Delete post", async ({ page })
   expect((await client.query("SELECT 1 FROM posts WHERE delivery_id=$1", [delivery])).rowCount).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test("a wrong Discord webhook address is reported in view, next to the field", async ({ page }) => {
+  await setPro(page.request);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 844 });
+    await gotoOk(page, "/channels");
+    const tile = page.locator("button.ct-tile", { hasText: "Discord" });
+    if (!(await tile.isVisible())) await page.getByRole("button", { name: /connect/i }).first().click();
+    await tile.click();
+    await page.getByLabel("Webhook URL").fill("https://example.com/not-a-webhook");
+    await page.getByRole("button", { name: "Connect Discord" }).click();
+    const alert = page.getByRole("alert").filter({ hasText: /webhook/i });
+    await expect(alert).toBeVisible();
+    await shot(page, `342-connect-${width}`, false);
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    const [field, message, button] = await Promise.all([page.getByLabel("Webhook URL"), alert, page.getByRole("button", { name: "Connect Discord" })].map((l) => l.boundingBox()));
+    expect(message!.y).toBeGreaterThanOrEqual(field!.y);
+    expect(message!.y).toBeLessThan(button!.y);
+  }
+});
