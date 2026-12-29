@@ -23,14 +23,15 @@ describe("text length by platform", () => {
     expect(textLength("x", text)).toBe(length);
     expect(textLength("twitter", text)).toBe(length);
   });
-  it("counts an emoji on Threads as its UTF-8 bytes, and a link in full", () => {
-    expect(textLength("threads", "ab🎉")).toBe(6);
-    expect(textLength("threads", "🇵🇱")).toBe(8);
-    expect(textLength("threads", "żółć © 1")).toBe(8);
-    expect(textLength("threads", link)).toBe(link.length);
+  // Threads: measured on its API on 2026-12-29 (500 accepted, 501 refused); its docs say UTF-8 bytes.
+  it.each(["threads", "discord"])("counts code points on %s, and a link in full", (platform) => {
+    expect(textLength(platform, "ab🎉")).toBe(3);
+    expect(textLength(platform, "🇵🇱")).toBe(2);
+    expect(textLength(platform, "👨‍👩‍👧‍👦")).toBe(7);
+    expect(textLength(platform, "żółć © 1")).toBe(8);
+    expect(textLength(platform, link)).toBe(link.length);
   });
-  it("counts code points on Discord and UTF-16 units elsewhere", () => {
-    expect(textLength("discord", "ab🎉")).toBe(3);
+  it("counts UTF-16 units elsewhere", () => {
     expect(textLength("facebook", "ab🎉")).toBe(4);
   });
 });

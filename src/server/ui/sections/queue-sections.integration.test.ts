@@ -398,11 +398,12 @@ describe("queue post panel", () => {
   it("is read-only for a published post and shows what happened", async () => {
     if (!TEST_DB) return;
     const id = await seed({ status: "sent", caption: "Out already", lastError: "Earlier hiccup" });
-    await db.update(deliveries).set({ attempts: 2, provider_handle: "https://example.test/p/1" }).where(eq(deliveries.id, id));
+    await db.update(deliveries).set({ attempts: 11, provider_handle: "https://example.test/p/1" }).where(eq(deliveries.id, id));
     const out = await page(`/queue?open=${id}`);
     expect(out).not.toContain(`<textarea`);
     expect(out).toContain("Out already");
-    expect(out).toContain("2/5");
+    expect(out).toContain("<dt>Attempts</dt><dd>11</dd>"); // no limit next to it: how many tries a post gets depends on the reason
+    expect(await page(`/queue/${id}`)).toContain('<span class="q-att">11</span>');
     expect(out).toContain("https://example.test/p/1");
     expect(out).not.toContain(`/queue/${id}/cancel`);
     expect(out).toContain(`href="/queue/${id}"`);

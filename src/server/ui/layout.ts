@@ -89,7 +89,7 @@ function mobileNav(activeKey: string, features: Set<Feature>, products: Set<Area
     })}
     <button type="button" :aria-expanded="more" aria-controls="mnav-more" @click="more = !more">${icon("more", "ico", 20)}<span>More</span></button>
     <div id="mnav-more" class="mnav-more" x-show="more" x-cloak @click.outside="more = false">
-      ${more.concat(SETTINGS_ITEM).map((it) => html`<a href="${it.href}">${icon(it.icon, "ico", 18)}<span>${it.label}</span>${(COUNT_KEYS as readonly string[]).includes(it.key) && !bar.some((b) => b.key === it.key) ? navBadge(it.key, true) : ""}</a>`)}
+      ${more.concat(SETTINGS_ITEM).map((it) => html`<a href="${it.href}"${it.key === activeKey ? raw(' class="is-active" aria-current="page"') : ""}>${icon(it.icon, "ico", 18)}<span>${it.label}</span>${(COUNT_KEYS as readonly string[]).includes(it.key) && !bar.some((b) => b.key === it.key) ? navBadge(it.key, true) : ""}</a>`)}
     </div>
   </nav>`;
 }

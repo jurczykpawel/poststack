@@ -58,8 +58,8 @@ describe("firstCommentEligibility", () => {
     const link = `https://example.com/${"a".repeat(300)}`;
     expect(firstCommentTooLong("twitter", `${"a".repeat(256)} ${link}`)).toBeUndefined();
     expect(firstCommentTooLong("twitter", `${"a".repeat(257)} ${link}`)).toContain("shorten it by 1 character ");
-    expect(firstCommentTooLong("threads", "🎉".repeat(125))).toBeUndefined();
-    expect(firstCommentTooLong("threads", "🎉".repeat(126))).toContain("shorten it by 4 characters");
+    expect(firstCommentTooLong("threads", "🎉".repeat(500))).toBeUndefined();
+    expect(firstCommentTooLong("threads", "🎉".repeat(501))).toContain("shorten it by 1 character ");
   });
   it("takes 500 characters on Threads", () => {
     expect(firstCommentTooLong("threads", "a".repeat(500))).toBeUndefined();

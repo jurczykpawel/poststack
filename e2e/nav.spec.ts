@@ -70,5 +70,9 @@ test("phone bar: Overview, Queue, New post, Inbox + More sheet reaches everythin
   }
   await page.keyboard.press("Escape");
   await expect(page.locator("#mnav-more")).toBeHidden();
+  await gotoOk(page, "/contacts");
+  await bar.getByRole("button", { name: "More" }).click();
+  await expect(page.locator("#mnav-more a[aria-current='page']")).toHaveText("Contacts");
+  await page.screenshot({ path: testInfo.outputPath("menu-phone-active.png") });
   await undo();
 });

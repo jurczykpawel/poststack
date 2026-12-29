@@ -114,6 +114,12 @@ describe("UXFLOW1 stage 1 menu", () => {
     expect(bar).toContain('aria-controls="mnav-more"');
     expect(bar.slice(bar.indexOf('id="mnav-more"'))).toContain('href="/settings"');
   });
+  it.each(["contacts", "settings"])("marks the open page %s in the More sheet", async (nav) => {
+    const out = s(await renderPage({ title: "x", nav, body: html`<p>x</p>`, features: ALL_FEATURES, products: ALL_AREAS }));
+    const sheet = out.slice(out.indexOf('id="mnav-more"'));
+    const active = [...sheet.slice(0, sheet.indexOf("</nav>")).matchAll(/<a [^>]*aria-current="page"[^>]*>/g)].map((m) => m[0]);
+    expect(active).toEqual([`<a href="/${nav}" class="is-active" aria-current="page">`]);
+  });
   it("count badges render only when > 0 and Channels is flagged bad", async () => {
     const { navCountsFragment } = await import("./nav-counts");
     const frag = s(navCountsFragment({ inbox: 3, approvals: 0, channels: 2 }));
