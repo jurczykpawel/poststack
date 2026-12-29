@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-29
+
 ### Changed
 - X posts and first comments count toward the 280 limit the way X counts them: every link is 23 characters and an emoji is 2. On Threads a simple emoji counts as 1, and a joined one (a flag, a family) as the characters it is made of. Compose, the saved first comment of a channel and the API share the same count.
 - A post whose file cannot be sent to the platform is marked as failed, with the reason and the usual alert, after at least 10 attempts and 24 hours past its planned time. Before, it was retried without an end. Retry starts a new series.
