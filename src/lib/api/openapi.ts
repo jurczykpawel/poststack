@@ -166,7 +166,7 @@ export const openApiSpec = {
               storySegments: { type: ["integer", "null"], minimum: 1, description: "Instagram deliveries only: number of Stories a Story video is published as (over 60 s it is split into clips); null when no Story video is involved or its length is not known yet." },
               collaborators: {
                 type: "array",
-                description: "Instagram posts published with collaborators only. PostStack checks the invitations for a day after publication and accepts them for collaborator accounts connected to the same workspace through Facebook Login. unknown: an Instagram Login connection, accept in the Instagram app.",
+                description: "Instagram posts published with collaborators only. Invitations are checked for a day after publication and accepted automatically for collaborator accounts connected to the same workspace through Facebook Login. unknown: an Instagram Login connection, accept in the Instagram app.",
                 items: { type: "object", required: ["login", "status", "lastError"], properties: {
                   login: { type: "string" },
                   status: { type: "string", enum: ["pending", "accepted", "unknown"] },

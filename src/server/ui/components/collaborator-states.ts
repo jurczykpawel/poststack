@@ -6,7 +6,7 @@ type State = Pick<typeof postCollaborators.$inferSelect, "login" | "status">;
 const SENTENCE: Record<State["status"], (login: string) => string> = {
   pending: (login) => `Waiting for @${login}`,
   accepted: (login) => `Accepted by @${login}`,
-  unknown: (login) => `@${login}: check and accept the invitation in the Instagram app (PostStack cannot do this with an Instagram Login connection).`,
+  unknown: (login) => `@${login}: check and accept the invitation in the Instagram app (automatic acceptance does not work with an Instagram Login connection).`,
 };
 
 /** Where each collaboration invitation of a published post stands. */

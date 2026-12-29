@@ -6,7 +6,7 @@ import { watchConsole } from "./helpers";
 const SHOTS = process.env.IG_SHOTS_DIR;
 const WAITING = "Waiting for @friend.one";
 const ACCEPTED = "Accepted by @friend.two";
-const IN_APP = "@a_rather_long_collaborator_login: check and accept the invitation in the Instagram app (PostStack cannot do this with an Instagram Login connection).";
+const IN_APP = "@a_rather_long_collaborator_login: check and accept the invitation in the Instagram app (automatic acceptance does not work with an Instagram Login connection).";
 
 async function check(page: Page, name: string): Promise<void> {
   for (const text of [WAITING, ACCEPTED, IN_APP]) await expect(page.getByText(text, { exact: true })).toBeVisible();
