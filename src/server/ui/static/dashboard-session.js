@@ -8,7 +8,7 @@
     if (event.persisted) window.location.reload();
   });
 
-  // Every write from this page names the account it was rendered for (see page-account.ts).
+  // Every request from this page's scripts names the account it was rendered for (see page-account.ts).
   var send = window.fetch;
   function account() { return window.document.querySelector?.('meta[name="ps-account"]')?.content; }
   function withAccount(address) {
@@ -64,8 +64,12 @@
     session: ["X-PS-Session-Expired", "Your session has expired", "Nothing was saved. Sign in again in a new tab, then come back and save.",
       "Sign in", function (dialog) { dialog.close(); window.open("/login", "_blank", "noopener"); }],
   };
-  function show(kind) {
-    var notice = notices[kind], id = "ps-refused-" + kind, dialog = document.getElementById(id);
+  // A refused read saved nothing to begin with. Refreshes nobody asked for get one notice per page.
+  var noticed = false;
+  function show(kind, read, unasked) {
+    if (unasked && noticed) return;
+    noticed = true;
+    var notice = notices[kind], id = "ps-refused-" + kind + (read ? "-read" : ""), dialog = document.getElementById(id);
     if (!dialog) {
       dialog = document.createElement("dialog");
       dialog.id = id;
@@ -74,7 +78,7 @@
       dialog.setAttribute("aria-labelledby", id + "-title");
       dialog.setAttribute("aria-describedby", id + "-body");
       dialog.innerHTML = '<div class="confirm-card"><h2 class="confirm-title" id="' + id + '-title">' + notice[1] + '</h2>' +
-        '<p class="confirm-body" id="' + id + '-body">' + notice[2] + '</p>' +
+        '<p class="confirm-body" id="' + id + '-body">' + (read ? notice[2].replace(" Nothing was saved.", "") : notice[2]) + '</p>' +
         '<div class="confirm-acts"><button type="button" class="btn btn-ghost btn-md">Close</button>' +
         '<button type="button" class="btn btn-primary btn-md">' + notice[3] + '</button></div></div>';
       var buttons = dialog.querySelectorAll("button");
@@ -89,7 +93,7 @@
   function refusal(header) { return Object.keys(notices).find(function (kind) { return header(notices[kind][0]); }); }
   async function request(input, init) {
     var method = init?.method || input?.method || "GET";
-    if (!/^(get|head)$/i.test(method) && account() && new window.URL(input.url || input, window.location.href).origin === window.location.origin) {
+    if (account() && new window.URL(input.url || input, window.location.href).origin === window.location.origin) {
       var headers = new window.Headers(init?.headers || input.headers);
       headers.set("X-PS-Account", account());
       init = Object.assign({}, init, { headers: headers });
@@ -99,7 +103,7 @@
   window.fetch = async function (input, init) {
     var response = await request(input, init);
     var kind = refusal(function (name) { return response.headers.get(name); });
-    if (kind) show(kind);
+    if (kind) show(kind, /^(get|head)$/i.test(init?.method || input?.method || "GET"));
     return response;
   };
   // An upload that stops moving is given up: a proxy can refuse a large file at once, and the browser
@@ -139,7 +143,7 @@
     }, proceed);
   }
   window.addEventListener("htmx:configRequest", function (event) {
-    if (event.detail.verb !== "get" && account()) event.detail.headers["X-PS-Account"] = account();
+    if (account()) event.detail.headers["X-PS-Account"] = account();
   });
   window.addEventListener("htmx:beforeOnLoad", function (event) {
     var xhr = event.detail.xhr, config = event.detail.requestConfig;
@@ -148,7 +152,9 @@
     var background = config?.verb === "get" && !/^(click|submit|change|input)$/.test(config.triggeringEvent?.type) &&
       xhr.getResponseHeader("HX-Redirect") === "/login";
     if (kind || background) event.preventDefault();
-    if (kind) show(kind);
+    // htmx.ajax() and a control's own trigger act for the person; sse, load and revealed do not.
+    if (kind) show(kind, config?.verb === "get", config?.verb === "get" && config.elt?.hasAttribute("hx-trigger") &&
+      !/^(click|submit|change|input|reload-models|htmx:historyRestore)$/.test(config.triggeringEvent?.type));
   });
   // Plain forms. htmx and cancelled submits have already prevented the event by now.
   window.addEventListener("submit", function (event) {

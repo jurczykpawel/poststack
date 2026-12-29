@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A post whose file cannot be sent to the platform is marked as failed, with the reason and the usual alert, after at least 10 attempts and 24 hours past its planned time. Before, it was retried without an end. Retry starts a new series.
 
 ### Fixed
+- An open dashboard page no longer refreshes with the content of an account signed in later in another tab.
 - A post that takes long to send is no longer shown as unconfirmed while it is still being sent.
 - A dropped connection while a video is uploading to LinkedIn is now retried automatically instead of leaving the post unconfirmed.
 - A Threads post refused at the last step, for example by a rate limit, is published once the limit passes instead of staying in progress. New Threads posts have a link to the live post.

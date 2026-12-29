@@ -218,6 +218,33 @@ describe("a page rendered for another account", () => {
     }
   });
 
+  const read = (path: string, headers: Record<string, string>) => app.request(path, { headers: { "HX-Request": "true", ...headers } });
+
+  it.each(["/content", "/inbox/list", "/nav/counts", "/api/v1/media"])("reads nothing of the other account from %s", async path => {
+    const same = await read(path, { cookie: await sessionFor(userIds[0], own), "X-PS-Account": pageAccount() });
+    expect(same.status).toBe(200);
+    const res = await read(path, { cookie: await sessionFor(userIds[1], other), "X-PS-Account": pageAccount() });
+    expect(res.status).toBe(409);
+    expect(res.headers.get("X-PS-Account-Changed")).toBe("1");
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const body = await res.text();
+    expect(body).not.toContain("session-second");
+    expect(JSON.parse(body).error.message).toBe("A different account is now signed in in this browser.");
+  });
+
+  it("leaves navigations and reads after the session ended as they were", async () => {
+    const cookie = await sessionFor(userIds[1], other);
+    for (const path of ["/content", `/content?ps_account=${pageAccount()}`]) {
+      const res = await app.request(path, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("session-second");
+    }
+    const ended = await read("/content", { "X-PS-Account": pageAccount() });
+    expect(ended.headers.get("HX-Redirect")).toBe("/login");
+    expect(ended.headers.get("X-PS-Session-Expired")).toBeNull();
+  });
+
   it("states the account each dashboard page was rendered for", async () => {
     const res = await app.request("/brands", { headers: { cookie: await sessionFor(userIds[0], own) } });
     expect(await res.text()).toContain(`<meta name="ps-account" content="${pageAccount()}"`);
