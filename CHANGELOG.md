@@ -21,6 +21,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
 - Statistics: when one channel fails, the others are still updated, and the channels that have waited longest go first. <!-- docs: none, internal scheduling -->
 
+- Instagram alternative text in Compose and Edit takes up to 1000 characters also when it has emoji, the same as the API and Instagram. <!-- docs: none, the documented limit is unchanged -->
+- Compose and Edit say at once that a trial reel cannot have collaborators, also for a draft. <!-- docs: none, the rule is already in the API description -->
+- After Save or Cancel in the Edit form of a post, keyboard focus returns to its Edit button. <!-- docs: none, keyboard focus only -->
+
 ## [0.32.1] - 2026-12-29
 
 ### Fixed

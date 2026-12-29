@@ -29,6 +29,8 @@ const youtubeLocalizations = z
 const instagramUsername = z.string().max(LIMITS.line)
   .transform((value) => value.trim().replace(/^@/, "").toLowerCase())
   .pipe(z.string().regex(/^[a-z0-9._]{1,30}$/, "Enter an Instagram username: letters, digits, dots and underscores."));
+/** Instagram counts whole characters, so an emoji is one; a browser `maxlength` counts it as two. */
+export const INSTAGRAM_ALT_TEXT_MAX = 1000;
 const instagramCollaborators = z.array(instagramUsername).max(LIMITS.arrayLen)
   .transform((names) => [...new Set(names)])
   .refine((names) => names.length <= 3, "Instagram takes at most 3 collaborators.");
@@ -144,7 +146,7 @@ export const postCreate = z.object({
   tiktokCoverTimestampMs: z.number().int().min(0).max(2147483647).nullish(),
   // Instagram-only options, stored and ignored elsewhere. Alt texts follow the order of the post's files.
   instagramCollaborators: instagramCollaborators.nullish(),
-  instagramAltTexts: z.array(z.string().max(1000).nullable()).max(10).nullish(),
+  instagramAltTexts: z.array(z.string().max(INSTAGRAM_ALT_TEXT_MAX, `Alt text must be at most ${INSTAGRAM_ALT_TEXT_MAX} characters`).nullable()).max(10).nullish(),
   instagramTrialReel: z.enum(["manual", "performance"]).nullish(),
   // YTOPTS1: YouTube-specific publish options. All nullish so a PATCH can clear them back to "inherit
   // the provider's own safe defaults" (private, no tags, no category, madeForKids=false).

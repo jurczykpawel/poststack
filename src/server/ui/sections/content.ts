@@ -293,7 +293,7 @@ function publishControl(contentId: string, v: PostView): Html {
   </div>`;
 }
 
-function postCard(contentId: string, v: PostView, notice?: Html): Html {
+function postCard(contentId: string, v: PostView, notice?: Html, focusEdit = false): Html {
   const { post } = v;
   const editHref = `/content/${contentId}/posts/${post.id}/edit`;
   const description = post.description ?? "";
@@ -301,7 +301,7 @@ function postCard(contentId: string, v: PostView, notice?: Html): Html {
   return html`<article class="post-card" id="${cardId(post.id)}">
     <header class="post-card-head">
       ${platformCell(post.platform)} ${statusBadge(post.status)}
-      <button class="btn btn-ghost btn-sm card-edit" hx-get="${editHref}" ${hxCard(post.id)} type="button">Edit</button>
+      <button class="btn btn-ghost btn-sm card-edit" hx-get="${editHref}" ${hxCard(post.id)} type="button"${focusEdit ? " autofocus" : ""}>Edit</button>
     </header>
     ${notice ?? ""}
     <div class="post-card-desc">
@@ -482,7 +482,8 @@ async function cardFragment(ws: string, contentId: string, postId: string, edit:
   if (!post) return null;
   const content = post.content_id ? await getContent(post.content_id, ws) : null;
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
-  if (!edit) return postCard(contentId, view!, notice);
+  // The card replaces the form that had the keyboard focus.
+  if (!edit) return postCard(contentId, view!, notice, true);
   return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type, await hasFeature("instagram_collaborators"), edit);
 }
 

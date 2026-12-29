@@ -72,6 +72,14 @@ test("Instagram options go from Compose to the saved post and back into Edit", a
     await page.getByRole("button", { name: "Remove media 3" }).click();
     await expect(panel.getByLabel("Alt text for image 2")).toHaveValue("First picture");
 
+    // Instagram counts an emoji as one character, the browser as two.
+    await expect.soft(panel.getByLabel("Alt text for image 1")).toHaveAttribute("maxlength", "2000", { timeout: 3000 });
+    await panel.getByLabel("Alt text for image 1").fill("x".repeat(1001));
+    await expect.soft(page.getByText("Shorten the alt text to 1000 characters")).toBeVisible({ timeout: 3000 });
+    await panel.getByLabel("Alt text for image 1").fill("😀".repeat(1000));
+    await expect.soft(page.getByText("Shorten the alt text to 1000 characters")).toBeHidden();
+    await panel.getByLabel("Alt text for image 1").fill("Second picture");
+
     // A refusal by the server gives the form back as it was filled.
     await panel.getByLabel("Collaborator 2", { exact: true }).fill("not a login");
     await page.getByRole("button", { name: "Create & open" }).click();
@@ -108,12 +116,36 @@ test("Instagram options go from Compose to the saved post and back into Edit", a
     const reel = await compose(page, "IG trial", media("a.mp4"), "Video");
     await expect(reel.getByLabel(/Alt text/)).toHaveCount(0);
     await reel.getByLabel("Trial reel").selectOption({ label: "Share automatically if it performs well" });
+    await reel.getByLabel("Collaborator 1", { exact: true }).fill("other.brand");
+    await expect.soft(reel.getByText("A trial reel cannot have collaborators")).toBeVisible({ timeout: 3000 });
+    await shot(page, "compose-clash-1440");
+    await reel.getByLabel("Collaborator 1", { exact: true }).fill("");
+    await expect.soft(reel.getByText("A trial reel cannot have collaborators")).toHaveCount(0);
     await page.getByRole("button", { name: "Create & open" }).click();
     await expect(page).toHaveURL(/\/content\/[0-9a-f-]+$/);
     expect(await saved("IG trial")).toMatchObject({ instagram_trial_reel: "performance" });
     await card.getByRole("button", { name: "Edit" }).click();
     await expect(card.locator('select[name="instagramTrialReel"]')).toHaveValue("performance");
     expect(errors).toEqual([expect.stringContaining("422")]); // the refusal above, nothing else
+
+    // A trial reel with a collaborator can be saved, and the form says at once that it cannot be published.
+    const alone = card.getByText("A trial reel cannot have collaborators");
+    await expect.soft(alone).toBeHidden();
+    await card.getByLabel("Collaborator 1", { exact: true }).fill("other.brand");
+    await expect.soft(alone).toBeVisible({ timeout: 3000 });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await shot(page, `edit-clash-${width}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await card.getByLabel("Collaborator 1", { exact: true }).fill("");
+    await expect.soft(alone).toBeHidden();
+    // The form gives the keyboard focus back to the button that opened it.
+    await card.getByRole("button", { name: "Cancel" }).click();
+    await expect.soft(card.getByRole("button", { name: "Edit" })).toBeFocused({ timeout: 3000 });
+    await card.getByRole("button", { name: "Edit" }).click();
+    await card.getByRole("button", { name: "Save" }).click();
+    await expect.soft(card.getByRole("button", { name: "Edit" })).toBeFocused({ timeout: 3000 });
 
     // FREE: collaborators are locked, and saving the caption keeps the saved list.
     await db.query("update posts set instagram_collaborators = '[\"kept\"]' where content_id in (select id from content where title = 'IG trial')");
