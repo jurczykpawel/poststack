@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - The “Default first comment” field on a channel page looks like the other fields in both themes. <!-- docs: none, only the look of the field changed -->
+- When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
 - A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
 - The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
 - Statistics: when one channel fails, the others are still updated, and the channels that have waited longest go first. <!-- docs: none, internal scheduling -->

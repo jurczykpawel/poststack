@@ -207,12 +207,11 @@ export interface PublishPostDeps {
   registerMedia: (url: string, workspaceId: string) => Promise<{ id: string }>;
 }
 
+const libraryFile = (url: string, workspaceId: string) => db.query.media.findFirst({ where: and(eq(media.workspace_id, workspaceId),
+  eq(media.status, "ready"), or(eq(media.url, url), eq(media.source_url, url))) });
+
 const defaultDeps: PublishPostDeps = {
-  registerMedia: async (url, workspaceId) => {
-    const ready = await db.query.media.findFirst({ where: and(eq(media.workspace_id, workspaceId),
-      eq(media.status, "ready"), or(eq(media.url, url), eq(media.source_url, url))) });
-    return ready ?? enqueueIngest(url, workspaceId);
-  },
+  registerMedia: async (url, workspaceId) => await libraryFile(url, workspaceId) ?? enqueueIngest(url, workspaceId),
 };
 
 function publishConflict(status: string): ApiError {
@@ -372,13 +371,13 @@ export async function preparePublishRequest(
 
   let request: PublishRequest;
   if (publishUrls.length) {
+    // Checked before registering, so a refused post leaves no new file. A new file has no kind yet, only its URL.
+    if (photos) assertPhotos(await Promise.all(publishUrls.map(async url => (await libraryFile(url, workspaceId))?.kind || mediaKind(null, url))));
+    // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
+    if (!format && publishUrls.length === 1) assertTypeFitsFile(post.platform, content?.content_type, await libraryFile(publishUrls[0]!, workspaceId), publishUrls[0]!);
     // Register media BEFORE the tx — createDelivery validates media on a separate connection.
     const media = [];
-    if (photos) assertPhotos(publishUrls.map(url => mediaKind(null, url)));
     for (const url of publishUrls) media.push(await deps.registerMedia(url, workspaceId));
-    if (photos) assertPhotos(await Promise.all(media.map(async m => (await getMedia(m.id, workspaceId))?.kind ?? "")));
-    // An explicit format (publish override, or a pending delivery keeping its media) decides by itself.
-    if (!format && media.length === 1) assertTypeFitsFile(post.platform, content?.content_type, await getMedia(media[0]!.id, workspaceId), publishUrls[0]!);
     const resolved = photos ? { format: "image", kind: "image" as const } : resolveFormat(post.platform, content?.content_type, publishUrls[0]!);
     request = {
       format: format ?? (carousel ? "carousel" : resolved.format),

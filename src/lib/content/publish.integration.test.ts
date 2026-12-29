@@ -678,7 +678,10 @@ describe("publishPost: content type against the single file", () => {
   }
   const refused = async (ids: { postId: string; channelId: string }, deps: PublishPostDeps, message: string, when = "now") => {
     if (!TEST_DB) return;
+    const files = () => db.select({ id: schema.media.id }).from(schema.media).where(eq(schema.media.workspace_id, WS));
+    const before = await files();
     await expect(publishPost({ ...ids, when }, WS, deps)).rejects.toMatchObject({ status: 422, message });
+    expect(await files()).toEqual(before);
     expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
   };
   const VIDEO = 'This is a video. Set contentType to "video" or "reel".';
@@ -696,7 +699,9 @@ describe("publishPost: content type against the single file", () => {
 
   it("uses the kind stored in the library when the address has no extension", async () => {
     if (!TEST_DB) return;
-    await refused(await typed("post", "https://cdn/asset"), library("video"), VIDEO);
+    const inLibrary = library("video");
+    await inLibrary.registerMedia("https://cdn/asset", WS);
+    await refused(await typed("post", "https://cdn/asset"), inLibrary, VIDEO);
   });
 
   it("uses the extension while the file is not in the library yet", async () => {
