@@ -12,7 +12,7 @@ test("Queue publishes now and cancels with matching editorial API state", async 
   const ids: string[] = [];
   try {
     const { rows: [ws] } = await client.query("select id from workspaces order by created_at limit 1");
-    const { rows: [ch] } = await client.query("select id,platform from channels where workspace_id=$1 and platform='facebook' limit 1", [ws.id]);
+    const { rows: [ch] } = await client.query("select id,platform from channels where workspace_id=$1 and platform='facebook' and deleted_at is null limit 1", [ws.id]);
     const { rows: [content] } = await client.query("insert into content(workspace_id,title) values($1,'Queue actions') returning id", [ws.id]);
     contentId = content.id;
     for (const status of ["scheduled", "held"]) {
