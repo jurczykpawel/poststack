@@ -216,7 +216,7 @@ function renderConvItems(all: Array<Awaited<ReturnType<typeof loadConversations>
     const kind = isComment ? { cls: "comment", ic: "comment" as const, t: "Comment" } : isEmail ? { cls: "email", ic: "mail" as const, t: "Email" } : { cls: "dm", ic: "comment" as const, t: "DM" };
     const name = contactName(conv);
     const initials = (name.match(/\b\w/g) ?? ["?"]).slice(0, 2).join("").toUpperCase();
-    return html`<button class="conv-item ${conv.unread_count > 0 ? "unread" : ""}" data-row="${conv.id}" hx-get="/inbox/${conv.id}" hx-target="#thread" hx-swap="innerHTML" hx-sync="#thread:replace">
+    return html`<button id="conv-${conv.id}" class="conv-item ${conv.unread_count > 0 ? "unread" : ""}" data-row="${conv.id}" hx-get="/inbox/${conv.id}" hx-target="#thread" hx-swap="innerHTML" hx-sync="#thread:replace">
       <span class="conv-av"><span class="conv-av-i">${initials}</span><span class="conv-pg" style="background:${platformColor(conv.platform)}">${raw(platformGlyphString(conv.platform, 9))}</span></span>
       <span class="conv-body">
         <span class="conv-top"><span class="conv-name">${name}</span><span class="conv-time-wrap">${conv.unread_count > 0 ? html`<span class="conv-unread" title="${conv.unread_count} unread"></span>` : html``}<span class="conv-time">${timeAgo(conv.last_message_at)}</span></span></span>
@@ -238,6 +238,11 @@ function renderConvItems(all: Array<Awaited<ReturnType<typeof loadConversations>
 }
 
 type InboxChannel = Awaited<ReturnType<typeof loadInboxChannels>>[number];
+
+/** A stored message or comment re-renders only the rows, so the filter form keeps its focus and open
+ *  details, and the list its scroll position. The delay folds a burst into one request. */
+const INBOX_LIVE = raw(`hx-trigger="${["message.received", "comment.received"].map((e) => `sse:${e} from:body delay:300ms`).join(", ")}"
+            hx-target="#conv-list-items" hx-select="#conv-list-items > *" hx-swap="innerHTML settle:0ms" hx-disinherit="hx-target hx-select"`);
 
 /** The inbox left panel: filter tabs + a channel dropdown + the rows. Tabs carry the current channel
  *  and the dropdown carries the current filter, and both re-render the whole panel (#conv-panel), so
@@ -1256,8 +1261,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
         html`<div class="inbox" data-view-tz="${timeZone}">
           <div id="conv-panel" class="conv-list" hx-sync="this:abort"
             hx-get="/inbox/list?filter=${filter}&channel=${channelId}&contact=${contactId}&search=${encodeURIComponent(search)}&since=${since}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&pages=${pages}"
-            hx-trigger="sse:comment from:body, sse:message from:body, sse:reaction from:body"
-            hx-swap="innerHTML">
+            ${INBOX_LIVE}>
             ${open && !conversation ? html`<div class="notice notice-err" role="alert">Conversation not found</div>` : ""}
             ${renderConvPanel(convList, filter, channelId, chans, contactId, search, since, from, to, doneCount, pages)}</div>
           ${conversation
@@ -1333,8 +1337,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
         html`<div class="inbox">
           <div id="conv-panel" class="conv-list" hx-sync="this:abort"
             hx-get="/inbox/list?filter=open&channel=all&contact=all"
-            hx-trigger="sse:comment from:body, sse:message from:body, sse:reaction from:body"
-            hx-swap="innerHTML">${renderConvPanel(convList, "open", "all", chans, "all", "", "", "", "", doneCount)}</div>
+            ${INBOX_LIVE}>${renderConvPanel(convList, "open", "all", chans, "all", "", "", "", "", doneCount)}</div>
           <div id="thread" class="thread">${thread}</div>
         </div>`,
         features,

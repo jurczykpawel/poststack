@@ -52,7 +52,7 @@ for (const width of [390, 1440]) {
         const listUrl = page.url();
         await Promise.all([
           page.waitForResponse((r) => new URL(r.url()).pathname === "/inbox/list"),
-          page.evaluate(() => document.body.dispatchEvent(new Event("sse:message", { bubbles: true }))),
+          page.evaluate(() => document.body.dispatchEvent(new Event("sse:message.received", { bubbles: true }))),
         ]);
         await expect(page.locator("#conv-panel")).not.toHaveClass(/htmx-(request|settling|swapping)/);
         await expect(rows).toHaveCount(expected.length);

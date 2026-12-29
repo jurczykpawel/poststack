@@ -110,10 +110,10 @@ describe("GET /events/stream (SSE)", () => {
       expect(state.buf).toContain("event: ready");
 
       // A NOTIFY for THIS workspace surfaces as an SSE event; another workspace's must not.
-      await notifyRealtime(db, "some-other-workspace", "comment", "foreign");
-      await notifyRealtime(db, workspaceId, "comment", "mine-123");
+      await notifyRealtime(db, "some-other-workspace", "comment.received", "foreign");
+      await notifyRealtime(db, workspaceId, "comment.received", "mine-123");
       await readUntil(reader, state, (b) => b.includes("mine-123"));
-      expect(state.buf).toContain("event: comment");
+      expect(state.buf).toContain("event: comment.received");
       expect(state.buf).toContain("mine-123");
       expect(state.buf).not.toContain("foreign"); // cross-workspace isolation on the wire
     } finally {

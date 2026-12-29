@@ -3,8 +3,20 @@ import { Client } from "pg";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { E2E_DATABASE_URL, serverEnv } from "./env";
-import { gotoOk, setPro, watchConsole } from "./helpers";
+import { gotoOk, setFree, setPro, watchConsole } from "./helpers";
 import inbound from "../tests/fixtures/inbox/inbound.json";
+
+/** Run an inbound worker the way the worker process does: outside the web server. */
+const runWorker = (worker: "message" | "comment", job: object, times = 1) =>
+  promisify(execFile)("bun", ["--no-env-file", "--preload", "./e2e/fixtures/license-seller.ts", "-e", `
+    const m = await import('./src/lib/workers/incoming-${worker}-worker.ts');
+    const helpers = { logger: { info() {} }, job: { attempts: 1, max_attempts: 3 } };
+    for (let i = 0; i < ${times}; i++) await m.${worker === "message" ? "processIncomingMessage" : "processIncomingComment"}(${JSON.stringify(job)}, helpers);
+    const { closeQueue } = await import('./src/lib/queue/client.ts');
+    const { db } = await import('./src/lib/db.ts');
+    await closeQueue();
+    await db.$client.end();
+  `], { env: serverEnv(), timeout: 30_000 });
 
 test("outgoing subscriptions offer contact erasure, conversation updates and inbound message and comment events", async ({ page }) => {
   await setPro(page.request);
@@ -72,16 +84,7 @@ test("Inbox controls emit transitions with the same state displayed to the opera
     await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, 'inbox-event-sender')", [contactId, channelId]);
     const job = { platform: "instagram", pageId: "inbox-events", senderId: "inbox-event-sender", recipientId: "inbox-events",
       mid: inbound.rows[0].platform_message_id, text: inbound.rows[0].text, timestamp: Date.parse(inbound.rows[0].created_at) / 1000 };
-    await promisify(execFile)("bun", ["--no-env-file", "--preload", "./e2e/fixtures/license-seller.ts", "-e", `
-      const { processIncomingMessage } = await import('./src/lib/workers/incoming-message-worker.ts');
-      const helpers = { logger: { info() {} }, job: { attempts: 1, max_attempts: 3 } };
-      await processIncomingMessage(${JSON.stringify(job)}, helpers);
-      await processIncomingMessage(${JSON.stringify(job)}, helpers);
-      const { closeQueue } = await import('./src/lib/queue/client.ts');
-      const { db } = await import('./src/lib/db.ts');
-      await closeQueue();
-      await db.$client.end();
-    `], { env: serverEnv(), timeout: 15_000 });
+    await runWorker("message", job, 2);
     await gotoOk(page, `/inbox?open=${conversationId}`);
     await expect(page.locator(".th-actions").getByRole("button", { name: "Done", exact: true })).toBeVisible();
     await expect(page.locator("#thread")).toContainText(inbound.rows[0].text);
@@ -97,3 +100,64 @@ test("Inbox controls emit transitions with the same state displayed to the opera
     await client.end();
   }
 });
+
+for (const tier of ["FREE", "PRO"]) {
+  test(`a new message and comment appear in the open Inbox without a reload (${tier})`, async ({ page }, testInfo) => {
+    await (tier === "PRO" ? setPro : setFree)(page.request);
+    const { errors } = watchConsole(page);
+    const client = new Client({ connectionString: E2E_DATABASE_URL });
+    await client.connect();
+    const pageId = `live-${tier}`;
+    const channelIds: string[] = [];
+    const contactIds: string[] = [];
+    try {
+      const workspaceId = (await client.query("SELECT id FROM workspaces ORDER BY created_at LIMIT 1")).rows[0].id;
+      for (const platform of ["instagram", "facebook"]) {
+        channelIds.push((await client.query("INSERT INTO channels (workspace_id, platform, platform_id, token_encrypted, webhook_secret, status) VALUES ($1, $2, $3, 'x', 's', 'paused') RETURNING id", [workspaceId, platform, pageId])).rows[0].id);
+      }
+      // Enough rows to scroll, all older than the new activity.
+      for (let i = 0; i < 20; i++) {
+        const contactId = (await client.query("INSERT INTO contacts (workspace_id, display_name) VALUES ($1, $2) RETURNING id", [workspaceId, `Live ${tier} ${i}`])).rows[0].id;
+        contactIds.push(contactId);
+        await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [contactId, channelIds[0], `live-dm-${tier}-${i}`]);
+        await client.query("INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, last_message_at) VALUES ($1, $2, $3, 'instagram', now() - interval '1 day')", [workspaceId, channelIds[0], contactId]);
+      }
+      await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [contactIds[1], channelIds[1], `live-comment-${tier}`]);
+
+      const connected = page.waitForResponse((r) => new URL(r.url()).pathname === "/events/stream");
+      await gotoOk(page, "/inbox");
+      await connected;
+      await page.evaluate(() => { (window as unknown as { sameDocument: boolean }).sameDocument = true; });
+      await page.locator(".conv-more summary").click();
+      const search = page.getByPlaceholder("Search contact name…");
+      await search.focus();
+      const list = page.locator("#conv-list-items");
+      await list.evaluate((el) => { el.scrollTop = 120; });
+
+      const now = Math.floor(Date.now() / 1000);
+      await runWorker("message", { platform: "instagram", pageId, senderId: `live-dm-${tier}-0`, recipientId: pageId, mid: `live-mid-${tier}`, text: `Live message ${tier}`, timestamp: now });
+      await expect(list).toContainText(`Live message ${tier}`);
+      await runWorker("comment", { platform: "facebook", pageId, postId: "live-post", commentId: `live-comment-${tier}`, senderId: `live-comment-${tier}`, senderName: "Live commenter", text: `Live comment ${tier}`, timestamp: now });
+      await expect(list).toContainText(`Live comment ${tier}`);
+
+      expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
+      await expect(search).toBeFocused();
+      await expect(page.locator(".conv-more")).toHaveAttribute("open", "");
+      expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+      await expect(page).toHaveURL(/\/inbox$/);
+
+      const row = page.locator(".conv-item", { hasText: `Live message ${tier}` });
+      await row.focus();
+      await runWorker("message", { platform: "instagram", pageId, senderId: `live-dm-${tier}-2`, recipientId: pageId, mid: `live-mid-2-${tier}`, text: `Second message ${tier}`, timestamp: now + 1 });
+      await expect(list).toContainText(`Second message ${tier}`);
+      await expect(row).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath("inbox-live.png") });
+      expect(errors).toEqual([]);
+    } finally {
+      await client.query("DELETE FROM events WHERE payload->>'channelId' = ANY($1::text[])", [channelIds]);
+      await client.query("DELETE FROM channels WHERE id = ANY($1::uuid[])", [channelIds]);
+      await client.query("DELETE FROM contacts WHERE id = ANY($1::uuid[])", [contactIds]);
+      await client.end();
+    }
+  });
+}
