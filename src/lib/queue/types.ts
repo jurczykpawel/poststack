@@ -81,6 +81,13 @@ export interface OutgoingFirstCommentJob {
   idempotencyKey?: string;
 }
 
+/** Read and accept the collaboration invitations of a published Instagram post; `attempt` picks the interval. */
+export interface CollaboratorInvitesJob {
+  deliveryId: string;
+  workspaceId: string;
+  attempt: number;
+}
+
 export interface PublishStoryJob {
   channelId: string;
   /** The publish (deliveries) row id — source of the post's media + caption, and the idempotency anchor. */
@@ -314,6 +321,7 @@ export type TaskPayloadMap = {
   "outgoing-comment": OutgoingCommentJob;
   "outgoing-first-comment": OutgoingFirstCommentJob;
   "publish-story": PublishStoryJob;
+  "collaborator-invites": CollaboratorInvitesJob;
   "incoming-echo": IncomingEchoJob;
   "incoming-receipt": IncomingReceiptJob;
   "outgoing-private-reply": OutgoingPrivateReplyJob;

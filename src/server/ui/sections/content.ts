@@ -13,7 +13,8 @@ import { posts as postsTbl, content as contentTbl, deliveries, channels } from "
 import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
 import { isPending } from "./queue-data";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
-import { getInstanceLicense } from "@/lib/license/gate";
+import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
+import { instagramFields, instagramPatch } from "../components/instagram-fields";
 import { listContent, getContent, getPost, patchPost, shownStatus, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
@@ -30,6 +31,8 @@ import { isHtmx, toastHeader } from "../components/toast";
 import { icon, type IconName } from "../components/icons";
 import { postPreview } from "../components/post-preview";
 import { deliveryPostCard, type PostCardData } from "@/lib/posts/preview";
+import { collaboratorsByDelivery } from "@/lib/deliveries/collaborators";
+import { collaboratorStates } from "../components/collaborator-states";
 
 type Html = ReturnType<typeof html>;
 const ARTICLE_URL_INVALID = "Article URL must be an http(s) address without a username or password.";
@@ -209,6 +212,7 @@ interface PostView {
   reason?: string;
   card?: PostCardData;
   documentName?: string;
+  invites?: Parameters<typeof collaboratorStates>[0];
 }
 
 async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & { channelRemoved?: boolean })[]> {
@@ -226,9 +230,10 @@ async function withDeliveryStatus<T extends { status: string; delivery_id: strin
 
 async function resolveTargets(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
   const brandKey = profile?.trim();
+  const invites = await collaboratorsByDelivery(ws, posts.flatMap((p) => p.delivery_id ? [p.delivery_id] : []));
   return Promise.all(
     (await withDeliveryStatus(ws, posts)).map(async (post) => {
-      if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined };
+      if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined, invites: invites.get(post.delivery_id ?? "") };
       if (!brandKey) return { post, reason: "Content has no brand — set its profile" };
       const ch = await resolveChannelForBrandPlatform(ws, brandKey, post.platform);
       return ch ? { post, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
@@ -262,6 +267,7 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.scheduled_date ? html`<small class="meta-mono">${localTime(post.scheduled_date)}</small>` : ""}
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
+      ${collaboratorStates(v.invites)}
       ${post.delivery_id && isPending(post.status)
         ? post.channelRemoved ? warning(CHANNEL_REMOVED) : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")
         : ""}
@@ -322,7 +328,7 @@ function articleUrlField(post: PostRow, error?: string): Html {
     ${error ? html`<div class="notice notice-err" role="alert" id="${errorId}">${error}</div>` : ""}`;
 }
 
-function postCardEdit(contentId: string, post: PostRow, article: boolean, { articleUrlError, notice }: EditState): Html {
+function postCardEdit(contentId: string, post: PostRow, contentType: string | null | undefined, licensed: boolean, { articleUrlError, notice }: EditState): Html {
   const save = `/content/${contentId}/posts/${post.id}/description`;
   const cancel = `/content/${contentId}/posts/${post.id}/card`;
   return html`<article class="post-card post-card-editing" id="${cardId(post.id)}">
@@ -330,7 +336,8 @@ function postCardEdit(contentId: string, post: PostRow, article: boolean, { arti
     ${notice ?? ""}
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
       <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description">${post.description ?? ""}</textarea>
-      ${article ? articleUrlField(post, articleUrlError) : ""}
+      ${contentType === "article" ? articleUrlField(post, articleUrlError) : ""}
+      ${instagramFields(post, contentType, licensed)}
       <label class="fld"><span>Post language</span><select name="language" aria-label="Post language">
         <option value="" ${!post.language ? "selected" : ""}>Not set</option>
         <option value="pl" ${post.language === "pl" ? "selected" : ""}>Polski</option>
@@ -473,7 +480,7 @@ async function cardFragment(ws: string, contentId: string, postId: string, edit:
   const content = post.content_id ? await getContent(post.content_id, ws) : null;
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
   if (!edit) return postCard(contentId, view!, notice);
-  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type === "article", edit);
+  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type, await hasFeature("instagram_collaborators"), edit);
 }
 
 function whenFromForm(form: Record<string, unknown>): "now" | string {
@@ -540,17 +547,25 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       ...(form.language !== undefined ? { language: String(form.language) } : {}),
     };
     const articleUrl = form.articleUrl === undefined ? undefined : String(form.articleUrl).trim();
-    const parsed = postPatch.safeParse({ ...typed, ...(articleUrl === undefined ? {} : { articleUrl: articleUrl || null }) });
+    const instagram = instagramPatch(form);
+    const parsed = postPatch.safeParse({ ...typed, ...instagram, ...(articleUrl === undefined ? {} : { articleUrl: articleUrl || null }) });
+    // What was typed, under the column names the form is filled from.
+    const kept: Partial<PostRow> = { ...typed,
+      ...("instagramCollaborators" in instagram ? { instagram_collaborators: instagram.instagramCollaborators } : {}),
+      ...("instagramAltTexts" in instagram ? { instagram_alt_texts: instagram.instagramAltTexts } : {}),
+      ...("instagramTrialReel" in instagram ? { instagram_trial_reel: instagram.instagramTrialReel as PostRow["instagram_trial_reel"] } : {}) };
     const articleUrlFailure = async (articleUrlError: string) => {
-      const frag = await cardFragment(a.workspaceId, id, postId, { typed: { ...typed, article_url: articleUrl }, articleUrlError });
+      const frag = await cardFragment(a.workspaceId, id, postId, { typed: { ...kept, article_url: articleUrl }, articleUrlError });
       return frag ? c.html(frag) : c.text("not found", 404);
     };
     if (!parsed.success) {
       if (parsed.error.issues.every((issue) => issue.path[0] === "articleUrl")) return articleUrlFailure(ARTICLE_URL_INVALID);
-      const frag = await cardFragment(a.workspaceId, id, postId, {});
+      const instagramIssue = parsed.error.issues.find((issue) => String(issue.path[0]).startsWith("instagram"));
+      const message = instagramIssue?.message ?? `Description must be at most ${LIMITS.text} characters`;
+      const frag = await cardFragment(a.workspaceId, id, postId, instagramIssue ? { typed: kept } : {});
       if (!frag) return c.text("not found", 404);
-      toastHeader(c, "warn", `Description must be at most ${LIMITS.text} characters`);
-      return c.html(html`<div class="notice notice-err" role="alert">Description must be at most ${LIMITS.text} characters.</div>${frag}`);
+      toastHeader(c, "warn", message);
+      return c.html(html`<div class="notice notice-err" role="alert">${message.replace(/\.$/, "")}.</div>${frag}`);
     }
     try {
       await patchPost(postId, a.workspaceId, parsed.data);
@@ -568,7 +583,7 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
         : ""}</div>`;
       const frag = started
         ? await cardFragment(a.workspaceId, id, postId, false, notice)
-        : await cardFragment(a.workspaceId, id, postId, { typed: { ...typed, article_url: articleUrl }, notice });
+        : await cardFragment(a.workspaceId, id, postId, { typed: { ...kept, article_url: articleUrl }, notice });
       if (!frag) return c.text("not found", 404);
       toastHeader(c, "warn", message);
       return c.html(frag);

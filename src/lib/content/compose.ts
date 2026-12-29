@@ -1,15 +1,15 @@
 import { and, eq } from "drizzle-orm";
-import { createContent, createPost } from "./service";
+import { assertCollaboratorsLicensed, createContent, createPost } from "./service";
 import { ApiError } from "@/lib/api/response";
 import { db } from "@/lib/db";
 import { assertImageCover } from "@/lib/media/service";
 import { content as contentTable, posts as postsTable } from "@/db/schema";
 import type { EditorialPlatform } from "@/lib/brands/platforms";
-import { VIDEO_TYPES, tiktokPostSettings, youtubePostSettings, type TikTokPostSettings, type YouTubePostSettings, type AutoReplyInput } from "./schemas";
+import { VIDEO_TYPES, instagramPostSettings, tiktokPostSettings, youtubePostSettings, type InstagramPostSettings, type TikTokPostSettings, type YouTubePostSettings, type AutoReplyInput } from "./schemas";
 
 const VIDEO_RE = /\.(mp4|mov|webm|m4v)(\?|$)/i;
 
-export interface ComposePostInput extends TikTokPostSettings, YouTubePostSettings {
+export interface ComposePostInput extends TikTokPostSettings, YouTubePostSettings, InstagramPostSettings {
   platform: EditorialPlatform;
   description?: string;
   hashtags?: string;
@@ -52,6 +52,7 @@ export async function composeContent(input: ComposeInput, workspaceId: string, d
   if (!input.brand?.trim()) throw new Error("brand is required");
   if (!input.title?.trim()) throw new Error("title is required");
   await assertImageCover(db, workspaceId, input.coverUrl); // before anything is written
+  for (const p of input.posts) await assertCollaboratorsLicensed(p.instagramCollaborators);
   const urls = (input.mediaUrls ?? [input.mediaUrl]).filter(Boolean);
   const carousel = urls.length > 1 || input.contentType === "carousel";
   const video = isVideoMedia(input.mediaUrl, input.contentType);
@@ -68,6 +69,7 @@ export async function composeContent(input: ComposeInput, workspaceId: string, d
         {
           ...tiktokPostSettings.parse(p),
           ...youtubePostSettings.parse(p),
+          ...instagramPostSettings.parse(p),
           contentId,
           language: input.language,
           platform: p.platform,

@@ -9,6 +9,8 @@ import { icon } from "../components/icons";
 import { platformGlyph } from "../components/platform";
 import { postPreview } from "../components/post-preview";
 import { deliveryPostCard } from "@/lib/posts/preview";
+import { collaboratorsByDelivery } from "@/lib/deliveries/collaborators";
+import { collaboratorStates } from "../components/collaborator-states";
 import { firstCommentEligibility } from "@/lib/deliveries/first-comment";
 import type { PublishRequest } from "@/lib/providers/types";
 import { rescheduleForm } from "../components/reschedule";
@@ -171,7 +173,8 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
   if (!item) return {};
   const { post, channel, channelName } = item;
   const payload = post.payload as { caption?: string; title?: string; media?: unknown[] } | null;
-  const [linked, card] = await Promise.all([linkedPostText(workspaceId, post.id), post.status === "sent" ? deliveryPostCard(workspaceId, post.id) : undefined]);
+  const [linked, card, invites] = await Promise.all([linkedPostText(workspaceId, post.id), post.status === "sent" ? deliveryPostCard(workspaceId, post.id) : undefined,
+    collaboratorsByDelivery(workspaceId, [post.id])]);
   const noComment = post.status === "sent"
     && (await firstCommentEligibility(channel, post.payload as PublishRequest)).reason === "post_id_unknown";
   const mediaCount = Array.isArray(payload?.media) ? payload.media.length : 0;
@@ -196,6 +199,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
               <button class="btn btn-primary btn-sm" type="submit">Save text</button>
             </form>`
           : card ? postPreview(card) : html`<p class="dl-label">Text</p><p class="q-panel-text">${payload?.caption || payload?.title || "—"}</p>`}
+        ${collaboratorStates(invites.get(post.id))}
         <dl class="dl-facts">
           <dt>${post.status === "sent" ? "Published" : post.status === "canceled" ? "Was due" : "When"}</dt><dd>${localTime(post.scheduled_at)}</dd>
           <dt>Attempts</dt><dd>${post.attempts}</dd>

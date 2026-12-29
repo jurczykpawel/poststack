@@ -19,6 +19,7 @@ import { processSequenceStep } from "@/lib/workers/sequence-step-worker";
 import { drainChannel } from "@/lib/channels/drain";
 import { resumeChannelEnrollments } from "@/lib/sequences/resume";
 import { processPublish } from "@/lib/deliveries/publish-worker";
+import { processCollaboratorInvites } from "@/lib/deliveries/collaborators";
 import { processEventDispatch, processWebhookDelivery } from "@/lib/webhooks/dispatch";
 import { processAiDraft } from "@/lib/workers/ai-draft-worker";
 import type { TaskPayloadMap } from "./types";
@@ -63,6 +64,8 @@ export function createTaskList(): TaskList {
       processOutgoingFirstComment(p as TaskPayloadMap["outgoing-first-comment"], h),
     "publish-story": (p, h) =>
       processPublishStory(p as TaskPayloadMap["publish-story"], h),
+    "collaborator-invites": (p, h) =>
+      processCollaboratorInvites(p as TaskPayloadMap["collaborator-invites"], h),
     "incoming-echo": (p, h) =>
       processIncomingEcho(p as TaskPayloadMap["incoming-echo"], h),
     "incoming-receipt": (p, h) =>

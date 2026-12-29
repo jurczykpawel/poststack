@@ -13,6 +13,7 @@ const ALL_TASKS: TaskName[] = [
   "outgoing-comment",
   "outgoing-first-comment",
   "publish-story",
+  "collaborator-invites",
   "incoming-echo",
   "incoming-receipt",
   "outgoing-private-reply",

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
 import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
+import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
 import { preparePublishRequest } from "./publish";
 import { validate } from "@/lib/providers/validate";
@@ -50,6 +51,7 @@ const POST_MAP: Record<string, string> = {
   tiktokBrandContentToggle: "tiktok_brand_content_toggle",
   tiktokBrandOrganicToggle: "tiktok_brand_organic_toggle",
   tiktokCoverTimestampMs: "tiktok_cover_timestamp_ms",
+  instagramCollaborators: "instagram_collaborators", instagramAltTexts: "instagram_alt_texts", instagramTrialReel: "instagram_trial_reel",
   youtubePrivacy: "youtube_privacy", youtubeTags: "youtube_tags", youtubeCategoryId: "youtube_category_id",
   youtubeMadeForKids: "youtube_made_for_kids", youtubeChapters: "youtube_chapters", youtubeLicense: "youtube_license",
   youtubeEmbeddable: "youtube_embeddable", youtubePublicStatsViewable: "youtube_public_stats_viewable",
@@ -199,8 +201,13 @@ async function assertContentWorkspace(contentId: string | null | undefined, work
   if (!row) throw new ApiError("not_found", "Content not found", 404);
 }
 
+export async function assertCollaboratorsLicensed(logins: string[] | null | undefined): Promise<void> {
+  if (logins?.length) await requireFeature("instagram_collaborators");
+}
+
 export async function createPost(input: PostWritable, workspaceId: string, idempotencyKey?: string, tx: Executor = db, requestHash?: string): Promise<PostRow> {
   await assertContentWorkspace(input.contentId, workspaceId, tx);
+  await assertCollaboratorsLicensed(input.instagramCollaborators);
   const values = mapFields(input, POST_MAP, POST_DATES, POST_BLANK_TO_NULL) as typeof posts.$inferInsert;
   values.workspace_id = workspaceId;
   await assertImageCover(tx, workspaceId, values.cover_url);
@@ -255,6 +262,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
   const [existing] = await tx.select().from(posts)
     .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).for("update");
   if (!existing) return undefined;
+  await assertCollaboratorsLicensed(patch.instagramCollaborators);
   if (patch.scheduledDate !== undefined && existing.delivery_id) {
     if (!patch.scheduledDate) throw new ApiError("conflict", "A pending delivery requires a schedule; cancel it to remove the schedule", 409);
     await rescheduleDelivery(existing.delivery_id, workspaceId, patch.scheduledDate, tx);
@@ -271,11 +279,14 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const updated = { ...existing, ...values } as PostRow;
     const mediaChanged = ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     const previous = delivery.payload as PublishRequest;
+    let next = 0; // unchanged files keep their own handle, so each one is still checked as its own kind
     const deps = !mediaChanged && previous.media?.[0]
-      ? { registerMedia: async () => ({ id: previous.media[0].mediaId }) } : undefined;
+      ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
     const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, mediaChanged ? undefined : delivery.format);
     if (!mediaChanged) request.media = previous.media;
-    const payload = { ...request, options: { ...(delivery.payload as PublishRequest).options, ...request.options } };
+    // These three come from the post alone, so a cleared one must not survive from the old payload.
+    const { collaborators: _c, altTexts: _a, trialReel: _t, ...kept } = previous.options ?? {};
+    const payload = { ...request, options: { ...kept, ...request.options } };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;
     if (payload.format === "carousel") {

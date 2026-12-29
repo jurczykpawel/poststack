@@ -138,6 +138,9 @@ export const openApiSpec = {
           autoStoryMode: { type: ["string", "null"], enum: ["card", "media", null], description: "Per-post Story mode; null inherits the channel default. card generates a branded card with a video frame; media uses the first asset (an Instagram video over 60 s is published as consecutive Stories of up to 60 s; Facebook video up to 120 s), falling back to card when limits are not met. Does not enable auto-Story." },
           articleUrl: { type: ["string", "null"], format: "uri", description: "LinkedIn article source URL (http/https, no credentials). When set, publishes as article; title required (max 200), description optional, mediaUrl is an optional thumbnail (0–1 image)." },
           id: { type: "string", format: "uuid" },
+          instagramCollaborators: { type: ["array", "null"], items: { type: "string" }, maxItems: 3, description: "Instagram accounts invited as co-authors, stored lower-case without \"@\" (PRO)." },
+          instagramAltTexts: { type: ["array", "null"], items: { type: ["string", "null"], maxLength: 1000 }, maxItems: 10, description: "Alt text per file, in the order of the post's files; images only." },
+          instagramTrialReel: { type: ["string", "null"], enum: ["manual", "performance", null], description: "Publish a reel as a trial reel, shown to non-followers first." },
           tiktokPublishMode: { type: ["string", "null"], enum: ["inbox", "direct", null], description: "Null uses inbox/draft. Direct Post requires an explicit privacy choice and current creator permissions." },
           tiktokPrivacyLevel: { type: ["string", "null"], enum: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY", null], description: "No default; checked against creator privacy_level_options before Direct Post." },
           tiktokDisableComment: { type: ["boolean", "null"], description: "Null disables comments; new creator restrictions hold the delivery for renewed confirmation." },
@@ -161,6 +164,15 @@ export const openApiSpec = {
               platformPostId: { type: ["string", "null"] },
               updatedAt: { type: "string", format: "date-time" },
               storySegments: { type: ["integer", "null"], minimum: 1, description: "Instagram deliveries only: number of Stories a Story video is published as (over 60 s it is split into clips); null when no Story video is involved or its length is not known yet." },
+              collaborators: {
+                type: "array",
+                description: "Instagram posts published with collaborators only. Invitations are checked for a day after publication and accepted automatically for collaborator accounts connected to the same workspace through Facebook Login. unknown: an Instagram Login connection, accept in the Instagram app.",
+                items: { type: "object", required: ["login", "status", "lastError"], properties: {
+                  login: { type: "string" },
+                  status: { type: "string", enum: ["pending", "accepted", "unknown"] },
+                  lastError: { type: ["string", "null"], description: "Redacted error of the last check." },
+                } },
+              },
               storySegmentsPending: { type: "boolean", description: "Instagram deliveries only: true while a media URL is still being ingested, so storySegments is not known yet; read the post again after ingest." },
               firstComment: {
                 type: "object",
@@ -655,6 +667,8 @@ export const openApiSpec = {
           "For Instagram and Facebook, mediaUrls with 2–10 URLs publishes every item in order as a carousel. Threads supports 2–20 images, videos or a mix. LinkedIn publishes 2–9 images in mediaUrls as one multi-photo post, in list order; a longer list, or images mixed with video, returns 422 on publish. TikTok publishes 1–35 images as a photo post (WebP/JPEG, ≤20 MB each); every URL must be in TIKTOK_PULL_URL_PREFIX, otherwise 422 before any TikTok call. Photo title is limited to 90 UTF-16 units and description to 4000 (video caption: 2200). Photo Direct Post uses tiktokPrivacyLevel/tiktokDisableComment and the commercial toggles; Duet/Stitch apply to video only. " +
           "A Facebook Page post with no media is published as text when the content type is text or empty (the first http(s) address also becomes the link preview); any other content type without a file returns 422 on publish. Facebook descriptions can be up to 20000 characters, reels 2200. " +
           "Instagram accepts images and videos; Facebook video requires channel.video_carousel=available. The list takes precedence over mediaUrl/videoUrl. " +
+          "Instagram only (ignored elsewhere): instagramCollaborators (up to 3 usernames, PRO; a leading @ and capitals are removed), instagramAltTexts (one entry or null per file, images only) and instagramTrialReel (manual: share to followers yourself in the Instagram app; performance: Instagram shares it if it performs well; needs a minimum number of followers). " +
+          "Publishing returns 422 for collaborators on a Story, a trial reel that is not a reel or has collaborators, and alt text on a video or a missing file. " +
           "Body accepts tiktokPublishMode/tiktokPrivacyLevel/tiktokDisableComment/tiktokDisableDuet/tiktokDisableStitch/" +
           "tiktokBrandContentToggle/tiktokBrandOrganicToggle/tiktokCoverTimestampMs (saved TikTok choices), and youtubePrivacy/youtubeTags/youtubeCategoryId/youtubeMadeForKids (YouTube publish " +
           "options), youtubeChapters ([{start: \"00:00\" or seconds, title}]; at least 3, first at 00:00, 10 s apart — appended to the " +

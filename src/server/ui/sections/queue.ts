@@ -25,6 +25,8 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { outboundDeliveries } from "@/db/schema";
 import { storyFallbackText } from "@/lib/stories/media";
+import { collaboratorsByDelivery } from "@/lib/deliveries/collaborators";
+import { collaboratorStates } from "../components/collaborator-states";
 
 type Html = ReturnType<typeof html>;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -174,6 +176,7 @@ async function postDetailPage(c: Context): Promise<Response> {
 
   const payloadJson = JSON.stringify(post.payload, null, 2);
   const header = await postDetailHead(item);
+  const invites = (await collaboratorsByDelivery(ws, [post.id])).get(post.id);
 
   const mediaPanel = medias.length
     ? html`<section class="panel">
@@ -206,6 +209,10 @@ async function postDetailPage(c: Context): Promise<Response> {
             </dl>
           </section>
         </div>
+        ${invites ? html`<section class="panel">
+          <div class="panel-head"><h3>Collaborators</h3></div>
+          <div class="panel-body">${collaboratorStates(invites)}</div>
+        </section>` : ""}
         ${mediaPanel}
         <section class="panel">
           <div class="panel-head"><h3>Payload</h3></div>

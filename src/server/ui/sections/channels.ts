@@ -773,10 +773,9 @@ function firstCommentPanel(ch: PublicChannel, licensed: boolean, upgradeUrl: str
       </p>
       <form class="panel-form" method="post" action="/channels/${ch.id}/first-comment"
         hx-post="/channels/${ch.id}/first-comment" hx-target="#ch-detail-head" hx-swap="outerHTML">
-        <textarea name="firstComment" rows="3" maxlength="2000"
+        <textarea class="textarea" name="firstComment" rows="3" maxlength="2000"
           placeholder="e.g. Grab the free guide → https://…"
-          aria-label="Default first comment"
-          style="width:100%;resize:vertical;font:inherit">${ch.default_first_comment ?? ""}</textarea>
+          aria-label="Default first comment">${ch.default_first_comment ?? ""}</textarea>
         ${btn({ label: "Save first comment", variant: "secondary", size: "sm" })}
       </form>`
     : html`<p class="set-lead">

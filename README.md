@@ -1,6 +1,6 @@
 # PostStack
 
-> Self-hosted social media management for Facebook, Instagram, YouTube, Telegram & Gmail -- publish & schedule posts, auto-reply to DMs, comments and emails, and run drip sequences, all from one place.
+> Self-hosted social media management for Facebook, Instagram, YouTube, Telegram & Gmail, with publishing to TikTok, X, LinkedIn, Threads and Discord -- publish & schedule posts, auto-reply to DMs, comments and emails, and run drip sequences, all from one place.
 
 [![License: Elastic 2.0](https://img.shields.io/badge/License-Elastic_2.0-0077CC.svg)](LICENSE)
 [![CI](https://github.com/jurczykpawel/poststack/actions/workflows/ci.yml/badge.svg)](https://github.com/jurczykpawel/poststack/actions/workflows/ci.yml)
@@ -44,14 +44,32 @@
 - **Live inbox** -- manage all conversations, reply manually
 - **Drip sequences** -- timed message series with configurable delays between steps
 
+### Publishing
+- **Compose once, publish or schedule everywhere** -- one caption with per-channel overrides, grouped by brand; the Queue shows, moves, retries and cancels every planned post
+
+| Channel | What you can publish |
+|---|---|
+| Facebook | text, image, video, carousel, reel, [Story](docs/STORIES.md) |
+| Instagram | image, video, carousel, reel, [Story](docs/STORIES.md); alt text, trial reels, collaborators (PRO; an invitation to an account connected with Facebook in the same workspace is accepted automatically) |
+| YouTube (PRO) | video, Short |
+| [TikTok](#tiktok-publishing) (PRO) | video, photos |
+| X (PRO) | text, 1-4 images, video |
+| LinkedIn (PRO) | profile or Company Page: text, 1-9 images, video, PDF document, article link |
+| Threads (PRO) | text, image, video, carousel |
+| [Telegram](docs/TELEGRAM_CONNECTIONS.md) (PRO) | channel or group: text, image, video, album |
+| [Discord](docs/DISCORD_CONNECTIONS.md) (PRO) | text channel: text, image, video, album |
+
+- **Automatic first comment** (PRO) -- on Facebook, Instagram, YouTube, X and Threads, per post or as a channel default
+- **Auto-Story** (PRO) -- publish a [Story](docs/STORIES.md) from the post's media after publishing
+- **[Insights](docs/INSIGHTS.md)** (PRO) -- account and post results for Instagram and YouTube
+
 ### CRM
 - **Contact management** -- full-text search, tag filtering, subscription management
 - **Tags** -- organize contacts with color-coded tags
 - **Conversation history** -- full message thread with sent/failed status tracking
 
 ### Platform
-- **Multi-platform** -- Facebook, Instagram, YouTube, Telegram, and Gmail (two-way reply/inbox channel) live today, extensible to WhatsApp, SMS, generic email and more by implementing one TypeScript provider class
-- **[Discord publishing (PRO)](docs/DISCORD_CONNECTIONS.md)** -- schedule text, photos and videos for a text channel using its webhook.
+- **Multi-platform** -- Facebook, Instagram, YouTube, Telegram, and Gmail work both ways (inbox and replies); TikTok, X, LinkedIn, Threads and Discord are for publishing, extensible to WhatsApp, SMS, generic email and more by implementing one TypeScript provider class
 - **One-command startup** -- `docker compose up`
 - **NocoDB integration** -- optional spreadsheet view of all your data (rules, contacts, messages)
 - **API-first operations** -- scoped Bearer-key access with interactive Scalar docs
@@ -807,32 +825,17 @@ Choose only the permissions an integration needs. Publishing uses separate `cont
 `brands:*`, and `media:write` permissions; every API-key-authenticated operation exposes its exact
 requirement as `x-required-scope` in the OpenAPI document.
 
-| Endpoint | Methods | Description |
-|----------|---------|-------------|
-| `/api/v1/channels` | GET | List connected channels |
-| `/api/v1/channels/:id` | GET, PATCH, DELETE | Channel detail, rename, disconnect |
-| `/api/v1/conversations` | GET | List conversations (cursor-paginated) |
-| `/api/v1/conversations/:id` | GET, PATCH | Detail, mark read, close, pause automation |
-| `/api/v1/conversations/:id/messages` | GET, POST | Message history + send reply |
-| `/api/v1/rules` | GET, POST | List and create auto-reply rules |
-| `/api/v1/rules/:id` | GET, PATCH, DELETE | Rule detail, update, delete |
-| `/api/v1/sequences` | GET, POST | List and create drip sequences |
-| `/api/v1/sequences/:id` | GET, PATCH, DELETE | Sequence detail, update status, delete |
-| `/api/v1/sequences/:id/enroll` | POST | Enroll a contact in a sequence |
-| `/api/v1/contacts` | GET | List contacts (search, tag filter, cursor-paginated) |
-| `/api/v1/contacts/:id` | GET, PATCH | Contact detail, update name/email |
-| `/api/v1/tags` | GET, POST | List and create tags |
-| `/api/v1/content` | GET, POST | List and create editorial content |
-| `/api/v1/content/:id` | GET, PATCH, DELETE | Content detail, update, delete |
-| `/api/v1/posts` | GET, POST | List and create platform posts |
-| `/api/v1/posts/:id` | GET, PATCH, DELETE | Post detail, update, delete |
-| `/api/v1/posts/:id/publish` | POST | Publish now or schedule |
-| `/api/v1/brands` | GET, POST | List and create publishing brands |
-| `/api/v1/brands/:key` | PATCH, DELETE | Update and delete a brand |
-| `/api/v1/brands/:key/channels` | GET | Resolve a brand's publishing channels |
-| `/api/v1/media` | POST | Register media for publishing |
-| `/api/v1/api-keys` | GET, POST | List and create API keys |
-| `/api/v1/api-keys/:id` | DELETE | Revoke an API key |
+The full, always current list of operations is in the interactive docs at `/api/docs`. The main areas:
+
+| Area | Paths under `/api/v1` |
+|------|-----------------------|
+| Publishing | `/content`, `/posts`, `/deliveries`, `/media`, `/brands`, `/approvals`, `/sources` |
+| Channels and results | `/channels` (with posts and insights) |
+| Inbox | `/conversations`, `/messages`, `/comments`, `/stats/response-times` |
+| Automation | `/rules`, `/sequences` |
+| CRM | `/contacts`, `/tags` |
+| Integrations | `/webhooks`, `/webhook-events`, `/api-keys`, `/audit-log` |
+| Instance | `/health`, `/license`, `/workspace`, `/settings` |
 
 ```bash
 curl https://your-domain.com/api/v1/contacts \
@@ -977,7 +980,8 @@ npx playwright test --config=playwright.tiktok.config.ts --project=chromium # Of
 - [ ] Discord inbox (Bot API, Gateway WebSocket)
 - [ ] Visual flow builder (v2)
 - [ ] Broadcast campaigns
-- [ ] Webhook events (outbound notifications)
+- [x] Webhook events (outbound notifications)
+- [x] Publishing and scheduling -- Facebook, Instagram, YouTube, TikTok, X, LinkedIn, Threads, Telegram, Discord
 - [ ] Multi-workspace team management
 
 ---

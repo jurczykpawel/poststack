@@ -9,6 +9,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Instagram: invite up to 3 accounts as collaborators on a post (PRO), add alt text to images and publish a reel as a trial reel. Set them in Compose, when editing a saved post or through the API. When an invited account is also connected to your PostStack through Facebook Login, PostStack accepts the invitation for you, and Queue, Content and the API show who accepted. With Instagram Login, accept in the Instagram app. <!-- docs: README.md src/lib/api/openapi.ts -->
+
+### Fixed
+
+- The “Default first comment” field on a channel page looks like the other fields in both themes. <!-- docs: none, only the look of the field changed -->
+
 ## [0.32.1] - 2026-12-29
 
 ### Fixed

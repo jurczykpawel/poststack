@@ -53,6 +53,7 @@ export const aiDisclosureLevel = pgEnum("ai_disclosure_level", ['none', 'ai_assi
 export type AiDisclosureLevel = (typeof aiDisclosureLevel.enumValues)[number]
 export const tiktokPublishMode = pgEnum("tiktok_publish_mode", ['inbox', 'direct'])
 export const tiktokPrivacyLevel = pgEnum("tiktok_privacy_level", ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'])
+export const instagramTrialReel = pgEnum("instagram_trial_reel", ['manual', 'performance'])
 // YTOPTS1: YouTube visibility. NULL on a post = the provider's safe default (`private`), i.e. exactly the
 // behaviour that existed before this column, so no historical post silently changes visibility.
 export const youtubePrivacy = pgEnum("youtube_privacy", ['private', 'unlisted', 'public'])
@@ -1438,6 +1439,29 @@ export const deliveries = pgTable("deliveries", {
 	foreignKey({ columns: [table.channel_id], foreignColumns: [channels.id], name: "deliveries_channel_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
 ]);
 
+export const collaboratorInviteStatus = pgEnum("collaborator_invite_status", ['pending', 'accepted', 'unknown']);
+
+// One invitation a published Instagram post sent to a collaborator. `unknown` = an Instagram Login
+// connection, where the invitation can only be accepted in the Instagram app.
+export const postCollaborators = pgTable("post_collaborators", {
+	id: uuid().primaryKey().notNull().defaultRandom(),
+	workspace_id: uuid("workspace_id").notNull(),
+	delivery_id: uuid("delivery_id").notNull(),
+	login: text("login").notNull(),
+	channel_id: uuid("channel_id"),
+	status: collaboratorInviteStatus().default('pending').notNull(),
+	last_error: text("last_error"),
+	created_at: timestamp("created_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+	updated_at: timestamp("updated_at", { precision: 3, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
+}, (table) => [
+	uniqueIndex("post_collaborators_delivery_login_key").using("btree", table.delivery_id.asc().nullsLast(), table.login.asc().nullsLast()),
+	index("post_collaborators_workspace_id_idx").using("btree", table.workspace_id.asc().nullsLast()),
+	index("post_collaborators_channel_id_idx").using("btree", table.channel_id.asc().nullsLast()),
+	foreignKey({ columns: [table.workspace_id], foreignColumns: [workspaces.id], name: "post_collaborators_workspace_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
+	foreignKey({ columns: [table.delivery_id], foreignColumns: [deliveries.id], name: "post_collaborators_delivery_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
+	foreignKey({ columns: [table.channel_id], foreignColumns: [channels.id], name: "post_collaborators_channel_id_fkey" }).onUpdate("cascade").onDelete("set null"),
+]);
+
 // Per-channel token-bucket rate state (publish throttle). Keyed by channel (already workspace-scoped).
 export const channelRateState = pgTable("channel_rate_state", {
 	channel_id: uuid("channel_id").primaryKey().notNull(),
@@ -1530,6 +1554,10 @@ export const posts = pgTable("posts", {
 	tiktok_brand_content_toggle: boolean("tiktok_brand_content_toggle"),
 	tiktok_brand_organic_toggle: boolean("tiktok_brand_organic_toggle"),
 	tiktok_cover_timestamp_ms: integer("tiktok_cover_timestamp_ms"),
+	// Instagram-only publish options; NULL = none. Alt texts follow the order of the post's files.
+	instagram_collaborators: jsonb("instagram_collaborators"),
+	instagram_alt_texts: jsonb("instagram_alt_texts"),
+	instagram_trial_reel: instagramTrialReel("instagram_trial_reel"),
 	// YTOPTS1: YouTube-specific publish options. All NULL = pre-YTOPTS1 behaviour (private, no tags, no
 	// category, madeForKids=false) — the provider keeps its own safe defaults, these only override them.
 	youtube_privacy: youtubePrivacy("youtube_privacy"),
