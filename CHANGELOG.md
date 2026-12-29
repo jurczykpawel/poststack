@@ -13,6 +13,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Instagram: invite up to 3 accounts as collaborators on a post (PRO), add alt text to images and publish a reel as a trial reel. Set them in Compose, when editing a saved post or through the API.
 
+### Fixed
+
+- The “Default first comment” field on a channel page looks like the other fields in both themes.
+
 ## [0.32.1] - 2026-12-29
 
 ### Fixed

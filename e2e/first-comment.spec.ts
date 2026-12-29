@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
-import { setPro, watchConsole } from "./helpers";
+import { expectSharedFieldStyle, setPro, watchConsole } from "./helpers";
 
 test("Threads offers to allow comments until the permission is there", async ({ page }, testInfo) => {
   await setPro(page.request);
@@ -88,6 +88,8 @@ test("first comment is offered for X with its limit and cost note, not for Linke
       const panel = page.locator("#first-comment-panel");
       await expect(panel).toContainText("Up to 280 characters.");
       await expect(panel).toContainText("X charges the app owner");
+      await expectSharedFieldStyle(panel.getByLabel("Default first comment"));
+      await expect(panel.getByLabel("Default first comment")).toHaveCSS("resize", "vertical");
       await panel.getByLabel("Default first comment").fill("b".repeat(283));
       await panel.getByRole("button", { name: "Save first comment" }).click();
       await expect(page.getByText("shorten it by 3 characters")).toBeVisible();
