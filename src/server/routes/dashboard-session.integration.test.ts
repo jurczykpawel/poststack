@@ -249,4 +249,33 @@ describe("a page rendered for another account", () => {
     const res = await app.request("/brands", { headers: { cookie: await sessionFor(userIds[0], own) } });
     expect(await res.text()).toContain(`<meta name="ps-account" content="${pageAccount()}"`);
   });
+
+  it.each<[string, () => string, number, number]>([
+    ["an unknown address", () => "/no-such-page", 0, 404],
+    ["a panel route", () => `/queue/${otherContent}`, 0, 404],
+    ["a refused page", () => "/settings/integrations/meta", 1, 403],
+  ])("states the account on the error page for %s", async (_name, path, user, status) => {
+    const ws = [own, other][user];
+    const res = await app.request(path(), { headers: { cookie: await sessionFor(userIds[user], ws) } });
+    expect(res.status).toBe(status);
+    expect(await res.text()).toContain(`<meta name="ps-account" content="${userIds[user]}.${ws}"`);
+  });
+
+  it("serves a brand preview only to the account its page was rendered for", async () => {
+    await db.insert(brands).values([own, other].map(workspace_id => ({ workspace_id, key: "shared-preview", name: "Shared preview" })));
+    const cookie = await sessionFor(userIds[0], own);
+    const page = await (await app.request("/brands", { headers: { cookie } })).text();
+    const [src, base] = ["src", "data-base"].map(attr =>
+      page.match(new RegExp(` ${attr}="(/brands/shared-preview/story-preview[^"]*)"`))![1].replaceAll("&amp;", "&"));
+    for (const url of [src, `${base}phone`]) {
+      expect(new URL(url, "http://localhost").searchParams.get("ps_account")).toBe(pageAccount());
+      const same = await app.request(url, { headers: { cookie } });
+      expect(same.status).toBe(200);
+      expect(same.headers.get("content-type")).toBe("image/jpeg");
+      const changed = await app.request(url, { headers: { cookie: await sessionFor(userIds[1], other) } });
+      expect(changed.status).toBe(409);
+      expect(await changed.text()).toBe("");
+    }
+    expect((await app.request("/brands/shared-preview/story-preview", { headers: { cookie } })).status).toBe(200);
+  });
 });

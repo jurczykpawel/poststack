@@ -1,7 +1,7 @@
 import { getInstanceBrand, withBrand } from "@/lib/brand";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { refuseOtherAccount } from "./middleware/page-account";
+import { refuseOtherAccount, withPageAccount } from "./middleware/page-account";
 import { securityHeaders } from "./middleware/security-headers";
 import { requireSameOriginForSessionWrites } from "./middleware/same-origin";
 import { publicRoutes } from "./routes/public";
@@ -84,10 +84,11 @@ export function buildApp(): Hono {
   // Unmatched routes: branded HTML 404 for pages; JSON contract for the API.
   app.notFound(async (c) => {
     if (c.req.path.startsWith("/api/")) return ApiErrors.notFound();
-    if (c.req.method === "GET" && c.req.header("HX-Request") !== "true" &&
-        await authenticateDashboard(c.req.raw).catch(() => null)) {
+    const auth = c.req.method === "GET" && c.req.header("HX-Request") !== "true" &&
+      await authenticateDashboard(c.req.raw).catch(() => null);
+    if (auth) {
       c.header("Cache-Control", "private, no-store");
-      return c.html(await panelErrorPage(404), 404);
+      return c.html(await withPageAccount(auth, () => panelErrorPage(404)), 404);
     }
     return c.html(errorPage(404), 404);
   });

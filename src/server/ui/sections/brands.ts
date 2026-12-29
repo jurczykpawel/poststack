@@ -16,6 +16,7 @@ import { channelMatchesPlatform } from "@/lib/channels/platform-match";
 import { env } from "@/lib/env";
 import { listChannels } from "@/lib/channels/service";
 import { renderPage } from "../layout";
+import { currentPageAccount } from "../../middleware/page-account";
 import { platformLabel } from "../components/platform";
 import { btn } from "../components/button";
 import { icon } from "../components/icons";
@@ -181,10 +182,11 @@ function aiDisclosureField(brand: BrandRow): Html {
 function storyPreview(brand: BrandRow): Html {
   const v = brand.updated_at instanceof Date ? brand.updated_at.getTime() : Date.now();
   const template = encodeURIComponent(brand.story_template ?? "");
+  const account = encodeURIComponent(currentPageAccount() ?? "");
   return html`<div class="brand-story-preview">
     <span class="muted" style="font-size:.72rem">Auto-Story preview <span x-show="tpl !== '${brand.story_template ?? ""}'" x-cloak class="muted">· unsaved</span></span>
-    <img src="${keyPath(brand.key)}/story-preview?template=${template}&v=${v}"
-      data-base="${keyPath(brand.key)}/story-preview?v=${v}&template="
+    <img src="${keyPath(brand.key)}/story-preview?template=${template}&v=${v}&ps_account=${account}"
+      data-base="${keyPath(brand.key)}/story-preview?v=${v}&ps_account=${account}&template="
       :src="$el.dataset.base + encodeURIComponent(tpl)"
       loading="lazy"
       width="132" height="234" alt="Auto-Story preview"
@@ -397,6 +399,9 @@ export function registerBrands(r: Hono, guard: MiddlewareHandler): void {
   r.get("/brands/:key/story-preview", guard, async (c) => {
     const a = await auth(c);
     if (!a) return c.body(null, 401);
+    // An image request cannot send the account header, so the address names the page's account.
+    const pageAccount = c.req.query("ps_account");
+    if (pageAccount && pageAccount !== currentPageAccount()) return c.body(null, 409);
     const brand = await getBrand(a.workspaceId, c.req.param("key"));
     if (!brand) return c.notFound();
     // ?template= lets the picker preview an unsaved choice live. Present (incl. empty → default) wins;
