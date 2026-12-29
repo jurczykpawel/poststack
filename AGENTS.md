@@ -34,7 +34,7 @@ All planned work lives as **one task per file** under `priv/tasks/*.md`. This di
 | Database | PostgreSQL + Drizzle ORM |
 | Queue | PostgreSQL (graphile-worker) |
 | Styling | Plain CSS (CSS variables, dark theme) — no UI framework |
-| Platforms | Facebook, Instagram (extensible via provider pattern) |
+| Platforms | Registered SocialProvider implementations: Facebook, Instagram, Telegram, YouTube and Gmail |
 | Auth | Custom JWT (jose) |
 | Encryption | AES-256-GCM (Node.js crypto) |
 | Runtime | Bun (web + worker); Vitest on Node for tests |
@@ -106,7 +106,7 @@ src/
 │   ├── ui/               #   hono/html templates + CSS
 │   └── middleware/       #   security-headers, page-auth
 ├── lib/
-│   ├── platforms/        # SocialProvider base class + FB/IG implementations
+│   ├── platforms/        # Registered SocialProvider implementations: Facebook, Instagram, Telegram, YouTube and Gmail
 │   ├── rules/            # matcher.ts + executor.ts (keyword auto-reply)
 │   ├── auth/             # JWT sessions + API keys
 │   ├── queue/            # graphile-worker client (addJob + task list)

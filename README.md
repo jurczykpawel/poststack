@@ -26,7 +26,7 @@
 - **No per-contact fees** -- ManyChat charges $15-65/mo and scales with your audience. PostStack is a flat self-hosted cost, free to run yourself
 - **No vendor lock-in** -- export your data, switch providers, fork the code
 - **API-first operations** -- publishing, inbox, CRM, rules, and automation are available via REST for custom frontends and n8n/Zapier; interactive account connection stays in the logged-in dashboard
-- **Extensible** -- add new platforms (Telegram, TikTok) by implementing one TypeScript class
+- **Extensible** -- implement a provider and register its factory in `src/lib/platforms/registry.ts`.
 
 **Alternative to:** ManyChat, Chatfuel, ZernFlow
 
@@ -757,7 +757,7 @@ replystack/
 │   │   ├── ui/                  #   hono/html SSR templates + CSS (htmx + Alpine)
 │   │   └── middleware/          #   security headers, page auth
 │   ├── lib/
-│   │   ├── platforms/           #   SocialProvider base + Facebook, Instagram
+│   │   ├── platforms/           #   Registered SocialProvider implementations: Facebook, Instagram, Telegram, YouTube and Gmail
 │   │   ├── rules/               #   matcher + executor (keyword, comment, story, reaction, ...)
 │   │   ├── workers/             #   graphile-worker job processors
 │   │   ├── queue/               #   graphile-worker client (addJob + task list)

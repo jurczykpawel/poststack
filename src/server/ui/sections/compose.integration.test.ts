@@ -693,6 +693,10 @@ it("counts a long link on X as 23 characters, in the post and in the first comme
     c.baseDescription = text(257); c.sel.x.firstComment = text(257);
     expect(c.over("x")).toBe(true);
     expect(c.commentOver("x")).toBe(1);
+    for (const type of ["video", "reel", "short"]) {
+      c.type = type;
+      expect(c.capCount(), type).toEqual({ n: 281, lim: 280, over: true });
+    }
   } finally { await db.delete(channels).where(eq(channels.id, x.id)); }
 });
 

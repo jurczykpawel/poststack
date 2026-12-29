@@ -898,7 +898,7 @@
 /* ps-select: JS-enhanced custom listbox (replaces the native popup). The trigger mirrors the styled
    native select above so there is no flash before/after enhancement; the panel is fully themed. */
 select.ps-native-hidden { display: none !important; }
-.ps-select { position: relative; display: inline-block; min-width: 200px; vertical-align: middle; }
+.ps-select { position: relative; display: inline-block; min-width: 200px; max-width: 100%; vertical-align: middle; }
 .ps-trigger { display: flex; align-items: center; gap: 8px; width: 100%; font: inherit; font-size: 0.84rem;
   color: var(--text-1); text-align: left; padding: 7px 11px; background: var(--surface);
   border: 1px solid var(--border-strong); border-radius: var(--radius-control); cursor: pointer;
