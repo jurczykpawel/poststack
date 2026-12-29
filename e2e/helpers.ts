@@ -44,8 +44,10 @@ export async function assertTier(request: APIRequestContext, tier: string | null
 //    open the SAME stream and record ZERO errors (so SSE genuinely connects on a normal load).
 //  - A /static/ file (font, script) being net::ERR_ABORTED for the same reason. Any other failure of it
 //    is still reported, and a 404/500 arrives as a console error.
+//  - A blob: file being net::ERR_ABORTED: the captcha widget stops its spare workers once one of them
+//    has the solution, and the next navigation drops their unfinished loads.
 const IGNORED_TEXT = [/favicon/i];
-const IGNORED_URL = [/favicon/i, /\/events\/stream/, /^https?:\/\/[^/?#]+\/static\//];
+const IGNORED_URL = [/favicon/i, /^blob:/, /\/events\/stream/, /^https?:\/\/[^/?#]+\/static\//];
 
 export function watchConsole(page: Page): { errors: string[] } {
   const errors: string[] = [];
