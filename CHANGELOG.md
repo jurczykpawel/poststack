@@ -9,6 +9,20 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
+- A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
+- The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
+- Inbox: a comment processed with a delay, for example after a restart, is shown at the time it was sent, and an older comment no longer moves a conversation up or reopens it. <!-- docs: none, comments now follow the same timing as direct messages -->
+- Inbox: a new message or comment appears in the open list by itself, without reloading the page. <!-- docs: none, the list was meant to work this way -->
+- Statistics: when one channel fails, the others are still updated, and the channels that have waited longest go first. <!-- docs: none, internal scheduling -->
+- Instagram alternative text in Compose and Edit takes up to 1000 characters also when it has emoji, the same as the API and Instagram. <!-- docs: none, the documented limit is unchanged -->
+- Compose and Edit say at once that a trial reel cannot have collaborators, also for a draft. <!-- docs: none, the rule is already in the API description -->
+- After Save or Cancel in the Edit form of a post, keyboard focus returns to its Edit button. <!-- docs: none, keyboard focus only -->
+
+## [0.33.0] - 2026-12-29
+
 ### Added
 
 - Instagram: invite up to 3 accounts as collaborators on a post (PRO), add alt text to images and publish a reel as a trial reel. Set them in Compose, when editing a saved post or through the API. When an invited account is also connected to your PostStack through Facebook Login, PostStack accepts the invitation for you, and Queue, Content and the API show who accepted. With Instagram Login, accept in the Instagram app. <!-- docs: README.md src/lib/api/openapi.ts -->
@@ -16,16 +30,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - The “Default first comment” field on a channel page looks like the other fields in both themes. <!-- docs: none, only the look of the field changed -->
-- When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
-- A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
-- The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
-- Inbox: a comment processed with a delay, for example after a restart, is shown at the time it was sent, and an older comment no longer moves a conversation up or reopens it. <!-- docs: none, comments now follow the same timing as direct messages -->
-- Inbox: a new message or comment appears in the open list by itself, without reloading the page. <!-- docs: none, the list was meant to work this way -->
-- Statistics: when one channel fails, the others are still updated, and the channels that have waited longest go first. <!-- docs: none, internal scheduling -->
-
-- Instagram alternative text in Compose and Edit takes up to 1000 characters also when it has emoji, the same as the API and Instagram. <!-- docs: none, the documented limit is unchanged -->
-- Compose and Edit say at once that a trial reel cannot have collaborators, also for a draft. <!-- docs: none, the rule is already in the API description -->
-- After Save or Cancel in the Edit form of a post, keyboard focus returns to its Edit button. <!-- docs: none, keyboard focus only -->
 
 ## [0.32.1] - 2026-12-29
 
