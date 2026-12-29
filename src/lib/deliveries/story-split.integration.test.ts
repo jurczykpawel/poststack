@@ -85,6 +85,31 @@ describe("Instagram Story video over 60 s", () => {
     expect(await delivery(result.delivery.id)).toMatchObject({ status: "sent", provider_handle: "S1", payload: { _storyClipHandles: ["S1", "S2", "S3"] } });
   });
 
+  it.each(["scheduled", "failed"] as const)("a %s Story with a published part takes a new description, keeps its files and sends only the rest", async (status) => {
+    const { PermanentError } = await import("@/lib/providers/errors");
+    const result = await publishStoryVideo("instagram", 125);
+    const id = result.delivery.id;
+    const pub = vi.spyOn(metaProvider, "publishStory")
+      .mockResolvedValueOnce({ providerHandle: "S1" })
+      .mockRejectedValueOnce(status === "failed" ? new PermanentError("refused") : new TransientError("container not ready", "pre_commit"))
+      .mockResolvedValueOnce({ providerHandle: "S2" })
+      .mockResolvedValueOnce({ providerHandle: "S3" });
+    await processPublish({ postId: id }, helpers);
+    expect((await delivery(id))?.status).toBe(status);
+    const [linked] = await db.select().from(s.posts).where(eq(s.posts.delivery_id, id));
+    const patch = (body: unknown) => app.request(`/api/v1/posts/${linked!.id}`, { method: "PATCH", headers: auth, body: JSON.stringify(body) });
+    const files = await patch({ mediaUrls: ["https://cdn.example/other"] });
+    expect(files.status).toBe(409);
+    expect((await files.json()).error.message).toContain("Part of this Story is already published");
+    expect((await patch({ description: "Corrected", mediaUrls: ["https://cdn.example/long"] })).status).toBe(200);
+    expect(await delivery(id)).toMatchObject({ payload: { caption: "Corrected", _storyClipHandles: ["S1"] } });
+    if (status === "failed") await (await import("./service")).retryPost(id, workspaceId);
+    await db.update(s.deliveries).set({ scheduled_at: new Date(Date.now() - 1000) }).where(eq(s.deliveries.id, id));
+    await processPublish({ postId: id }, helpers);
+    expect(pub.mock.calls.map(call => call[0].mediaUrl)).toEqual([clips[0], clips[1], clips[1], clips[2]]);
+    expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["S1", "S2", "S3"] } });
+  });
+
   it("publishes a 60 s video as one Story without splitting", async () => {
     const result = await publishStoryVideo("instagram", 60);
     expect(result.storySegments).toBe(1);

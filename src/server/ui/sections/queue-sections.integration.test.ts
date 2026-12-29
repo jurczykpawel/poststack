@@ -627,7 +627,7 @@ describe("queue edit text", () => {
 
   it("refuses once the post is on its way or done", async () => {
     if (!TEST_DB) return;
-    for (const status of ["sending", "processing", "sent", "failed", "canceled"] as const) {
+    for (const status of ["sending", "processing", "sent", "unknown", "canceled"] as const) {
       const id = await seed({ status, caption: "Frozen" });
       const res = await edit(id, "Changed");
       expect(res.status, status).toBe(409);

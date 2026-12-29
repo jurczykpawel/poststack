@@ -297,7 +297,7 @@ describe("content cockpit", () => {
   const escapedHtml = "new &lt;b&gt;caption&lt;/b&gt; &quot;quoted&quot;";
   const notChanged = "Publishing has already started for this post, so the description was not changed.";
 
-  it.each(["sending", "sent", "failed"] as const)("explains why a description is not saved once the delivery is %s and keeps the typed text", async (status) => {
+  it.each(["sending", "sent"] as const)("explains why a description is not saved once the delivery is %s and keeps the typed text", async (status) => {
     if (!TEST_DB) return;
     const ids = await seedDelivery(status);
     const res = await save(ids, { description: typedHtml });
@@ -312,6 +312,28 @@ describe("content cockpit", () => {
     expect(out).toContain(`href="/queue/${ids.deliveryId}"`);
     expect(out).not.toContain("<textarea");
     expect((await stored(ids.postId)).description).toBe("weak llm caption");
+  });
+
+  it("saves a failed post and says that Retry sends it", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("failed");
+    const [file] = await db.insert(media).values({ workspace_id: workspaceId, checksum: `f${Math.random()}`, storage_key: "f", url: "https://cdn/x.mp4", kind: "video" }).returning();
+    await db.update(deliveries).set({ payload: { format: "reel", media: [{ mediaId: file!.id }], caption: "weak llm caption", options: {} } }).where(eq(deliveries.id, ids.deliveryId));
+    const res = await save(ids, { description: "corrected" });
+    const out = await res.text();
+    expect(out).toContain("Saved, not sent yet. Use Retry in Queue to send it.");
+    expect(out).toContain(`href="/queue/${ids.deliveryId}"`);
+    expect((await stored(ids.postId)).description).toBe("corrected");
+  });
+
+  it("says why a post with a started YouTube upload is not changed", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("failed");
+    await db.update(deliveries).set({ payload: { format: "reel", media: [], _youtubeUploadSession: "stored" } }).where(eq(deliveries.id, ids.deliveryId));
+    const out = await (await save(ids, { description: "corrected" })).text();
+    expect(out).toContain("The upload to YouTube has already started");
+    expect(out).toContain("corrected");
+    expect(out).not.toContain(notChanged);
   });
 
   it("answers a plain form submit with 409, the explanation and the typed text", async () => {

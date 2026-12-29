@@ -2,7 +2,7 @@ import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
-import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
+import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, EDITABLE_STATUSES, type DbTx, type DeliveryRow } from "@/lib/deliveries/service";
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
@@ -255,8 +255,18 @@ export async function getPost(id: string, workspaceId: string): Promise<PostRow 
   return db.query.posts.findFirst({ where: and(eq(posts.id, id), eq(posts.workspace_id, workspaceId)) });
 }
 
-const PENDING_STATUSES: readonly string[] = ["scheduled", "held"];
-const NOT_PENDING = "Delivery is already publishing or no longer pending; only scheduled or held deliveries can be edited";
+const NOT_PENDING = "Delivery is already publishing or finished; only scheduled, held or failed deliveries can be edited";
+export const UPLOAD_STARTED = "The upload to YouTube has already started, so this post cannot be changed. Check your YouTube channel. If the video is not there, cancel the post in Queue and publish it again.";
+const STORY_PUBLISHED = "Part of this Story is already published, so its files cannot be changed.";
+
+function assertContentEditable(delivery: DeliveryRow | undefined): asserts delivery is DeliveryRow {
+  if (!delivery || !EDITABLE_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+  // The video may already exist on YouTube; a new upload could create a second one.
+  if ((delivery.payload as Record<string, unknown>)._youtubeUploadSession) throw new ApiError("conflict", UPLOAD_STARTED, 409);
+}
+
+/** A failed delivery keeps the time it failed. */
+const editedAt = (delivery: DeliveryRow) => delivery.status === "failed" ? delivery.updated_at : new Date();
 
 async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx): Promise<PostRow | undefined> {
   const [existing] = await tx.select().from(posts)
@@ -274,11 +284,16 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const [delivery] = await tx.select().from(deliveries).where(and(
       eq(deliveries.id, existing.delivery_id), eq(deliveries.workspace_id, workspaceId),
     )).for("update");
-    if (!delivery || !PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    assertContentEditable(delivery);
     await assertDeliveryChannel(delivery.id, workspaceId, tx);
     const updated = { ...existing, ...values } as PostRow;
-    const mediaChanged = ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
-    const previous = delivery.payload as PublishRequest;
+    const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number };
+    const { _storyClipHandles, _retriedAtAttempt } = previous;
+    const publishedClips = !!_storyClipHandles?.length;
+    if (publishedClips && (["media_url", "video_url", "media_urls"] as const).some((key) => JSON.stringify(updated[key]) !== JSON.stringify(existing[key]))) {
+      throw new ApiError("conflict", STORY_PUBLISHED, 409);
+    }
+    const mediaChanged = !publishedClips && ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     let next = 0; // unchanged files keep their own handle, so each one is still checked as its own kind
     const deps = !mediaChanged && previous.media?.[0]
       ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
@@ -286,7 +301,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     if (!mediaChanged) request.media = previous.media;
     // These three come from the post alone, so a cleared one must not survive from the old payload.
     const { collaborators: _c, altTexts: _a, trialReel: _t, ...kept } = previous.options ?? {};
-    const payload = { ...request, options: { ...kept, ...request.options } };
+    const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;
     if (payload.format === "carousel") {
@@ -298,7 +313,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       if ("firstComment" in patch) await assertFirstCommentFits(updated.platform, payload.firstComment);
     }
     await lockDeliveryMedia(tx, workspaceId, payload.media.map(m => m.mediaId), payload.options.coverUrl);
-    await tx.update(deliveries).set({ payload, format: payload.format, updated_at: new Date() })
+    await tx.update(deliveries).set({ payload, format: payload.format, updated_at: editedAt(delivery) })
       .where(and(eq(deliveries.id, delivery.id), eq(deliveries.workspace_id, workspaceId)));
   }
   const [row] = await tx.update(posts).set({ ...values, updated_at: new Date() })
@@ -311,7 +326,7 @@ export async function patchPost(id: string, workspaceId: string, patch: Partial<
   return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx));
 }
 
-/** Change what a pending delivery will publish. A linked editorial post stays the source of its caption. */
+/** Change what an unsent delivery will publish. A linked editorial post stays the source of its caption. */
 export async function editDeliveryText(id: string, workspaceId: string, text: string): Promise<void> {
   const value = text.trim();
   await db.transaction(async (tx) => {
@@ -321,7 +336,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId))).for("update");
     if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
     if (delivery.tiktok_confirmation === "required") throw new ApiError("conflict", "Review the TikTok settings to change this post", 409);
-    if (!PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    assertContentEditable(delivery);
     await assertDeliveryChannel(id, workspaceId, tx);
     if (linked.length) {
       for (const post of linked) await patchPostTx(post.id, workspaceId, { description: value }, tx);
@@ -332,7 +347,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
     const payload = { ...(delivery.payload as PublishRequest), caption: value || undefined };
     const checked = validate(getProviderForPlatform(channel!.platform), payload, { platform: channel!.platform });
     if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
-    await tx.update(deliveries).set({ payload, updated_at: new Date() })
+    await tx.update(deliveries).set({ payload, updated_at: editedAt(delivery) })
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
   });
 }

@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- A post that was not sent can be corrected with Edit, in Content, in Queue or through the API, and then sent again with Retry. <!-- docs: src/lib/api/openapi.ts README.md -->
+
 ### Fixed
 
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->

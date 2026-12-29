@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
-import { setPro, watchConsole, gotoOk } from "./helpers";
+import { setFree, setPro, watchConsole, gotoOk } from "./helpers";
 
 // MQA13-B09 / B06 / B10: failed posts can be canceled (panel + attention list), Retry and Disable ask first.
 test("failed post: Cancel from panel and list, Retry and Disable confirm", async ({ page }, testInfo) => {
@@ -138,3 +138,52 @@ test("reschedule explains disabled state, restores focus and refreshes a stale Q
     await client.end();
   }
 });
+
+for (const tier of ["FREE", "PRO"] as const) {
+  test(`${tier}: a post that was not sent is corrected with Edit and sent again with Retry`, async ({ page }, testInfo) => {
+    await (tier === "PRO" ? setPro : setFree)(page.request);
+    const { errors } = watchConsole(page);
+    const client = new Client({ connectionString: E2E_DATABASE_URL });
+    await client.connect();
+    const ids: { content?: string; delivery?: string } = {};
+    try {
+      const { rows: [ch] } = await client.query("select id, workspace_id from channels where platform='facebook' and deleted_at is null limit 1");
+      ({ rows: [{ id: ids.content }] } = await client.query("insert into content(workspace_id,title) values($1,$2) returning id", [ch.workspace_id, `Correction ${tier}`]));
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        ({ rows: [{ id: ids.delivery }] } = await client.query(
+          "insert into deliveries(workspace_id,channel_id,format,status,payload,scheduled_at,run_at,last_error) values($1,$2,'text','failed',$3,now()-interval '1 hour',now()-interval '1 hour','The description is too long') returning id",
+          [ch.workspace_id, ch.id, { format: "text", media: [], caption: "Too long" }]));
+        const { rows: [post] } = await client.query(
+          "insert into posts(workspace_id,content_id,platform,description,status,delivery_id) values($1,$2,'facebook','Too long','failed',$3) returning id",
+          [ch.workspace_id, ids.content, ids.delivery]);
+        await gotoOk(page, `/content/${ids.content}`);
+        const card = page.locator(`#post-card-${post.id}`);
+        await card.getByRole("button", { name: "Edit" }).click();
+        await card.getByRole("textbox", { name: "Description" }).fill("Shorter text");
+        await card.getByRole("button", { name: "Save" }).click();
+        await expect(card.getByRole("status")).toHaveText("Saved, not sent yet. Use Retry in Queue to send it.");
+        await page.screenshot({ path: testInfo.outputPath(`correct-content-${tier}-${width}.png`), fullPage: true, animations: "disabled" });
+
+        await card.getByRole("link", { name: "view delivery" }).click();
+        await page.waitForURL(`**/queue/${ids.delivery}`);
+        await page.waitForFunction(() => "htmx" in window && !!(window as unknown as { Alpine?: { store(n: string): unknown } }).Alpine?.store("ui"));
+        await page.screenshot({ path: testInfo.outputPath(`correct-queue-${tier}-${width}.png`), fullPage: true, animations: "disabled" });
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
+        await page.getByRole("alertdialog").getByRole("button", { name: "Retry", exact: true }).click();
+        await expect(page.locator("#post-detail-head .badge")).toHaveText("scheduled");
+        const { rows: [sent] } = await client.query("select payload->>'caption' as caption from deliveries where id=$1", [ids.delivery]);
+        expect(sent.caption).toBe("Shorter text");
+
+        await client.query("delete from posts where id=$1", [post.id]);
+        await client.query("delete from deliveries where id=$1", [ids.delivery]);
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await client.query("delete from posts where content_id=$1", [ids.content]);
+      await client.query("delete from deliveries where id=$1", [ids.delivery]);
+      await client.query("delete from content where id=$1", [ids.content]);
+      await client.end();
+    }
+  });
+}

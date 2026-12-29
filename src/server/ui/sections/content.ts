@@ -11,10 +11,11 @@ import { documentName } from "@/lib/media/service";
 import { documentChip } from "../components/document-chip";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { isPending, shownError } from "./queue-data";
+import { getDelivery } from "@/lib/deliveries/service";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { instagramFields, instagramPatch } from "../components/instagram-fields";
-import { listContent, getContent, getPost, patchPost, shownStatus, type PostRow } from "@/lib/content/service";
+import { listContent, getContent, getPost, patchPost, shownStatus, UPLOAD_STARTED, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
@@ -571,15 +572,16 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       toastHeader(c, "warn", message);
       return c.html(html`<div class="notice notice-err" role="alert">${message.replace(/\.$/, "")}.</div>${frag}`);
     }
+    let saved: PostRow | undefined;
     try {
-      await patchPost(postId, a.workspaceId, parsed.data);
+      saved = await patchPost(postId, a.workspaceId, parsed.data);
     } catch (err) {
       // A pending article delivery cannot lose its URL.
       if (err instanceof ApiError && err.status === 422 && parsed.data.articleUrl === null) return articleUrlFailure(ARTICLE_URL_NEEDED);
       if (!(err instanceof ApiError)) throw err;
       // 409: publishing has started, so the card has no form left to hold the typed text.
       const started = err.status === 409;
-      const message = started ? NOT_EDITABLE : err.message;
+      const message = started && err.message !== UPLOAD_STARTED ? NOT_EDITABLE : err.message;
       const explained = started ? `${message} Your text is below in case you want to copy it.` : message;
       if (!isHtmx(c)) return c.text(`${explained}\n\n${typed.description}`, err.status as 400);
       const notice = html`<div class="notice notice-err" role="alert">${explained}${started
@@ -592,7 +594,10 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       toastHeader(c, "warn", message);
       return c.html(frag);
     }
-    const frag = await cardFragment(a.workspaceId, id, postId, false);
+    const delivery = saved?.delivery_id ? await getDelivery(saved.delivery_id, a.workspaceId) : undefined;
+    const unsent = delivery?.status === "failed"
+      ? html`<div class="notice notice-warn" role="status">Saved, not sent yet. Use Retry in Queue to send it.</div>` : undefined;
+    const frag = await cardFragment(a.workspaceId, id, postId, false, unsent);
     if (!frag) return c.text("not found", 404);
     if (isHtmx(c)) {
       toastHeader(c, "ok", "Description saved");

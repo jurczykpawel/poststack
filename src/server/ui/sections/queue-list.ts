@@ -1,3 +1,4 @@
+import { EDITABLE_STATUSES } from "@/lib/deliveries/service";
 import { ApiError } from "@/lib/api/response";
 import { html, raw } from "hono/html";
 import { isUuid } from "@/lib/api/identifiers";
@@ -179,7 +180,9 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
     && (await firstCommentEligibility(channel, post.payload as PublishRequest)).reason === "post_id_unknown";
   const mediaCount = Array.isArray(payload?.media) ? payload.media.length : 0;
   const review = post.tiktok_confirmation === "required";
-  const editable = isPending(post.status) && !review && !channel.deleted_at;
+  const open = !review && !channel.deleted_at;
+  const pending = open && isPending(post.status);
+  const editable = open && EDITABLE_STATUSES.includes(post.status);
   const act = `/queue/${post.id}`;
   const text = linked ? linked.description ?? "" : payload?.caption ?? "";
   const shown = redactSecrets(JSON.stringify(post.payload, null, 2));
@@ -205,10 +208,10 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
           <dt>Attempts</dt><dd>${post.attempts}</dd>
           ${post.provider_handle ? html`<dt>On platform</dt><dd>${urlLink(post.provider_handle)}</dd>` : ""}
         </dl>
-        ${editable ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
+        ${pending ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
         <div class="q-panel-acts">
           ${review ? html`<a class="btn btn-primary btn-sm" href="${act}/confirm">Review TikTok settings</a>` : ""}
-          ${editable ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
+          ${pending ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
           ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm", fields: retrySeen(post) }) : ""}
           ${post.status === "unknown" ? actionForm(post.id, "delete", "Delete post", { confirm: deleteConfirm(await linkedPostCount(workspaceId, post.id)), className: "btn btn-danger btn-sm" }) : ""}
           ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}

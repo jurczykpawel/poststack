@@ -203,6 +203,21 @@ describe("queue section", () => {
     expect(await statusOf(id)).toBe("scheduled");
   });
 
+  it("a failed post has a text form but no new time, and saving points to Retry", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("failed", "boom");
+    await db.update(deliveries).set({ format: "text", payload: { format: "text", media: [], caption: "old" } }).where(eq(deliveries.id, id));
+    await db.update(channels).set({ platform: "facebook" }).where(eq(channels.workspace_id, workspaceId));
+    const panel = await (await app.request(`/queue?open=${id}`, { headers: { cookie } })).text();
+    expect(panel).toContain(`action="/queue/${id}/text"`);
+    expect(panel).not.toContain(`/queue/${id}/reschedule`);
+    expect(panel).not.toContain(`/queue/${id}/publish-now`);
+    const res = await app.request(`/queue/${id}/text`, { method: "POST", headers: htmx(), body: "text=corrected" });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"]).toEqual({ tone: "ok", msg: "Text saved. Use Retry to send it." });
+    expect(await statusOf(id)).toBe("failed");
+  });
+
   const retry = (id: string, seenStatus?: string, seenAttempts?: number) => app.request(`/queue/${id}/retry`, {
     method: "POST", headers: htmx(),
     body: seenStatus ? new URLSearchParams({ seenStatus, seenAttempts: String(seenAttempts) }).toString() : "",

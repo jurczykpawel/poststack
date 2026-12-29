@@ -248,7 +248,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
       if (!isHtmx(c)) return c.redirect(`/queue/${id}`, 303);
       const item = await getQueueItem(a.workspaceId, id);
       if (conflict) toastHeader(c, "warn", conflict.message);
-      else if (item) toastHeader(c, STATUS_TONE[item.post.status] === "bad" ? "warn" : "ok", toast(item.post));
+      else if (item) toastHeader(c, STATUS_TONE[item.post.status] === "bad" && !c.req.path.endsWith("/text") ? "warn" : "ok", toast(item.post));
       if (c.req.header("HX-Target") === "post-detail-head") {
         if (!item) return c.text("not found", 404);
         if (!conflict && c.req.path.endsWith("/reschedule")) c.header("HX-Refresh", "true");
@@ -268,7 +268,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
   r.post("/queue/:id/text", guard, action(async (ws, id, c) => {
     const form = await c.req.parseBody();
     return editDeliveryText(id, ws, String(form.text ?? ""));
-  }, () => "Text saved."));
+  }, (post) => post.status === "failed" ? "Text saved. Use Retry to send it." : "Text saved."));
   r.post("/queue/:id/retry", guard, action(async (ws, id, c) => {
     const { seenStatus, seenAttempts } = await c.req.parseBody();
     return retryPost(id, ws, seenStatus ? { status: String(seenStatus), attempts: Number(seenAttempts) } : undefined);

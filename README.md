@@ -45,7 +45,7 @@
 - **Drip sequences** -- timed message series with configurable delays between steps
 
 ### Publishing
-- **Compose once, publish or schedule everywhere** -- one caption with per-channel overrides, grouped by brand; the Queue shows, moves, retries and cancels every planned post
+- **Compose once, publish or schedule everywhere** -- one caption with per-channel overrides, grouped by brand; the Queue shows, moves, retries and cancels every planned post; a post that was not sent can be corrected with Edit and sent again with Retry
 
 | Channel | What you can publish |
 |---|---|

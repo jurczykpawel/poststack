@@ -694,9 +694,9 @@ export const openApiSpec = {
         tags: ["Publishing"],
         summary: "Update a post",
         requestBody: zodBody(postPatchBody),
-        description: `${STRICT_BODY} Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Returns 409 if the delivery is already publishing or no longer pending, or a new scheduledDate is sent for a removed channel. Text, firstComment and media edits also update the pending payload atomically; sending deliveries return 409.`,
+        description: `${STRICT_BODY} Same body as create (all fields optional), including YouTube options and AI disclosure fields. scheduledDate reschedules the linked pending delivery and publish job atomically up to ${SCHEDULE_HORIZON_DAYS} days ahead. Text, firstComment and media edits also update the delivery payload atomically while it is scheduled, held or failed. A failed delivery stays failed and nothing is sent: send it again with Retry in the Queue, or with POST /deliveries/{deliveryId}/cancel and then POST /posts/{postId}/publish. Returns 409 when the delivery is sending, processing, sent or unconfirmed; when its channel was removed; when scheduledDate is sent for a delivery that is not scheduled or held; when a YouTube upload has already started; or when files change after part of a Story was published.`,
 
-        responses: { "200": { description: "Updated" }, "409": { description: "Channel removed or delivery no longer pending" }, "422": { description: "Invalid schedule" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
+        responses: { "200": { description: "Updated" }, "409": { description: "Channel removed, delivery no longer editable, YouTube upload already started, or Story partly published" }, "422": { description: "Invalid schedule or content the platform does not accept" }, "404": { description: "Not found" }, "401": { $ref: "#/components/responses/Unauthorized" } },
       },
       delete: {
         ...requiresScope("posts:write"),
