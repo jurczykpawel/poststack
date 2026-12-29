@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { mintProToken } from "./fixtures/keys";
 
@@ -78,4 +78,29 @@ export async function gotoOk(page: Page, path: string): Promise<void> {
   const body = await page.content();
   expect(body, `${path} shows a hosting error page`).not.toContain("MIKR.US");
   expect(body, `${path} shows a framework 500`).not.toContain("Internal Server Error");
+}
+
+/** The field matches a plain `.input` in both themes, at rest and focused. Leaves the page dark. */
+export async function expectSharedFieldStyle(field: Locator): Promise<void> {
+  for (const theme of ["light", "dark"]) {
+    const { own, shared } = await field.evaluate((el, theme) => {
+      document.documentElement.setAttribute("data-theme", theme);
+      const probe = Object.assign(document.createElement("input"), { className: "input" });
+      el.after(probe);
+      const look = (node: HTMLElement) => {
+        const pick = () => {
+          const c = getComputedStyle(node);
+          return [c.backgroundColor, c.color, c.border, c.borderRadius, c.padding, c.outlineStyle];
+        };
+        node.blur();
+        const rest = pick();
+        node.focus();
+        return { rest, focused: pick() };
+      };
+      const result = { own: look(el as HTMLElement), shared: look(probe) };
+      probe.remove();
+      return result;
+    }, theme);
+    expect(own, theme).toEqual(shared);
+  }
 }
