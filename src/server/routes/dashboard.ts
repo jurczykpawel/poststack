@@ -265,7 +265,7 @@ function renderConvPanel(
       <button type="submit" form="conv-filter-form" class="btn btn-sm btn-ic" title="Refresh the list (also pulls the latest into view)">${icon("reconnect", "ico", 14)}</button>
     </div>
     <form id="conv-filter-form" class="conv-filters" x-data="{ filter: '${filter}', since: '${since}' }"
-      hx-get="/inbox/list" hx-target="#conv-panel" hx-swap="innerHTML" hx-sync="#conv-panel:replace"
+      hx-get="/inbox/list" hx-target="#conv-panel" hx-swap="innerHTML settle:0ms" hx-sync="#conv-panel:replace"
       hx-trigger="submit, change, conversation-updated from:body, htmx:historyRestore from:body, input changed delay:350ms from:find input[name='search']"
       style="display:flex;flex-direction:column;gap:.4rem;padding:.45rem .5rem;border-bottom:1px solid var(--border)">
       <input type="hidden" name="filter" :value="filter" />
@@ -303,7 +303,7 @@ function renderConvPanel(
           <span class="muted">Filtered: <b>${conversations[0] ? contactName(conversations[0]) : "this contact"}</b></span>
           <button type="button" class="btn btn-sm btn-ic" title="Clear contact filter — show everyone"
             hx-get="/inbox/list?filter=${filter}&channel=${channelId}&contact=all&search=${encodeURIComponent(search)}&since=${since}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}"
-            hx-target="#conv-panel" hx-swap="innerHTML" hx-sync="#conv-panel:replace">${icon("close", "ico", 13)}</button>
+            hx-target="#conv-panel" hx-swap="innerHTML settle:0ms" hx-sync="#conv-panel:replace">${icon("close", "ico", 13)}</button>
         </div>`
       : html``}
     <div id="conv-list-items">${renderConvItems(conversations, false, pages)}</div>`;

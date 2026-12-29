@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
-import { watchConsole } from "./helpers";
+import { setPro, watchConsole } from "./helpers";
 
 // An open page stays with the account it was rendered for, also when it only reads.
 const run = crypto.randomUUID().slice(0, 8);
@@ -36,6 +36,9 @@ test.beforeAll(async () => {
     await conversation(i, "first");
   }
 });
+
+// The AI log in Activity is a PRO section.
+test.beforeEach(({ page }) => setPro(page.request));
 
 test.afterAll(async () => {
   await db.query("DELETE FROM channels WHERE workspace_id = ANY($1::uuid[])", [wsIds]);
@@ -105,6 +108,18 @@ test("with one account, reading and background refreshes work as before", async 
   await expect(page.locator("#data-list")).toContainText(`${secret(0)} question`);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("an update that arrives right after the list was redrawn still refreshes it", async ({ page }) => {
+  await open(page, "/inbox");
+  await expect(row(page)).toBeVisible();
+  let reads = 0;
+  page.on("request", request => { if (request.url().includes("/inbox/list")) reads++; });
+  await page.evaluate(() => document.body.addEventListener("htmx:afterSwap", () => {
+    setTimeout(() => (window as unknown as { htmx: { trigger(e: Element, n: string): void } }).htmx.trigger(document.body, "conversation-updated"));
+  }, { once: true }));
+  await dmFilter(page).click();
+  await expect.poll(() => reads).toBe(2);
 });
 
 test("background refreshes of an outdated page open one notice", async ({ page }) => {
