@@ -28,7 +28,6 @@ import { storyFallbackText } from "@/lib/stories/media";
 
 type Html = ReturnType<typeof html>;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ATTEMPT_BUDGET = 5;
 const TZ_COOKIE = "ps_tz";
 
 const STATUS_TONE: Record<DeliveryRow["status"], Tone> = {
@@ -98,7 +97,7 @@ function mediaPreview(media: MediaRow): Html {
 
 function attemptTimeline(post: DeliveryRow): Html {
   return html`<dl class="meta-list">
-    ${metaRow("Attempts", html`<span class="q-att">${post.attempts}/${ATTEMPT_BUDGET}</span>`)}
+    ${metaRow("Attempts", html`<span class="q-att">${post.attempts}</span>`)}
     ${metaRow("Scheduled", html`<span class="meta-mono">${localTime(post.scheduled_at)}</span> <small>${relTime(post.scheduled_at)}</small>`)}
     ${metaRow("Run at", post.run_at ? html`<span class="meta-mono">${localTime(post.run_at)}</span> <small>${relTime(post.run_at)}</small>` : html`<small>—</small>`)}
     ${metaRow("Last attempt", post.attempt_started_at ? html`<span class="meta-mono">${localTime(post.attempt_started_at)}</span> <small>${relTime(post.attempt_started_at)}</small>` : html`<small>never run</small>`)}

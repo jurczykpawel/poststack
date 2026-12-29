@@ -23,7 +23,6 @@ type Html = ReturnType<typeof html>;
 type PanelSection = Exclude<QueueSection, "attention">;
 
 const PATH = "/queue";
-const ATTEMPT_BUDGET = 5;
 const PAGE_SIZE = 50;
 const SHOW_STEP = 20;
 const MAX_SHOWN = 200;
@@ -199,7 +198,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
           : card ? postPreview(card) : html`<p class="dl-label">Text</p><p class="q-panel-text">${payload?.caption || payload?.title || "—"}</p>`}
         <dl class="dl-facts">
           <dt>${post.status === "sent" ? "Published" : post.status === "canceled" ? "Was due" : "When"}</dt><dd>${localTime(post.scheduled_at)}</dd>
-          <dt>Attempts</dt><dd>${post.attempts}/${ATTEMPT_BUDGET}</dd>
+          <dt>Attempts</dt><dd>${post.attempts}</dd>
           ${post.provider_handle ? html`<dt>On platform</dt><dd>${urlLink(post.provider_handle)}</dd>` : ""}
         </dl>
         ${editable ? rescheduleForm(`${act}/reschedule`, "#data-list") : ""}
