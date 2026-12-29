@@ -19,6 +19,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
 - A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
 - The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
+- Inbox: a comment processed with a delay, for example after a restart, is shown at the time it was sent, and an older comment no longer moves a conversation up or reopens it. <!-- docs: none, comments now follow the same timing as direct messages -->
 - Statistics: when one channel fails, the others are still updated, and the channels that have waited longest go first. <!-- docs: none, internal scheduling -->
 
 - Instagram alternative text in Compose and Edit takes up to 1000 characters also when it has emoji, the same as the API and Instagram. <!-- docs: none, the documented limit is unchanged -->

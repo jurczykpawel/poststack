@@ -185,7 +185,7 @@ export async function POST(request: Request) {
       const enqueueChange = () =>
         classified.job?.task === "incoming-post-reaction"
           ? enqueuePostReaction(classified, change, entry.id, platform)
-          : enqueueComment(classified, change, entry.id, platform);
+          : enqueueComment(classified, change, entry, platform);
       failed += await processClassified(classified, channelId, enqueueChange);
     }
   }
@@ -355,20 +355,21 @@ async function enqueueFromClassified(
 async function enqueueComment(
   classified: { log: { event_key: string }; job: { jobKey: string } | null },
   change: ChangeEvent,
-  pageId: string,
+  entry: MetaWebhookPayload["entry"][number],
   platform: Platform,
 ): Promise<void> {
   const comment = normalizeComment(change);
   if (!comment) return; // classifier said handled, so this is non-null in practice
   const job: IncomingCommentJob = {
-    platform, pageId,
+    platform, pageId: entry.id,
     eventKey: classified.log.event_key,
     commentId: comment.commentId,
     postId: comment.postId,
     senderId: comment.senderId,
     senderName: comment.senderName,
     text: comment.text,
-    timestamp: comment.timestamp,
+    // Instagram comments carry no time of their own; the notification's time stands in.
+    timestamp: comment.timestamp ?? seconds(entry.time),
   };
   await addJob("incoming-comment", job, { jobKey: classified.job!.jobKey });
 }
@@ -395,6 +396,12 @@ async function enqueuePostReaction(
     timestamp: v.created_time,
   };
   await addJob("incoming-post-reaction", job, { jobKey: classified.job!.jobKey });
+}
+
+/** `entry.time` comes in seconds or milliseconds depending on the product. */
+function seconds(time: number | undefined): number | undefined {
+  if (!time) return undefined;
+  return Math.floor(time > 1e11 ? time / 1000 : time);
 }
 
 // ─── Comment normalization ─────────────────────────────────────────────────
@@ -453,6 +460,7 @@ interface MetaWebhookPayload {
   object: string;
   entry: Array<{
     id: string;
+    time?: number;
     messaging?: MessagingEvent[];
     changes?: ChangeEvent[];
     field?: string;

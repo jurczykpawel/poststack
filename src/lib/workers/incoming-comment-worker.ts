@@ -11,6 +11,7 @@ import { claimEvent, markEventStatus, linkEventOutcome, markEventOnTerminalFailu
 import { recordResponseMetric } from "@/lib/metrics/capture";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { resolveContactConversation } from "./resolve-contact";
+import { contactNotNewer, conversationNotNewer, lateCreatedAt, sentTime } from "./inbound-time";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitCommentReceived } from "@/lib/webhooks/inbound-events";
@@ -69,6 +70,8 @@ export async function processIncomingComment(
   // a display placeholder and never matched against keyword rules.
   const attachmentOnly = !text;
   const commentText = text || ATTACHMENT_ONLY_PLACEHOLDER;
+  const now = Date.now();
+  const sentAt = sentTime(payload.timestamp, now);
 
   // 1. Find active channel — scoped by platform so a numeric id shared across
   //    platforms cannot route into the wrong channel/workspace.
@@ -126,7 +129,7 @@ export async function processIncomingComment(
   // (unique constraint dedups a redelivery) and stop — there's nothing to count unread against.
   if (!senderId) {
     const [logged] = await db
-      .insert(commentLogs).values(logValues)
+      .insert(commentLogs).values({ ...logValues, created_at: sentAt })
       .onConflictDoNothing({ target: [commentLogs.channel_id, commentLogs.platform_comment_id] })
       .returning({ id: commentLogs.id });
     helpers.logger.info(logLine(logged?.id ?? null));
@@ -144,7 +147,7 @@ export async function processIncomingComment(
     truncateCodePoints(commentText, 255),
     // A comment belongs to a per-post thread (one thread per post the commenter touched), distinct
     // from their DM thread. postId is the thread anchor; '' when the platform omitted it.
-    { mutateActivity: false, thread: { type: "comment", ref: postId ?? "" } },
+    { mutateActivity: false, at: sentAt, thread: { type: "comment", ref: postId ?? "" } },
   );
 
   // 4. Log the comment AND its activity/unread counters in ONE transaction: a crash between
@@ -154,8 +157,9 @@ export async function processIncomingComment(
   //    activity; a redelivery (insert conflict → no row) skips both. The bump here
   //    replicates what resolveContactConversation(mutateActivity:true) used to do for a fresh comment.
   const loggedId = await db.transaction(async (tx) => {
+    const createdAt = sentAt && await lateCreatedAt(tx, commentLogs, conversationId, sentAt, now);
     const [logged] = await tx
-      .insert(commentLogs).values({ ...logValues, conversation_id: conversationId })
+      .insert(commentLogs).values({ ...logValues, conversation_id: conversationId, created_at: createdAt })
       .onConflictDoNothing({ target: [commentLogs.channel_id, commentLogs.platform_comment_id] })
       .returning({ id: commentLogs.id, created_at: commentLogs.created_at });
     if (!logged) return null;
@@ -163,10 +167,14 @@ export async function processIncomingComment(
       workspaceId: channel.workspace_id, channelId: channel.id, platform: channel.platform,
       conversationId, contactId, createdAt: logged.created_at,
     }, postId ?? null);
-    await updateConversation(tx, channel.workspace_id, conversationId, { last_message_at: new Date(), last_message_preview: truncateCodePoints(commentText, 255), status: "open" });
+    // Without a platform time the comment counts as the newest activity.
+    const activityAt = sentAt ?? new Date();
+    await updateConversation(tx, channel.workspace_id, conversationId,
+      { last_message_at: activityAt, last_message_preview: truncateCodePoints(commentText, 255), status: "open" },
+      sentAt && conversationNotNewer(sentAt));
     await tx.update(contacts)
-      .set({ last_interaction_at: new Date() })
-      .where(eq(contacts.id, contactId));
+      .set({ last_interaction_at: activityAt })
+      .where(and(eq(contacts.id, contactId), sentAt && contactNotNewer(sentAt)));
     await tx.update(conversations)
       .set({ unread_count: sql`${conversations.unread_count} + 1` })
       .where(eq(conversations.id, conversationId));

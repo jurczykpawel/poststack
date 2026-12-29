@@ -1,5 +1,5 @@
 import type { JobHelpers } from "graphile-worker";
-import { and, eq, gte, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { truncateCodePoints } from "@/lib/text";
 import type { IncomingMessageJob } from "@/lib/queue/types";
 import { db } from "@/lib/db";
@@ -9,16 +9,13 @@ import { claimEvent, linkEventOutcome, markEventOnTerminalFailure } from "@/lib/
 import { recordResponseMetric } from "@/lib/metrics/capture";
 import { dispatchAlert } from "@/lib/notifications/alert";
 import { ensureConversation, resolveContactId } from "./resolve-contact";
+import { contactNotNewer, conversationNotNewer, lateCreatedAt, sentTime } from "./inbound-time";
 import { resolveContactProfile } from "@/lib/contacts/profile";
 import { applyCapture } from "@/lib/contacts/capture-apply";
 import { sanitizeForLog } from "@/lib/api/safe-log";
 import { updateConversation } from "@/lib/conversations/update";
 import { emitMessageReceived } from "@/lib/webhooks/inbound-events";
 import { publicErrorText } from "@/lib/redact";
-
-/** Platforms report whole seconds, so only a clearly late message takes its sent time: a prompt one
- *  keeps the database time and stays above a quick reply. */
-const LATE_INBOUND_MS = 30_000;
 
 /**
  * Process an incoming DM from Facebook/Instagram.
@@ -41,12 +38,10 @@ export async function processIncomingMessage(
   const claimKeyOf = (conversationId: string) => payload.eventKey ?? `message:${conversationId}:${mid}`;
 
   // Validate timestamp bounds (reject absurd values)
-  const messageDate = new Date(timestamp * 1000);
   const now = Date.now();
-  if (messageDate.getTime() > now + 86_400_000 || messageDate.getTime() < now - 30 * 86_400_000 * 365) {
-    helpers.logger.info(`Invalid timestamp=${timestamp}, using current time`);
-    messageDate.setTime(now);
-  }
+  const sentAt = sentTime(timestamp, now);
+  if (!sentAt) helpers.logger.info(`Invalid timestamp=${timestamp}, using current time`);
+  const messageDate = sentAt ?? new Date(now);
 
   // 1. Resolve the channel. Prefer the channelId the webhook already verified
   //    (Telegram); otherwise look it up by (platform, platform_id) — globally
@@ -111,17 +106,7 @@ export async function processIncomingMessage(
   //      unique on (conversation_id, platform_message_id) dedups a redelivery and a concurrent race.
   let messageId: string | null = null;
   const isNewMessage = await db.transaction(async (tx) => {
-    let createdAt: Date | undefined;
-    if (now - messageDate.getTime() >= LATE_INBOUND_MS) {
-      // Threads and API cursors order by created_at: late messages sharing a second must not tie.
-      await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversation.id)).for("no key update");
-      const [previous] = await tx.select({ at: max(messages.created_at) }).from(messages).where(and(
-        eq(messages.conversation_id, conversation.id),
-        gte(messages.created_at, messageDate),
-        lt(messages.created_at, new Date(messageDate.getTime() + 1000)),
-      ));
-      createdAt = previous?.at ? new Date(previous.at.getTime() + 1) : messageDate;
-    }
+    const createdAt = await lateCreatedAt(tx, messages, conversation.id, messageDate, now);
     const [inserted] = await tx
       .insert(messages)
       .values({
@@ -149,10 +134,10 @@ export async function processIncomingMessage(
     // out-of-order older message can't move the inbox/preview backwards or reopen it.
     await updateConversation(tx, channel.workspace_id, conversation.id,
       { last_message_at: messageDate, last_inbound_at: messageDate, last_message_preview: preview, status: "open" },
-      or(lte(conversations.last_message_at, messageDate), isNull(conversations.last_message_at)));
+      conversationNotNewer(messageDate));
     await tx.update(contacts)
       .set({ last_interaction_at: messageDate })
-      .where(and(eq(contacts.id, contactId), or(lt(contacts.last_interaction_at, messageDate), isNull(contacts.last_interaction_at))));
+      .where(and(eq(contacts.id, contactId), contactNotNewer(messageDate)));
     // If a prior reply armed an email/phone capture, this inbound message is the answer (LEADCAP1):
     // store it on the contact and emit contact.updated (→ outbound webhook to a mailing list).
     if (conversation.awaiting_capture) {
@@ -176,10 +161,7 @@ export async function processIncomingMessage(
   const ifLatest = (set: Partial<typeof conversations.$inferInsert>) =>
     db.update(conversations)
       .set(set)
-      .where(and(
-        eq(conversations.id, conversation.id),
-        or(lte(conversations.last_message_at, messageDate), isNull(conversations.last_message_at)),
-      ));
+      .where(and(eq(conversations.id, conversation.id), conversationNotNewer(messageDate)));
 
   if (isNewMessage) {
     helpers.logger.info(
