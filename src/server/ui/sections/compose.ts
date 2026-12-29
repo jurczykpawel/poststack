@@ -24,7 +24,7 @@ import { db } from "@/lib/db";
 import { mediaMaxBytes } from "@/lib/media/read-capped";
 import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_MAX_BYTES, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
 import { sequences as sequencesTbl, channels } from "@/db/schema";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { renderPage } from "../layout";
 import { platformLabel, platformColor, platformGlyphString } from "../components/platform";
 import { formErrorText } from "../components/form-error";
@@ -138,7 +138,7 @@ function captionLimits(platform: string): Record<string, number> {
 
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
-  const channelRows = await db.query.channels.findMany({ where: eq(channels.workspace_id, workspaceId), columns: { id: true, platform: true, username: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
+  const channelRows = await db.query.channels.findMany({ where: and(eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)), columns: { id: true, platform: true, username: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
   const locked = await lockedBrandKeys(workspaceId);
   const out: Record<string, BrandOpt> = {};
   for (const b of brands) {

@@ -103,6 +103,21 @@ afterAll(async () => {
 });
 
 describe("unified Compose section", () => {
+  it("suggests only the connected Instagram accounts as collaborators", async () => {
+    if (!TEST_DB) return;
+    const other = (name: string, deleted_at: Date | null) => ({ workspace_id: workspaceId, platform: "instagram" as const, platform_id: `ig-${name}`, username: name,
+      display_name: name, token_encrypted: encryptTokens({ access_token: "t" }), webhook_secret: `w-${name}`, status: "active" as const, deleted_at });
+    const added = await db.insert(channels).values([other("still.here", null), other("removed.one", new Date())]).returning({ id: channels.id });
+    try {
+      const out = await (await app.request("/compose", { headers: { cookie } })).text();
+      const data = JSON.parse(/id="ps-compose-data"[^>]*>([\s\S]*?)<\/script>/.exec(out)![1]!);
+      const instagram = data["techskills.academy"].platforms.find((p: { platform: string }) => p.platform === "instagram");
+      expect(instagram.collaboratorIdeas).toEqual(["still.here"]);
+    } finally {
+      for (const { id } of added) await db.delete(channels).where(eq(channels.id, id));
+    }
+  });
+
   it("keeps the schedule warning with the sticky publish controls", async () => {
     if (!TEST_DB) return;
     const out = await (await app.request("/compose", { headers: { cookie } })).text();
