@@ -23,9 +23,9 @@ test("overview attention count is the real total; short-list row menu is fully c
     for (const id of ids) await client.query("delete from deliveries where id=$1", [id]);
     ids.length = 0;
 
-    // Short Scheduled list (3 rows): the first row's menu must be fully inside a clickable area.
+    // Short Scheduled list: the menu of the lowest of these rows (sorted by date) must be fully clickable.
     for (let i = 0; i < 3; i++) {
-      const { rows: [d] } = await client.query("insert into deliveries(workspace_id,channel_id,format,status,payload,scheduled_at,run_at) values($1,$2,'text','scheduled',$3,now()+interval '40 days',now()+interval '40 days') returning id", [ws.id, ch.id, { format: "text", media: [], caption: `Sched ${i}` }]);
+      const { rows: [d] } = await client.query("insert into deliveries(workspace_id,channel_id,format,status,payload,scheduled_at,run_at) values($1,$2,'text','scheduled',$3,now()+make_interval(days=>40-$4),now()+make_interval(days=>40-$4)) returning id", [ws.id, ch.id, { format: "text", media: [], caption: `Sched ${i}` }, i]);
       ids.push(d.id);
     }
     // Desktop: filtered table view (the clipped one). Phone: default sections list (table cells are hidden there).

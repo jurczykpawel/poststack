@@ -15,6 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 - An open dashboard page no longer refreshes with the content of an account signed in later in another tab.
+- The “More actions” menu of the lower rows in a short Queue list is no longer cut off, so “Cancel post” can be reached.
 - A post that takes long to send is no longer shown as unconfirmed while it is still being sent.
 - A dropped connection while a video is uploading to LinkedIn is now retried automatically instead of leaving the post unconfirmed.
 - A Threads post refused at the last step, for example by a rate limit, is published once the limit passes instead of staying in progress. New Threads posts have a link to the live post.
