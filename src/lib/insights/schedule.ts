@@ -1,9 +1,11 @@
 import { INSIGHT_RANGES, providerToday, providerDayStart, shiftInsightDay } from "./calendar";
 import { createHash } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { channels, insightConnections, workspaces, type InsightCheckpoint } from "@/db/schema";
+import { channels, insightConnections, type InsightCheckpoint } from "@/db/schema";
+import { sanitizeForLog } from "@/lib/api/safe-log";
 import { requireFeature } from "@/lib/license/gate";
+import { errorText } from "@/lib/redact";
 import { addJobTx } from "@/lib/queue/client";
 import { resolveInsightCredential } from "./credentials";
 import { getInsightsConnector } from "./catalog";
@@ -106,13 +108,15 @@ export async function enqueueInsights(ref: ChannelRef, reason: "enable"|"consent
   });
 }
 
+/** Queues every due channel, the longest waiting first: a shared request limit then leaves out a different one each time. */
 export async function sweepInsights(now = new Date()): Promise<void> {
   try { await requireFeature("insights"); } catch { return; }
-  for (const workspace of await db.select({id:workspaces.id}).from(workspaces)) {
-    const due=await db.select({channelId:insightConnections.channel_id}).from(insightConnections).where(and(
-      eq(insightConnections.workspace_id,workspace.id),eq(insightConnections.collection_mode,"on"),sql`${insightConnections.next_due_at} <= ${now}`,
-      sql`(${insightConnections.claim_until} IS NULL OR ${insightConnections.claim_until} <= now())`,
-      sql`${insightConnections.access_state} IN ('unknown','ready')`)).limit(100);
-    for(const row of due) await enqueueInsights({workspaceId:workspace.id,channelId:row.channelId},"scheduled");
+  const due=await db.select({workspaceId:insightConnections.workspace_id,channelId:insightConnections.channel_id}).from(insightConnections).where(and(
+    eq(insightConnections.collection_mode,"on"),sql`${insightConnections.next_due_at} <= ${now}`,
+    sql`(${insightConnections.claim_until} IS NULL OR ${insightConnections.claim_until} <= now())`,
+    sql`${insightConnections.access_state} IN ('unknown','ready')`)).orderBy(asc(insightConnections.next_due_at));
+  for(const ref of due) {
+    try { await enqueueInsights(ref,"scheduled"); }
+    catch(err) { console.error(`[insights] channel ${ref.channelId} not queued: ${sanitizeForLog(errorText(err))}`); }
   }
 }
