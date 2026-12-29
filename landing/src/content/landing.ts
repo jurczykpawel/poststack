@@ -56,7 +56,7 @@ export const platforms = {
     "* TikTok publishing posts to your TikTok inbox as a draft you finish & confirm in the app — full auto-publish requires TikTok's app approval.",
   tiktokNoteUrl: "https://github.com/jurczykpawel/poststack#tiktok-publishing",
   // Telegram caveat (rendered with a * on the Telegram chip): it connects as a bot and only handles
-  // private 1:1 DMs. Keep this honest — the provider has no publish, no comment surface, and groups /
+  // private 1:1 DMs. Keep this honest — there is no comment surface, and groups /
   // channels / Telegram Business inboxes aren't handled yet.
   telegramNote:
     "† Telegram is an early, proof-of-concept integration: it connects as a bot and handles private 1:1 DMs (text) in the inbox — a bot can't message someone until they start the chat — and can publish posts to a channel or group you add it to. Group/channel inboxes and Telegram Business account inboxes aren't supported yet; deeper Telegram integration is on the roadmap.",
