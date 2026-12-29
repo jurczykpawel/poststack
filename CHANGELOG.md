@@ -27,6 +27,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Compose suggests a first comment that fits the channel, shows Automations only when a selected channel has them, and names the page and size limit of a PDF post.
 - “Last error” on a post updates together with its status after an action, and a post that needs attention shows “Open to fix” on the content page.
 - “Attempts” on a post shows how many times it was tried, without a limit of 5 that did not apply.
+- A first comment that waited on a paused channel for longer than its access lasts is sent with renewed access, instead of asking you to reconnect the channel.
 - On a phone the “More” menu marks the page you are on.
 
 ## [0.31.0] - 2026-12-28

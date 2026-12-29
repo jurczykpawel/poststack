@@ -21,6 +21,8 @@ export interface FirstCommenter {
   note?: string;
   /** OAuth scope the channel must have been granted. */
   scope?: string;
+  /** The token is renewed by the publish provider, so the sender renews it before use. */
+  refreshable?: boolean;
   send(tokens: TokenData, postId: string, text: string): Promise<{ platformMessageId: string | null }>;
 }
 
@@ -38,6 +40,7 @@ export function firstCommenter(platform: string): FirstCommenter | undefined {
     limit: max ? { max, label: publisher.label } : undefined,
     note: publisher.commentNotice,
     scope: publisher.commentScope,
+    refreshable: publisher.requiresTokenRefresh(),
     async send(tokens, postId, text) {
       const tooLong = firstCommentTooLong(platform, text);
       if (tooLong) throw new MessagingPolicyError(tooLong);

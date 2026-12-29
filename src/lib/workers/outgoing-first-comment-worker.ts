@@ -6,6 +6,9 @@ import { redactSecrets } from "@/lib/redact";
 import type { JobHelpers } from "graphile-worker";
 import type { OutgoingFirstCommentJob } from "@/lib/queue/types";
 import { decryptChannelToken } from "@/lib/channels/tokens";
+import { refreshStoredTokens } from "@/lib/channels/refresh-if-near-expiry";
+import { getTokenRefreshProvider } from "@/lib/channels/refresh-provider";
+import { beforeSend } from "@/lib/platforms/errors";
 import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { runDelivery, type DeliveryChannel } from "./delivery";
 
@@ -27,7 +30,8 @@ export async function processOutgoingFirstComment(
   const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
   const publishDeliveryId = deliveryKey.startsWith("first-comment:") ? deliveryKey.slice("first-comment:".length) : null;
   // Known before the send: an interrupted job reports without reaching it.
-  const workspaceId = (await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true } }))?.workspace_id;
+  const known = await db.query.channels.findFirst({ where: eq(channels.id, channelId), columns: { workspace_id: true, connection_mode: true, token_expires_at: true } });
+  const workspaceId = known?.workspace_id;
   const notifyFailure = async () => {
     if (!publishDeliveryId || !workspaceId) return;
     const ledger = await db.query.outboundDeliveries.findFirst({ where: and(
@@ -46,10 +50,18 @@ export async function processOutgoingFirstComment(
       payload: payload as unknown as Record<string, unknown>,
       helpers,
       send: async (channel: DeliveryChannel) => {
-        const tokens = decryptChannelToken(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
+        let tokens = decryptChannelToken(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]);
         const commenter = firstCommenter(channel.platform);
         if (!commenter) {
           throw new Error(`Platform ${channel.platform} cannot post a comment on a post`);
+        }
+        // Like publishing: a comment held for longer than the token lives must not go out with a dead one.
+        // A refresh that fails for a moment is retried; only a refused one asks to reconnect.
+        const expiresAt = known?.token_expires_at?.getTime() ?? Infinity;
+        if (commenter.refreshable && known?.connection_mode === "oauth" && expiresAt < Date.now() + 5 * 60_000) {
+          const fresh = await beforeSend(refreshStoredTokens(channel, () => getTokenRefreshProvider(channel.platform).refreshToken(tokens)));
+          tokens = fresh.tokens;
+          channel.token_encrypted = fresh.tokenEncrypted;
         }
         const sent = await commenter.send(tokens, postId, text);
         return { platformMessageId: sent.platformMessageId };

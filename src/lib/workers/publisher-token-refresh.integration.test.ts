@@ -169,3 +169,50 @@ it("keeps Instagram messaging credentials and their surfaced expiry together dur
     spy.mockRestore();
   }
 });
+
+describe("first comment on X with an expired access token", () => {
+  const send = async (answers: Array<() => Promise<Response>>) => {
+    const ch = await seed("twitter");
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    for (const answer of answers) fetch.mockImplementationOnce(answer);
+    vi.stubGlobal("fetch", fetch);
+    const { processOutgoingFirstComment } = await import("./outgoing-first-comment-worker");
+    const key = `g9-comment-${ch.id}`;
+    const error = await processOutgoingFirstComment({ channelId: ch.id, postId: "1445880548472328192", text: "Link", idempotencyKey: key }, { ...helpers, job: { id: "1", attempts: 1, max_attempts: 8 } } as unknown as JobHelpers)
+      .then(() => null, (err: unknown) => err);
+    const comment = await db.query.outboundDeliveries.findFirst({ where: eq(s.outboundDeliveries.delivery_key, key) });
+    return { fetch, error, comment, channel: (await read(ch.id))! };
+  };
+
+  it("refreshes the token first and keeps the channel active", async () => {
+    const { fetch, comment, channel } = await send([
+      async () => Response.json({ access_token: "NEW", refresh_token: "ROTATED", expires_in: 7200 }),
+      async () => Response.json({ data: { id: "1445880548472328193", text: "Link" } }, { status: 201 }),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetch.mock.calls[1]![1]!.headers).get("authorization")).toBe("Bearer NEW");
+    expect(comment).toMatchObject({ status: "sent", platform_message_id: "1445880548472328193" });
+    expect(channel.status).toBe("active");
+    expect(channel.token_expires_at!.getTime()).toBeGreaterThan(Date.now());
+    expect(crypto.decryptTokens(channel.token_encrypted)).toMatchObject({ access_token: "NEW", refresh_token: "ROTATED" });
+    expect(dispatchAlert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a 503", async () => new Response("Service Unavailable", { status: 503 })],
+    ["a timeout", async () => { throw new DOMException("timed out", "TimeoutError"); }],
+  ])("tries again after %s from the refresh, without sending with the dead token", async (_name, answer) => {
+    const { fetch, error, comment, channel } = await send([answer]);
+    expect(error).toBeInstanceOf(Error);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(comment?.status).toBe("failed");
+    expect(channel.status).toBe("active");
+  });
+
+  it("keeps the comment and asks to reconnect when X refuses the refresh", async () => {
+    const { fetch, comment, channel } = await send([async () => Response.json({ error: "invalid_grant" }, { status: 400 })]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(comment?.status).toBe("held");
+    expect(channel.status).toBe("needs_reauth");
+  });
+});
