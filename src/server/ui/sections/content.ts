@@ -600,7 +600,7 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const frag = await cardFragment(a.workspaceId, id, postId, false, unsent);
     if (!frag) return c.text("not found", 404);
     if (isHtmx(c)) {
-      toastHeader(c, "ok", "Description saved");
+      if (!unsent) toastHeader(c, "ok", "Description saved");
       return c.html(frag);
     }
     return c.redirect(`/content/${id}`, 303);

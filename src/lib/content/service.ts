@@ -6,7 +6,7 @@ import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, valid
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
-import { preparePublishRequest } from "./publish";
+import { preparePublishRequest, postPublishOptions } from "./publish";
 import { validate } from "@/lib/providers/validate";
 import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
@@ -299,8 +299,9 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
     const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, mediaChanged ? undefined : delivery.format);
     if (!mediaChanged) request.media = previous.media;
-    // These three come from the post alone, so a cleared one must not survive from the old payload.
-    const { collaborators: _c, altTexts: _a, trialReel: _t, ...kept } = previous.options ?? {};
+    // What the post itself chose comes from its new version alone, so a cleared option must not survive.
+    const { aiDisclosed: _d, aiDisclosure: _a, ...kept } = previous.options ?? {};
+    for (const name of Object.keys(postPublishOptions(existing))) delete kept[name];
     const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;

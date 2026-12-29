@@ -628,14 +628,15 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  async function queued(platform: "facebook" | "youtube" | "threads" = "facebook") {
+  async function queued(platform: "facebook" | "youtube" | "threads" | "tiktok" = "facebook", fields: Record<string, unknown> = {}) {
     const { encryptTokens } = await import("@/lib/crypto");
     const [channel] = await db.insert(s.channels).values({
       workspace_id: WS, platform, platform_id: `acct-${Math.random()}`, status: "active", connection_mode: "manual_token",
       token_encrypted: encryptTokens({ access_token: "T" }), webhook_secret: "wh",
     }).returning();
-    if (platform === "youtube") await db.insert(s.media).values({ workspace_id: WS, checksum: `v${Math.random()}`, storage_key: "v", url: videoUrl, kind: "video" });
-    const { json } = await createOne({ platform, description: "old text", ...(platform === "youtube" ? { title: "Old title", mediaUrls: [videoUrl] } : {}) });
+    const film = platform === "youtube" || platform === "tiktok";
+    if (film) await db.insert(s.media).values({ workspace_id: WS, checksum: `v${Math.random()}`, storage_key: "v", url: videoUrl, kind: "video" });
+    const { json } = await createOne({ platform, description: "old text", ...(film ? { title: "Old title", mediaUrls: [videoUrl] } : {}), ...fields });
     const postId = json.data.id as string;
     const published = await call("POST", `/posts/${postId}/publish`, { channelId: channel!.id });
     expect(published.status).toBe(200);
@@ -774,6 +775,24 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
     await run((await again.json()).data.delivery.id);
     expect(f.publish.mock.calls[1]![0].request.title).toBe("New title");
     expect(f.publish.mock.calls[1]![0].uploadSession).toBeUndefined();
+  });
+
+  it.each([
+    ["youtube", { youtubeTags: ["old"], youtubeDefaultLanguage: "en", youtubePrivacy: "unlisted", aiDisclosure: "ai_generated" },
+      { youtubeTags: null, youtubeDefaultLanguage: null, aiDisclosure: null }, ["tags", "defaultLanguage", "aiDisclosed", "aiDisclosure"], { privacyStatus: "unlisted", youtubeFormatMode: "auto" }],
+    ["tiktok", { tiktokPublishMode: "inbox", tiktokPrivacyLevel: "SELF_ONLY", tiktokDisableDuet: true },
+      { tiktokPrivacyLevel: null }, ["privacyLevel"], { publishMode: "inbox", disableDuet: true }],
+  ] as const)("a cleared %s option leaves the planned post, the others stay", async (platform, fields, cleared, gone, kept) => {
+    const f = await queued(platform, fields);
+    const options = async () => ((await row(f.id)).payload as { options: Record<string, unknown> }).options;
+    const before = await options();
+    for (const name of gone) expect(before).toHaveProperty(name);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text" })).status).toBe(200);
+    expect(await options()).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, cleared)).status).toBe(200);
+    const after = await options();
+    for (const name of gone) expect(after).not.toHaveProperty(name);
+    expect(after).toMatchObject(kept);
   });
 
   it("without a saved YouTube upload, Retry starts it with the corrected title", async () => {

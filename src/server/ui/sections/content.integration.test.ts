@@ -322,6 +322,7 @@ describe("content cockpit", () => {
     const res = await save(ids, { description: "corrected" });
     const out = await res.text();
     expect(out).toContain("Saved, not sent yet. Use Retry in Queue to send it.");
+    expect(res.headers.get("HX-Trigger")).toBeNull(); // on a phone a toast would cover this message
     expect(out).toContain(`href="/queue/${ids.deliveryId}"`);
     expect((await stored(ids.postId)).description).toBe("corrected");
   });

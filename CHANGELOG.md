@@ -15,6 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Clearing a YouTube or TikTok option, or the AI disclosure, on a planned post now also removes it from what is published. <!-- docs: none, the fields and the API are unchanged, only the stale value is gone -->
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
 - A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
 - The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
