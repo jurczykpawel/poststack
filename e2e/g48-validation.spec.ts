@@ -81,3 +81,21 @@ test("approval edits validate whitespace and move keyboard focus", async ({ page
     }
   } finally { await db.query("DELETE FROM pending_approvals WHERE id=$1", [a.id]); await db.query("DELETE FROM contacts WHERE id=$1", [contact.id]); await db.end(); }
 });
+
+test("the New rule form keeps every list inside its card", async ({ page }, testInfo) => {
+  await setPro(page.request);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 }); await page.goto("/rules");
+    await page.getByText("+ New rule").click();
+    const form = page.locator("form[hx-post='/rules']");
+    const response = form.locator(".ps-select", { hasText: "Text reply (with optional buttons" });
+    await expect(response).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`new-rule-${width}.png`), fullPage: true });
+    const overflowing = await form.evaluate((el) => {
+      const right = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight);
+      return [...el.querySelectorAll(".ps-select")].filter((s) => s.getBoundingClientRect().right > right + 1).map((s) => s.textContent);
+    });
+    expect(overflowing, `at ${width}px`).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
