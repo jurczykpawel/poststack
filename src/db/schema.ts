@@ -1439,6 +1439,29 @@ export const deliveries = pgTable("deliveries", {
 	foreignKey({ columns: [table.channel_id], foreignColumns: [channels.id], name: "deliveries_channel_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
 ]);
 
+export const collaboratorInviteStatus = pgEnum("collaborator_invite_status", ['pending', 'accepted', 'unknown']);
+
+// One invitation a published Instagram post sent to a collaborator. `unknown` = an Instagram Login
+// connection, where the invitation can only be accepted in the Instagram app.
+export const postCollaborators = pgTable("post_collaborators", {
+	id: uuid().primaryKey().notNull().defaultRandom(),
+	workspace_id: uuid("workspace_id").notNull(),
+	delivery_id: uuid("delivery_id").notNull(),
+	login: text("login").notNull(),
+	channel_id: uuid("channel_id"),
+	status: collaboratorInviteStatus().default('pending').notNull(),
+	last_error: text("last_error"),
+	created_at: timestamp("created_at", { precision: 3, mode: 'date' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+	updated_at: timestamp("updated_at", { precision: 3, mode: "date" }).defaultNow().$onUpdate(() => new Date()).notNull(),
+}, (table) => [
+	uniqueIndex("post_collaborators_delivery_login_key").using("btree", table.delivery_id.asc().nullsLast(), table.login.asc().nullsLast()),
+	index("post_collaborators_workspace_id_idx").using("btree", table.workspace_id.asc().nullsLast()),
+	index("post_collaborators_channel_id_idx").using("btree", table.channel_id.asc().nullsLast()),
+	foreignKey({ columns: [table.workspace_id], foreignColumns: [workspaces.id], name: "post_collaborators_workspace_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
+	foreignKey({ columns: [table.delivery_id], foreignColumns: [deliveries.id], name: "post_collaborators_delivery_id_fkey" }).onUpdate("cascade").onDelete("cascade"),
+	foreignKey({ columns: [table.channel_id], foreignColumns: [channels.id], name: "post_collaborators_channel_id_fkey" }).onUpdate("cascade").onDelete("set null"),
+]);
+
 // Per-channel token-bucket rate state (publish throttle). Keyed by channel (already workspace-scoped).
 export const channelRateState = pgTable("channel_rate_state", {
 	channel_id: uuid("channel_id").primaryKey().notNull(),

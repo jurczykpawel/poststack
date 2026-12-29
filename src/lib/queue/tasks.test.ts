@@ -12,6 +12,7 @@ vi.mock("@/lib/workers/outgoing-message-worker", () => ({ processOutgoingMessage
 vi.mock("@/lib/workers/outgoing-comment-worker", () => ({ processOutgoingComment: vi.fn() }));
 vi.mock("@/lib/workers/outgoing-first-comment-worker", () => ({ processOutgoingFirstComment: vi.fn() }));
 vi.mock("@/lib/workers/publish-story-worker", () => ({ processPublishStory: vi.fn() }));
+vi.mock("@/lib/deliveries/collaborators", () => ({ processCollaboratorInvites: vi.fn() }));
 vi.mock("@/lib/workers/incoming-echo-worker", () => ({ processIncomingEcho: vi.fn() }));
 vi.mock("@/lib/workers/incoming-receipt-worker", () => ({ processIncomingReceipt: vi.fn() }));
 vi.mock("@/lib/workers/outgoing-private-reply-worker", () => ({ processOutgoingPrivateReply: vi.fn() }));
@@ -41,6 +42,7 @@ const EXPECTED_TASKS = [
   "outgoing-comment",
   "outgoing-first-comment",
   "publish-story",
+  "collaborator-invites",
   "incoming-echo",
   "incoming-receipt",
   "outgoing-private-reply",

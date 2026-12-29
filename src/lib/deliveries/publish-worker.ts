@@ -16,6 +16,7 @@ import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { tryConsume } from "@/lib/channels/rate-limit";
 import { addJob, addJobTx } from "@/lib/queue/client";
 import { firstCommentEligibility } from "./first-comment";
+import { trackCollaborators } from "./collaborators";
 import { wantsAutoStory } from "@/lib/content/publish";
 import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
@@ -257,6 +258,8 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   await emitPostEvent(post.workspace_id, "post.published", post.id, { providerHandle, platform: channel.platform }).catch(() => {});
   await provisionAutoReply(post.id, post.workspace_id).catch(() => {});
   await enqueueFirstComment(channel, request, providerHandle, post.id).catch(() => {});
+  // `request` no longer lists collaborators that were dropped at send time.
+  if (channel.platform === "instagram") await trackCollaborators(post.workspace_id, post.id, (request.options?.collaborators as string[] | undefined) ?? []).catch(() => {});
 }
 
 export async function processPublish(payload: { postId: string }, helpers: JobHelpers): Promise<void> {

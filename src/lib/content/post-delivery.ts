@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { channels, deliveries, outboundDeliveries } from "@/db/schema";
 import type { PublishRequest } from "@/lib/providers/types";
 import { firstCommentEligibility } from "@/lib/deliveries/first-comment";
+import { collaboratorsByDelivery } from "@/lib/deliveries/collaborators";
 import { redactSecrets } from "@/lib/redact";
 import { storySegmentInfo } from "./publish";
 import type { PostRow } from "./service";
@@ -28,6 +29,7 @@ export async function withPostDeliveries<T extends Pick<PostRow, "delivery_id">>
     eq(outboundDeliveries.workspace_id, workspaceId),
     inArray(outboundDeliveries.delivery_key, linked.map(({ delivery }) => `first-comment:${delivery.id}`)),
   )) : [];
+  const collaborators = await collaboratorsByDelivery(workspaceId, linked.map(({ delivery }) => delivery.id));
   const byKey = new Map(comments.map((row) => [row.deliveryKey, row]));
   const byId = new Map(await Promise.all(linked.map(async ({ delivery: d, channel }) => {
     const comment = byKey.get(`first-comment:${d.id}`);
@@ -39,6 +41,7 @@ export async function withPostDeliveries<T extends Pick<PostRow, "delivery_id">>
     return [d.id, {
       id: d.id,
       ...story,
+      ...(collaborators.has(d.id) ? { collaborators: collaborators.get(d.id)!.map((c) => ({ login: c.login, status: c.status, lastError: c.last_error })) } : {}),
       channelId: d.channel_id,
       status: d.status,
       scheduledFor: d.scheduled_at.toISOString(),

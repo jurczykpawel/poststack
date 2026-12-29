@@ -31,6 +31,8 @@ import { isHtmx, toastHeader } from "../components/toast";
 import { icon, type IconName } from "../components/icons";
 import { postPreview } from "../components/post-preview";
 import { deliveryPostCard, type PostCardData } from "@/lib/posts/preview";
+import { collaboratorsByDelivery } from "@/lib/deliveries/collaborators";
+import { collaboratorStates } from "../components/collaborator-states";
 
 type Html = ReturnType<typeof html>;
 const ARTICLE_URL_INVALID = "Article URL must be an http(s) address without a username or password.";
@@ -210,6 +212,7 @@ interface PostView {
   reason?: string;
   card?: PostCardData;
   documentName?: string;
+  invites?: Parameters<typeof collaboratorStates>[0];
 }
 
 async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & { channelRemoved?: boolean })[]> {
@@ -227,9 +230,10 @@ async function withDeliveryStatus<T extends { status: string; delivery_id: strin
 
 async function resolveTargets(ws: string, profile: string | null, posts: PostRow[]): Promise<PostView[]> {
   const brandKey = profile?.trim();
+  const invites = await collaboratorsByDelivery(ws, posts.flatMap((p) => p.delivery_id ? [p.delivery_id] : []));
   return Promise.all(
     (await withDeliveryStatus(ws, posts)).map(async (post) => {
-      if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined };
+      if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined, invites: invites.get(post.delivery_id ?? "") };
       if (!brandKey) return { post, reason: "Content has no brand — set its profile" };
       const ch = await resolveChannelForBrandPlatform(ws, brandKey, post.platform);
       return ch ? { post, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
@@ -263,6 +267,7 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.scheduled_date ? html`<small class="meta-mono">${localTime(post.scheduled_date)}</small>` : ""}
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
+      ${collaboratorStates(v.invites)}
       ${post.delivery_id && isPending(post.status)
         ? post.channelRemoved ? warning(CHANNEL_REMOVED) : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")
         : ""}
