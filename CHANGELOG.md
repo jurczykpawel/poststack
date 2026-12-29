@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- A post with one video is published on X again, and Compose counts its caption toward the 280 limit. Before, the post was saved but not sent, with the message “unsupported format”.
+- On a phone, a list with long options, such as “Response” in Rules, stays inside its form.
+
 ## [0.32.0] - 2026-12-29
 
 ### Changed

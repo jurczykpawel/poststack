@@ -7,6 +7,8 @@ let db: typeof import("@/lib/db").db;
 let schema: typeof import("@/db/schema");
 let encryptTokens: typeof import("@/lib/crypto").encryptTokens;
 let editDeliveryText: typeof import("./service").editDeliveryText;
+let createPost: typeof import("./service").createPost;
+let postCreate: typeof import("./schemas").postCreate;
 let publishPost: typeof import("./publish").publishPost;
 type PublishPostDeps = import("./publish").PublishPostDeps;
 let seedWorkspace: typeof import("../../../tests/helpers/workspace").seedWorkspace;
@@ -24,7 +26,8 @@ beforeAll(async () => {
   schema = await import("@/db/schema");
   ({ encryptTokens } = await import("@/lib/crypto"));
   ({ publishPost } = await import("./publish"));
-  ({ editDeliveryText } = await import("./service"));
+  ({ createPost, editDeliveryText } = await import("./service"));
+  ({ postCreate } = await import("./schemas"));
   ({ seedWorkspace } = await import("../../../tests/helpers/workspace"));
   WS = await seedWorkspace(db, schema, { slug: `publish-${Date.now()}` });
 
@@ -286,6 +289,14 @@ describe("publishPost — text-only, no media [LIPUB1]", () => {
     expect((delivery.payload as { caption?: string }).caption).toBe("Hello from PostStack");
     expect(post.status).toBe("scheduled");
     expect(post.delivery_id).toBe(delivery.id);
+  });
+
+  it.each(["x", "twitter"])("publishes a post created for %s with one video as format 'video'", async (platform) => {
+    if (!TEST_DB) return;
+    const { channelId } = await textFixtures("twitter");
+    const post = await createPost(postCreate.parse({ platform, description: "Clip", mediaUrls: ["https://cdn.example/clip.mp4"], contentId: await typed("video") }), WS);
+    const { delivery } = await publishPost({ postId: post.id, channelId, when: "now" }, WS, fakeRegister);
+    expect(delivery).toMatchObject({ status: "scheduled", format: "video" });
   });
 
   it("does NOT register media for a text-only post", async () => {

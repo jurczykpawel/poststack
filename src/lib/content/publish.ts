@@ -9,7 +9,7 @@ import { channelMatchesPlatform } from "@/lib/channels/platform-match";
 import { enqueueIngest } from "@/lib/media/async-ingest";
 import { getMedia } from "@/lib/media/service";
 import type { PublishRequest } from "@/lib/providers/types";
-import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
+import { getProviderForPlatform, providerIdForPlatform, supportsTextOnly } from "@/lib/providers";
 import { carouselMaxMessage, photoLimit, photoListError } from "@/lib/providers/validate";
 import { disclosureFlag } from "@/lib/ai-disclosure/mapping";
 import { appendChapters, type YouTubeChapter } from "@/lib/providers/youtube-chapters";
@@ -83,17 +83,13 @@ export function mediaKind(contentType: string | null | undefined, mediaUrl: stri
 
 // Each provider names the same intent differently — vertical short video is a "reel" on Meta, a
 // "short" on YouTube, a "video" on TikTok/X/Threads/LinkedIn. A single content targets many platforms,
-// so the delivery format MUST be resolved per platform.
-const PLATFORM_FORMAT: Record<string, { video: string; image: string }> = {
-  instagram: { video: "reel", image: "feed_post" },
-  facebook: { video: "reel", image: "feed_post" },
+// so the delivery format MUST be resolved per platform. Keyed by publish provider: posts say "x", channels "twitter".
+const PROVIDER_FORMAT: Record<string, { video: string; image: string }> = {
+  meta: { video: "reel", image: "feed_post" },
   youtube: { video: "video", image: "short" },
   tiktok: { video: "video", image: "image" },
   threads: { video: "video", image: "image" },
-  // X's RS platform value is "twitter" (aliased to the "x" publish provider). resolveFormat is called
-  // with the platform value, so this MUST be keyed "twitter" — keyed "x" it never matched and a
-  // twitter video fell back to "reel", which the x provider rejects ("unsupported format 'reel'").
-  twitter: { video: "video", image: "image" },
+  x: { video: "video", image: "image" },
   linkedin: { video: "video", image: "image" },
   discord: { video: "video", image: "image" },
   telegram: { video: "video", image: "image" },
@@ -106,7 +102,7 @@ export function resolveFormat(
   mediaUrl: string,
 ): { format: string; kind: MediaKind } {
   const kind = mediaKind(contentType, mediaUrl);
-  const map = PLATFORM_FORMAT[platform.trim().toLowerCase()];
+  const map = PROVIDER_FORMAT[providerIdForPlatform(platform.trim().toLowerCase())];
   const format = kind === "document" ? "document" : contentType === "story" && ["facebook", "instagram"].includes(platform) ? "story" : map ? map[kind] : kind === "video" ? "reel" : "image";
   return { format, kind };
 }
