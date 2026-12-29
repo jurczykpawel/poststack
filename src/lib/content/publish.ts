@@ -114,6 +114,10 @@ export function resolveFormat(
  * are a FIXED CONTRACT the publish providers read.
  */
 export function postPublishOptions(post: {
+  platform?: string;
+  instagram_collaborators?: unknown;
+  instagram_alt_texts?: unknown;
+  instagram_trial_reel?: string | null;
   tiktok_publish_mode?: string | null;
   tiktok_privacy_level?: string | null;
   tiktok_disable_comment?: boolean | null;
@@ -134,7 +138,12 @@ export function postPublishOptions(post: {
   youtube_recording_date?: Date | null;
   youtube_localizations?: unknown;
 }): Record<string, unknown> {
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const instagram = post.platform === "instagram";
   return {
+    ...(instagram && list(post.instagram_collaborators).length ? { collaborators: post.instagram_collaborators } : {}),
+    ...(instagram && list(post.instagram_alt_texts).some(Boolean) ? { altTexts: post.instagram_alt_texts } : {}),
+    ...(instagram && post.instagram_trial_reel ? { trialReel: post.instagram_trial_reel } : {}),
     ...(post.tiktok_publish_mode != null ? { publishMode: post.tiktok_publish_mode } : {}),
     ...(post.tiktok_privacy_level != null ? { privacyLevel: post.tiktok_privacy_level } : {}),
     ...(post.tiktok_disable_comment != null ? { disableComment: post.tiktok_disable_comment } : {}),
@@ -265,6 +274,11 @@ export async function publishPost(
   return { delivery, post: updated!, ...(await storySegmentInfo(request, input.channelId, workspaceId)) };
 }
 
+/** The post's own choice, else the channel default; a default never shows a trial reel to followers. */
+export function wantsAutoStory(request: PublishRequest, channelDefault: boolean | undefined): boolean {
+  return request.autoStory ?? (!request.options?.trialReel && !!channelDefault);
+}
+
 export type StorySegmentInfo = { storySegments: number | null; storySegmentsPending: boolean };
 
 /**
@@ -276,7 +290,7 @@ export type StorySegmentInfo = { storySegments: number | null; storySegmentsPend
 export async function storySegmentInfo(request: PublishRequest, channelId: string, workspaceId: string): Promise<StorySegmentInfo> {
   const none = { storySegments: null, storySegmentsPending: false };
   const channel = await db.query.channels.findFirst({ where: and(eq(channels.id, channelId), eq(channels.workspace_id, workspaceId)), columns: { platform: true, default_auto_story: true, default_auto_story_mode: true } });
-  const autoStory = (request.autoStory ?? channel?.default_auto_story) && resolveAutoStoryMode(request.autoStoryMode, channel?.default_auto_story_mode) === "media";
+  const autoStory = wantsAutoStory(request, channel?.default_auto_story) && resolveAutoStoryMode(request.autoStoryMode, channel?.default_auto_story_mode) === "media";
   const first = request.media?.[0];
   if (channel?.platform !== "instagram" || !first || !(request.format === "story" || autoStory)) return none;
   const asset = await getMedia(first.mediaId, workspaceId); // follows the CAS handle once ingest finished
@@ -390,5 +404,22 @@ export async function preparePublishRequest(
       ...overrides,
     };
   }
+  if (post.platform === "instagram") await assertInstagramOptions(request, workspaceId, content?.content_type);
   return request;
+}
+
+/** Combinations Instagram does not take, refused before anything is sent. */
+async function assertInstagramOptions(request: PublishRequest, workspaceId: string, contentType: string | null | undefined): Promise<void> {
+  const { collaborators, altTexts, trialReel } = request.options ?? {};
+  const refuse = (message: string) => { throw new ApiError("invalid_request", message, 422); };
+  if (collaborators && request.format === "story") refuse("A Story cannot have collaborators.");
+  if (trialReel && request.format !== "reel") refuse("Only a reel can be a trial reel.");
+  if (trialReel && collaborators) refuse("A trial reel cannot have collaborators.");
+  for (const [index, text] of ((altTexts ?? []) as (string | null)[]).entries()) {
+    if (!text) continue;
+    const file = request.media[index];
+    const asset = file && await getMedia(file.mediaId, workspaceId);
+    // A file still downloading has no kind yet; the content type is then all there is.
+    if (!asset || (asset.kind || mediaKind(contentType, "")) !== "image") refuse(`Alt text works only on images: remove it from media ${index + 1}.`);
+  }
 }

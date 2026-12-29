@@ -53,6 +53,7 @@ export const aiDisclosureLevel = pgEnum("ai_disclosure_level", ['none', 'ai_assi
 export type AiDisclosureLevel = (typeof aiDisclosureLevel.enumValues)[number]
 export const tiktokPublishMode = pgEnum("tiktok_publish_mode", ['inbox', 'direct'])
 export const tiktokPrivacyLevel = pgEnum("tiktok_privacy_level", ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'])
+export const instagramTrialReel = pgEnum("instagram_trial_reel", ['manual', 'performance'])
 // YTOPTS1: YouTube visibility. NULL on a post = the provider's safe default (`private`), i.e. exactly the
 // behaviour that existed before this column, so no historical post silently changes visibility.
 export const youtubePrivacy = pgEnum("youtube_privacy", ['private', 'unlisted', 'public'])
@@ -1530,6 +1531,10 @@ export const posts = pgTable("posts", {
 	tiktok_brand_content_toggle: boolean("tiktok_brand_content_toggle"),
 	tiktok_brand_organic_toggle: boolean("tiktok_brand_organic_toggle"),
 	tiktok_cover_timestamp_ms: integer("tiktok_cover_timestamp_ms"),
+	// Instagram-only publish options; NULL = none. Alt texts follow the order of the post's files.
+	instagram_collaborators: jsonb("instagram_collaborators"),
+	instagram_alt_texts: jsonb("instagram_alt_texts"),
+	instagram_trial_reel: instagramTrialReel("instagram_trial_reel"),
 	// YTOPTS1: YouTube-specific publish options. All NULL = pre-YTOPTS1 behaviour (private, no tags, no
 	// category, madeForKids=false) — the provider keeps its own safe defaults, these only override them.
 	youtube_privacy: youtubePrivacy("youtube_privacy"),

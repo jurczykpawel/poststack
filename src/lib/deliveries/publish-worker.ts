@@ -16,6 +16,7 @@ import { markChannelNeedsReauth } from "@/lib/channels/health";
 import { tryConsume } from "@/lib/channels/rate-limit";
 import { addJob, addJobTx } from "@/lib/queue/client";
 import { firstCommentEligibility } from "./first-comment";
+import { wantsAutoStory } from "@/lib/content/publish";
 import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
 import type { PublishRequest } from "@/lib/providers/types";
@@ -235,7 +236,7 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   const request = { ...(post.payload as PublishRequest), ...unknownId };
   const aiDisclosureSent = await buildAiDisclosureSent(post.id, post.workspace_id, request);
   const sentAt = new Date();
-  const autoStory = (request.autoStory ?? channel.default_auto_story)
+  const autoStory = wantsAutoStory(request, channel.default_auto_story)
     && request.media.length > 0 // a text post has nothing to put in a Story
     && getProviderForPlatform(channel.platform).publishStory
     && await hasFeature("auto_story").catch(() => false);
@@ -447,6 +448,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
 
   // Pre-mutation step: resolving media happens BEFORE any external publish call (PSA2-safe).
   const request = post.payload as PublishRequest;
+  // Collaborators are PRO: without a licence at send time the post goes out without them.
+  if (request.options?.collaborators && !await hasFeature("instagram_collaborators").catch(() => false)) delete request.options.collaborators;
   let mediaUrls: string[];
   let mediaDurationsSec: (number | null)[];
   let mediaKinds: string[];

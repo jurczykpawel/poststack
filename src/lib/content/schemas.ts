@@ -25,6 +25,14 @@ const youtubeLocalizations = z
   .record(languageTag, z.object({ title: z.string().trim().min(1).max(100), description: z.string().max(5000).optional() }))
   .refine((l) => Object.keys(l).length <= 50, "at most 50 localizations");
 
+// Instagram logins as Meta takes them: lower case, no leading "@".
+const instagramUsername = z.string().max(LIMITS.line)
+  .transform((value) => value.trim().replace(/^@/, "").toLowerCase())
+  .pipe(z.string().regex(/^[a-z0-9._]{1,30}$/, "Enter an Instagram username: letters, digits, dots and underscores."));
+const instagramCollaborators = z.array(instagramUsername).max(LIMITS.arrayLen)
+  .transform((names) => [...new Set(names)])
+  .refine((names) => names.length <= 3, "Instagram takes at most 3 collaborators.");
+
 // Content types the publish code understands. Matched ignoring case and surrounding spaces, stored as sent;
 // a blank value means "infer from the media". Reading a row never validates it.
 export const VIDEO_TYPES = new Set(["video", "reel", "short"]);
@@ -134,6 +142,10 @@ export const postCreate = z.object({
   tiktokBrandContentToggle: z.boolean().nullish(),
   tiktokBrandOrganicToggle: z.boolean().nullish(),
   tiktokCoverTimestampMs: z.number().int().min(0).max(2147483647).nullish(),
+  // Instagram-only options, stored and ignored elsewhere. Alt texts follow the order of the post's files.
+  instagramCollaborators: instagramCollaborators.nullish(),
+  instagramAltTexts: z.array(z.string().max(1000).nullable()).max(10).nullish(),
+  instagramTrialReel: z.enum(["manual", "performance"]).nullish(),
   // YTOPTS1: YouTube-specific publish options. All nullish so a PATCH can clear them back to "inherit
   // the provider's own safe defaults" (private, no tags, no category, madeForKids=false).
   youtubePrivacy: z.enum(["private", "unlisted", "public"]).nullish(),
@@ -168,6 +180,8 @@ export const tiktokPostSettings = postCreate.pick({
   tiktokBrandContentToggle: true, tiktokBrandOrganicToggle: true, tiktokCoverTimestampMs: true,
 });
 export type TikTokPostSettings = z.infer<typeof tiktokPostSettings>;
+export const instagramPostSettings = postCreate.pick({ instagramCollaborators: true, instagramAltTexts: true, instagramTrialReel: true });
+export type InstagramPostSettings = z.infer<typeof instagramPostSettings>;
 export const youtubePostSettings = postCreate.pick({
   youtubePrivacy: true, youtubeTags: true, youtubeCategoryId: true, youtubeMadeForKids: true, aiDisclosure: true,
   youtubeChapters: true, youtubeLicense: true, youtubeEmbeddable: true, youtubePublicStatsViewable: true,

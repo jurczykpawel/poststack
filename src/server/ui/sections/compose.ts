@@ -19,7 +19,7 @@ import { composeContent } from "@/lib/content/compose";
 import { getContent } from "@/lib/content/service";
 import { publishPosts } from "@/lib/content/publish-batch";
 import { resolveFormat } from "@/lib/content/publish";
-import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
+import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, instagramPostSettings, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
 import { mediaMaxBytes } from "@/lib/media/read-capped";
 import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_MAX_BYTES, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
@@ -71,6 +71,7 @@ export const composeSchema = z.object({
       z.object({
         ...tiktokPostSettings.shape,
         ...youtubePostSettings.shape,
+        ...instagramPostSettings.shape,
         tiktokConsent: z.boolean().optional(),
         tiktokDisclosure: z.boolean().optional(),
         tiktokChannelId: z.string().uuid().optional(),
@@ -124,7 +125,7 @@ function loadActiveSequences(workspaceId: string): Promise<Array<{ id: string; n
   });
 }
 
-type PlatformOpt = { comment: { max: number | null; note: string | null } | null; captionLimits: Record<string, number>; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
+type PlatformOpt = { collaboratorIdeas: string[]; comment: { max: number | null; note: string | null } | null; captionLimits: Record<string, number>; autoStory?: boolean; autoStoryMode?: string; text: boolean; carousel: boolean; carouselMax: number; carouselMaxHint: string; photoMax: number; photosOnlyHint: string; providerId: string; videoCarousel?: boolean; channelId: string; tiktokCreator?: CreatorInfoResult | null; platform: string; name: string; label: string; color: string; glyph: string };
 type BrandOpt = { name: string; platforms: PlatformOpt[]; hints: { text: string; href: string }[] };
 /** Longest caption per content type on this platform, never past what the composer itself accepts. */
 function captionLimits(platform: string): Record<string, number> {
@@ -137,7 +138,7 @@ function captionLimits(platform: string): Record<string, number> {
 
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
-  const channelRows = await db.query.channels.findMany({ where: eq(channels.workspace_id, workspaceId), columns: { id: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
+  const channelRows = await db.query.channels.findMany({ where: eq(channels.workspace_id, workspaceId), columns: { id: true, platform: true, username: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
   const locked = await lockedBrandKeys(workspaceId);
   const out: Record<string, BrandOpt> = {};
   for (const b of brands) {
@@ -155,6 +156,8 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           const photoMax = photoLimit(getProviderForPlatform(s.platform).capabilities());
           const commenter = firstCommenter(s.platform);
           return {
+          // Other Instagram accounts of this workspace, offered as collaborators.
+          collaboratorIdeas: s.platform === "instagram" ? channelRows.flatMap(c => c.platform === "instagram" && c.id !== s.channel!.id && c.username ? [c.username.replace(/^@/, "").toLowerCase()] : []) : [],
           comment: commenter ? { max: commenter.limit?.max ?? null, note: commenter.note ?? null } : null,
           photoMax,
           photosOnlyHint: photosOnlyMessage(photoMax),
@@ -191,7 +194,7 @@ function composeScript(): Html {
     function psCompose() {
       var data = {};
       try { data = JSON.parse(document.getElementById("ps-compose-data").textContent); } catch (e) {}
-      var seqCfg = { canSequence: false, sequences: [], canFirstComment: false, canAutoStory: false };
+      var seqCfg = { canSequence: false, sequences: [], canFirstComment: false, canAutoStory: false, canCollaborators: false };
       try { seqCfg = JSON.parse(document.getElementById("ps-compose-seq").textContent); } catch (e) {}
       return {
         brands: data, articleUrl: "",
@@ -212,7 +215,8 @@ function composeScript(): Html {
             if (Number.isFinite(at.getTime())) this.scheduleAt = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
           }
           if (d.posts) Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
-            if (post) Object.assign(this.sel[p], { override: post.description || "", firstComment: post.firstComment || "", autoStory: !!post.autoStory, autoStoryMode: post.autoStoryMode || "" }); });
+            if (post) Object.assign(this.sel[p], { override: post.description || "", firstComment: post.firstComment || "", autoStory: !!post.autoStory, autoStoryMode: post.autoStoryMode || "" });
+            if (post && p === "instagram") { var urls = this.allMedia(); Object.assign(this.sel[p], { collaborators: [0, 1, 2].map(i => post.instagramCollaborators?.[i] || ""), alt: Object.fromEntries((post.instagramAltTexts || []).map((t, i) => [urls[i], t || ""])), trialReel: post.instagramTrialReel || "" }); } });
           else if (this.type === "text") this.availPlatforms.filter(p => !p.text).forEach(p => this.toggleTarget(p.platform));
         },
         tt: window.psTikTokPanel(),
@@ -232,6 +236,20 @@ function composeScript(): Html {
         sequences: seqCfg.sequences,
         licFirstComment: seqCfg.canFirstComment,
         licAutoStory: seqCfg.canAutoStory,
+        licCollaborators: seqCfg.canCollaborators,
+        collaboratorIdeas() { return this.availPlatforms.find(p => p.platform === "instagram")?.collaboratorIdeas || []; },
+        igReel() { return this.allMedia().length < 2 && ["video", "reel"].includes(this.type); },
+        igAlt(url) { return !this.mediaVideo(url) && (this.mediaImage(url) || ["image", "carousel"].includes(this.type)); },
+        igOptions(s) {
+          var out = {};
+          if (this.type === "story") return out;
+          var names = s.collaborators.map(n => n.trim()).filter(Boolean);
+          if (this.licCollaborators && names.length) out.instagramCollaborators = names;
+          var alts = this.allMedia().slice(0, 10).map(u => (this.igAlt(u) && (s.alt[u] || "").trim()) || null);
+          if (alts.some(Boolean)) out.instagramAltTexts = alts;
+          if (this.igReel() && s.trialReel) out.instagramTrialReel = s.trialReel;
+          return out;
+        },
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNames: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
@@ -260,7 +278,7 @@ function composeScript(): Html {
         videoSec: 0,
         storySplitNotice() {
           var p = this.isOn("instagram") && this.availPlatforms.find(x => x.platform === "instagram"), s = this.sel.instagram;
-          var auto = p && this.licAutoStory && (s.autoStory || p.autoStory) && (s.autoStoryMode || p.autoStoryMode) === "media";
+          var auto = p && this.licAutoStory && (s.autoStory || (p.autoStory && !(this.igReel() && s.trialReel))) && (s.autoStoryMode || p.autoStoryMode) === "media";
           if (!p || this.allMedia().length > 1 || !this.mediaVideo(this.mediaUrl.trim()) || !(this.type === "story" || auto) || !(this.videoSec > ${IG_STORY_WHOLE_MAX_SEC})) return "";
           return "Video is " + Math.round(this.videoSec) + " s \u2014 on Instagram it will be published as " + Math.ceil(this.videoSec / ${STORY_CLIP_SEC}) + " Stories of up to ${STORY_CLIP_SEC} s, one after another.";
         },
@@ -323,7 +341,7 @@ function composeScript(): Html {
         onBrandChange() {
           var s = {};
           this.availPlatforms.forEach(function (p) {
-            s[p.platform] = { on: true, override: "", firstComment: "", autoStory: false, autoStoryMode: "", arEnabled: false, arKeyword: "", arDmText: "", arResponse: "dm", arSequenceId: "", arReplyMode: "dm", arCommentText: "" };
+            s[p.platform] = { on: true, override: "", firstComment: "", autoStory: false, autoStoryMode: "", collaborators: ["", "", ""], alt: {}, trialReel: "", arEnabled: false, arKeyword: "", arDmText: "", arResponse: "dm", arSequenceId: "", arReplyMode: "dm", arCommentText: "" };
           });
           this.sel = s; this.capTab = "base";
           var tik = this.availPlatforms.find((p) => p.platform === "tiktok");
@@ -406,6 +424,7 @@ function composeScript(): Html {
           if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
           if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
           if (this.type === "carousel" && media.length && media.length < 2) b.push(seqCfg.carouselMinHint);
+          if (!draft && this.isOn("instagram")) { var ig = this.igOptions(this.sel.instagram); if (ig.instagramTrialReel && ig.instagramCollaborators) b.push("A trial reel cannot have collaborators"); }
           if (this.type !== "text" && this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
           if (this.type !== "text" && this.isOn("tiktok")) {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
@@ -437,6 +456,7 @@ function composeScript(): Html {
               var s = this.sel[p.platform];
               var post = { platform: p.platform, description: (s.override || "").trim() || undefined };
               if (p.platform === "youtube") Object.assign(post, this.yt.options());
+              if (p.platform === "instagram") Object.assign(post, this.igOptions(s));
               if (p.platform === "tiktok") Object.assign(post, this.tt.options(), { tiktokDisclosure: this.tt.disclosure, tiktokConsent: this.tt.consent, tiktokChannelId: this.tt.channelId });
               var fc = (s.firstComment || "").trim();
               if (this.canComment(p.platform) && this.licFirstComment && fc) post.firstComment = fc;
@@ -492,6 +512,7 @@ async function composePage(
     sequences,
     canFirstComment: features.has("first_comment"),
     canAutoStory: features.has("auto_story"),
+    canCollaborators: features.has("instagram_collaborators"),
   }).replace(/</g, "\\u003c");
   const typeOpts = CONTENT_TYPES.map(([v, label]) => v === "carousel" ? html`<option value="carousel" x-text="'Carousel (2–' + mediaLimit() + ' media)'">${label}</option>` : html`<option value="${v}">${label}</option>`);
   const brandOpts = Object.entries(data).map(([key, v]) => html`<option value="${key}">${v.name}</option>`);
@@ -693,6 +714,28 @@ async function composePage(
 
           <template x-if="sel.tiktok"><div x-effect="tt.photo = type === 'image' || type === 'carousel'; tt.document = type === 'document' || mediaDocument(mediaUrl.trim())">${tiktokPanel()}</div></template>
           <template x-if="sel.youtube">${youtubePanel()}</template>
+          <template x-if="sel.instagram">
+            <section class="panel instagram-panel" aria-label="Instagram publishing" x-show="isOn('instagram') &amp;&amp; !['story', 'text'].includes(type)">
+              <div class="panel-head"><h3>Instagram</h3></div>
+              <div class="compose-body">
+                <template x-if="licCollaborators">
+                  <fieldset class="ig-fields"><legend>Collaborators (up to 3)</legend>
+                    <template x-for="i in [0, 1, 2]" :key="i"><label class="fld"><span x-text="'Collaborator ' + (i + 1)"></span><input type="text" x-model="sel.instagram.collaborators[i]" list="ig-collaborator-ideas" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="username" /></label></template>
+                    <datalist id="ig-collaborator-ideas"><template x-for="name in collaboratorIdeas()" :key="name"><option :value="name"></option></template></datalist>
+                  </fieldset>
+                </template>
+                <template x-if="!licCollaborators">${lockChip("Collaborators")}</template>
+                <template x-for="(url, i) in allMedia()" :key="url + i">
+                  <template x-if="igAlt(url)"><label class="fld"><span x-text="'Alt text for image ' + (i + 1)"></span><textarea x-model="sel.instagram.alt[url]" rows="2" maxlength="1000"></textarea></label></template>
+                </template>
+                <template x-if="igReel()">
+                  <label class="fld"><span>Trial reel</span><select data-ps-raw x-model="sel.instagram.trialReel" aria-label="Trial reel">
+                    <option value="">Off</option><option value="manual">Share to followers manually in the Instagram app</option><option value="performance">Share automatically if it performs well</option>
+                  </select><small class="card-hint">Instagram requires a minimum number of followers for trial reels.</small></label>
+                </template>
+              </div>
+            </section>
+          </template>
 
           <div class="compose-pubbar" x-show="brand" x-cloak>
             <p class="notice notice-warn" role="status" x-show="scheduleNotice" x-text="scheduleNotice" x-cloak></p>
@@ -802,6 +845,7 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
         if (field === "publish.at" || issue.code === "too_big" || [MEDIA_URL_MSG, ADD_MEDIA_MSG, ARTICLE_URL_MSG, CHOOSE_CHANNEL_MSG, CAPTION_MSG, TEXT_MEDIA_MSG].includes(issue.message)) return true;
         if (issue.code === "custom" && issue.params?.fixable) return true;
         if (issue.code === "too_small") return field === "title" || field === "brand";
+        if (field.startsWith("posts.instagram")) return true;
         return issue.code === "invalid_value" && (field === "contentType" || field === "posts.platform");
       });
       const msg = fixable ? formErrorText({ error: { details: issues } }, "Check the form and try again.") : "Could not read the form — please try again.";

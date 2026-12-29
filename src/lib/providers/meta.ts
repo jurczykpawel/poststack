@@ -39,10 +39,13 @@ async function debugTokenAccessToken(): Promise<string> {
 
 export function classifyMetaError(
   status: number,
-  error?: { code?: number; message?: string },
+  error?: { code?: number; message?: string; error_subcode?: number; error_user_msg?: string },
   phase: PublishPhase = "commit_uncertain", // PSA36
   response?: Response,
 ) {
+  // Instagram refusals of a collaborator or a trial reel: its own sentence says what to change, and
+  // code 10 here is about the account's size, not a missing permission.
+  if (error?.error_user_msg && [2207018, 2207081].includes(error.error_subcode!)) return new PermanentError(`Instagram: ${error.error_user_msg}`);
   return classifyHttp(status, error?.message, phase, { provider: "meta", body: { error }, headers: response?.headers });
 }
 
@@ -177,6 +180,18 @@ async function pollFacebookVideo(id: string, token: string, uploadOnly = false):
   throw new TransientError("Meta video still processing after poll window", "pre_commit");
 }
 
+/** Container parameters for the saved Instagram options; empty without them. `index` = the file's position. */
+function igOptions(options: Record<string, unknown> | undefined, on: { post?: boolean; index?: number; reel?: boolean }): Record<string, string> {
+  const logins = options?.collaborators;
+  const alt = on.index === undefined ? undefined : (options?.altTexts as (string | null)[] | undefined)?.[on.index];
+  const trial = on.reel ? options?.trialReel : undefined;
+  return {
+    ...(on.post && Array.isArray(logins) && logins.length ? { collaborators: JSON.stringify(logins) } : {}),
+    ...(alt ? { alt_text: alt } : {}),
+    ...(trial ? { trial_params: JSON.stringify({ graduation_strategy: trial === "performance" ? "SS_PERFORMANCE" : "MANUAL" }) } : {}),
+  };
+}
+
 /** Children remain unpublished until the final call; Instagram containers expire automatically. */
 async function publishCarousel(args: Parameters<Provider["publish"]>[0], facebook: boolean): Promise<PublishHandle> {
   const { request, mediaUrls, mediaKinds, accountId, tokens } = args;
@@ -211,7 +226,7 @@ async function publishCarousel(args: Parameters<Provider["publish"]>[0], faceboo
     for (const [index, url] of mediaUrls.entries()) {
       const id = await create(`${accountId}/${facebook ? (mediaKinds[index] === "video" ? "videos" : "photos") : "media"}`, facebook
         ? { ...(mediaKinds[index] === "video" ? { file_url: url } : { url }), published: "false" }
-        : { is_carousel_item: "true", ...(mediaKinds[index] === "video" ? { media_type: "VIDEO", video_url: url } : { image_url: url }) }, "pre_commit");
+        : { is_carousel_item: "true", ...(mediaKinds[index] === "video" ? { media_type: "VIDEO", video_url: url } : { image_url: url, ...igOptions(request.options, { index }) }) }, "pre_commit");
       ids.push(id);
       if (facebook && mediaKinds[index] === "video") await pollFacebookVideo(id, token);
       if (!facebook) await pollContainerFinished(id, encodeURIComponent(token), base);
@@ -221,6 +236,7 @@ async function publishCarousel(args: Parameters<Provider["publish"]>[0], faceboo
         media_type: "CAROUSEL", children: ids.join(","),
         ...(request.caption ? { caption: request.caption } : {}),
         ...(typeof request.options?.aiDisclosed === "boolean" ? { is_ai_generated: String(request.options.aiDisclosed) } : {}),
+        ...igOptions(request.options, { post: true }),
       }, "pre_commit");
       await pollContainerFinished(parent, encodeURIComponent(token), base);
     }
@@ -497,6 +513,7 @@ export const metaProvider: Provider = {
         ...(isReel && coverUrl ? { cover_url: coverUrl } : {}),
         ...(isReel && !coverUrl && thumbOffset !== undefined ? { thumb_offset: String(thumbOffset) } : {}),
         ...(aiDisclosed !== undefined ? { is_ai_generated: String(aiDisclosed) } : {}),
+        ...igOptions(request.options, { post: true, reel: isReel, index: isReel ? undefined : 0 }),
         access_token: igRawToken,
       });
       const create = await fetch(`${igBase}/${accountId}/media`, { method: "POST", body: createBody });

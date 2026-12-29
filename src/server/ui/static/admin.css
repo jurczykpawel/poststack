@@ -947,6 +947,7 @@ select.ps-native-hidden { display: none !important; }
   transition: border-color 0.12s, box-shadow 0.12s; }
 .fld input:focus, .fld textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .fld textarea { resize: vertical; }
+.ig-fields { display: flex; flex-direction: column; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .fld-row { display: flex; gap: 12px; align-items: flex-end; }
 .fld-row .fld { flex: 0 0 auto; }
 .fld-row .fld.grow { flex: 1 1 100%; min-width: 0; }
