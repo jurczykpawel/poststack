@@ -61,6 +61,17 @@ const req = (path = "", init?: RequestInit) =>
 const ctx = { params: Promise.resolve({ conversationId: CONV }) };
 
 describe("conversations handlers (real Postgres)", () => {
+  it("shows a comment thread at the time the comment was sent, not processed", async () => {
+    if (!TEST_DB) return;
+    const sent = Math.floor(Date.now() / 1000) - 3600;
+    const { processIncomingComment } = await import("@/lib/workers/incoming-comment-worker");
+    await processIncomingComment({ platform: "facebook", pageId: "PG-CV", commentId: "cmt-api", postId: "p-api", senderId: "PSID-CV", senderName: "Jane", text: "late", timestamp: sent }, { logger: { info() {} } } as never);
+    const { data } = await (await list.GET(req())).json();
+    const thread = data.find((x: { id: string }) => x.id !== CONV);
+    expect(thread.last_message_at).toBe(new Date(sent * 1000).toISOString());
+    expect(data.map((x: { id: string }) => x.id)).toEqual([CONV, thread.id]);
+  });
+
   it("lists conversations with nested channel + contact", async () => {
     if (!TEST_DB) return;
     const { data } = await (await list.GET(req())).json();
