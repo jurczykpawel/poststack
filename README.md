@@ -50,7 +50,7 @@
 | Channel | What you can publish |
 |---|---|
 | Facebook | text, image, video, carousel, reel, [Story](docs/STORIES.md) |
-| Instagram | image, video, carousel, reel, [Story](docs/STORIES.md); alt text, trial reels, collaborators (PRO) |
+| Instagram | image, video, carousel, reel, [Story](docs/STORIES.md); alt text, trial reels, collaborators (PRO; an invitation to an account connected with Facebook in the same workspace is accepted automatically) |
 | YouTube (PRO) | video, Short |
 | [TikTok](#tiktok-publishing) (PRO) | video, photos |
 | X (PRO) | text, 1-4 images, video |
