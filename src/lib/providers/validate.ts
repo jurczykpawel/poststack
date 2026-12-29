@@ -1,6 +1,7 @@
 import { FACEBOOK_VIDEO_CAROUSEL_HINT, type VideoCarouselChannel } from "@/lib/platforms/facebook-video-carousel";
 import type { FormatCapability, Provider, PublishRequest } from "./types";
 import type { MediaKind } from "@/lib/media/kinds";
+import { textLength } from "@/lib/text-length";
 
 export type ValidateResult = { ok: true } | { ok: false; errors: string[] };
 
@@ -18,9 +19,6 @@ export const photoMaxMessage = (max: number) => `A post can have up to ${max} ph
 export const photosOnlyMessage = (max: number) => `Several files in one post must all be photos (up to ${max}).`;
 export const photoListError = (max: number, kinds: string[]) =>
   kinds.includes("video") ? photosOnlyMessage(max) : kinds.length > max ? photoMaxMessage(max) : undefined;
-
-/** Discord counts Unicode code points; other platforms are counted in UTF-16 units. */
-export const textLength = (platform: string, text: string) => platform === "discord" ? Array.from(text).length : text.length;
 
 export function validate(provider: Provider, request: PublishRequest, context?: { platform?: string; channel?: VideoCarouselChannel; mediaKinds?: string[] }): ValidateResult {
   const cap = provider.capabilities(context?.platform, context?.channel).find((c) => c.format === request.format);

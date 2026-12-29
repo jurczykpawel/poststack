@@ -222,6 +222,9 @@ describe("queue section", () => {
     }
     expect(await statusOf(id)).toBe("unknown");
     expect(await jobs(id)).toBe(0);
+    await db.update(deliveries).set({ last_error: "the reason now" }).where(eq(deliveries.id, id));
+    const detail = await app.request(`/queue/${id}/retry`, { method: "POST", headers: { ...htmx(), "HX-Target": "post-detail-head" }, body: "" });
+    expect(await detail.text()).toMatch(/id="post-detail-error" hx-swap-oob="true"[\s\S]*the reason now/);
     expect((await retry(id, "unknown", 1)).status).toBe(200);
     expect(await jobs(id)).toBe(1);
   });

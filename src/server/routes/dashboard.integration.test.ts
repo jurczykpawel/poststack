@@ -577,6 +577,16 @@ describe("channel detail page", () => {
     expect(body).toContain("Posts published");
     expect(body).not.toContain("Channel stats (posts &amp; messages) are a PRO feature");
   });
+
+  it("shows neither an inbox link nor conversation counters for a publish-only channel", async () => {
+    if (!TEST_DB) return;
+    const [row] = await db.insert(s.channels).values({ workspace_id: WS, platform: "discord", platform_id: "discord-no-inbox", token_encrypted: "x", webhook_secret: "x", status: "active", connection_mode: "manual_token" }).returning({ id: s.channels.id });
+    const body = await (await app.request(`/channels/${row!.id}`, { headers: { cookie } })).text();
+    await db.delete(s.channels).where(eq(s.channels.id, row!.id));
+    expect(body).toContain("Posts published");
+    expect(body).not.toContain("View inbox");
+    for (const label of ["Conversations", "Messages", "Comments"]) expect(body).not.toContain(`<div class="kpi-l">${label}</div>`);
+  });
 });
 
 describe("dashboard events feed", () => {

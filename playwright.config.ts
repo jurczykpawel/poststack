@@ -23,6 +23,8 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   timeout: 30_000,
+  // A CI runner can stall for several seconds (#351); locally the default limit stays.
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL: E2E_BASE_URL,

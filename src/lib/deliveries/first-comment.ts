@@ -9,6 +9,7 @@ import { PermanentError, RateLimitedError, TransientError } from "@/lib/provider
 import { toTokenSet } from "@/lib/providers/token-codec";
 import { grantedScopes } from "@/lib/channels/capabilities";
 import { ApiError } from "@/lib/api/response";
+import { textLength } from "@/lib/text-length";
 
 /** Loaded on use: the delivery service imports this file, and the license reads the env on load. */
 const licensed = async () => (await import("@/lib/license/gate")).hasFeature("first_comment");
@@ -55,7 +56,7 @@ export function firstCommenter(platform: string): FirstCommenter | undefined {
 
 export function firstCommentTooLong(platform: string, text: string): string | undefined {
   const limit = firstCommenter(platform)?.limit;
-  const over = limit ? text.trim().length - limit.max : 0;
+  const over = limit ? textLength(platform, text.trim()) - limit.max : 0;
   if (over <= 0) return undefined;
   return `First comment is too long for ${limit!.label}: shorten it by ${over} character${over === 1 ? "" : "s"} (limit ${limit!.max}).`;
 }

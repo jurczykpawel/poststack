@@ -9,6 +9,24 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- X posts and first comments count toward the 280 limit the way X counts them: every link is 23 characters and an emoji is 2. On Threads an emoji counts as its UTF-8 bytes. Compose, the saved first comment of a channel and the API share the same count.
+- A post whose file cannot be sent to the platform is marked as failed, with the reason and the usual alert, after at least 10 attempts and 24 hours past its planned time. Before, it was retried without an end. Retry starts a new series.
+
+### Fixed
+- An open dashboard page no longer refreshes with the content of an account signed in later in another tab.
+- The “More actions” menu of the lower rows in a short Queue list is no longer cut off, so “Cancel post” can be reached.
+- The inbox list no longer misses a refresh that arrives right after the list was redrawn, for example after you send a reply.
+- A post that takes long to send is no longer shown as unconfirmed while it is still being sent.
+- A dropped connection while a video is uploading to LinkedIn is now retried automatically instead of leaving the post unconfirmed.
+- A Threads post refused at the last step, for example by a rate limit, is published once the limit passes instead of staying in progress. New Threads posts have a link to the live post.
+- Compose checks the size of a file before uploading it and stops an upload that makes no progress for 30 seconds, with a message that names the likely reason.
+- The inbox shows the latest comment of a thread in its preview instead of the first one.
+- Channels that only publish, such as Discord, no longer show the inbox link and conversation counters.
+- Compose says that TikTok takes no documents instead of showing an empty player.
+- Compose suggests a first comment that fits the channel, shows Automations only when a selected channel has them, and names the page and size limit of a PDF post.
+- “Last error” on a post updates together with its status after an action, and a post that needs attention shows “Open to fix” on the content page.
+
 ## [0.31.0] - 2026-12-28
 
 ### Added

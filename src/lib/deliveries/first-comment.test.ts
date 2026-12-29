@@ -54,6 +54,13 @@ describe("firstCommentEligibility", () => {
     expect(firstCommentTooLong("twitter", "a".repeat(283))).toBe("First comment is too long for X (Twitter): shorten it by 3 characters (limit 280).");
     expect(firstCommentTooLong("instagram", "a".repeat(5000))).toBeUndefined();
   });
+  it("counts a link and emoji the way the platform does", () => {
+    const link = `https://example.com/${"a".repeat(300)}`;
+    expect(firstCommentTooLong("twitter", `${"a".repeat(256)} ${link}`)).toBeUndefined();
+    expect(firstCommentTooLong("twitter", `${"a".repeat(257)} ${link}`)).toContain("shorten it by 1 character ");
+    expect(firstCommentTooLong("threads", "🎉".repeat(125))).toBeUndefined();
+    expect(firstCommentTooLong("threads", "🎉".repeat(126))).toContain("shorten it by 4 characters");
+  });
   it("takes 500 characters on Threads", () => {
     expect(firstCommentTooLong("threads", "a".repeat(500))).toBeUndefined();
     expect(firstCommentTooLong("threads", "a".repeat(501))).toBe("First comment is too long for Threads: shorten it by 1 character (limit 500).");

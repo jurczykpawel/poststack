@@ -163,7 +163,7 @@ export async function processIncomingComment(
       workspaceId: channel.workspace_id, channelId: channel.id, platform: channel.platform,
       conversationId, contactId, createdAt: logged.created_at,
     }, postId ?? null);
-    await updateConversation(tx, channel.workspace_id, conversationId, { last_message_at: new Date(), status: "open" });
+    await updateConversation(tx, channel.workspace_id, conversationId, { last_message_at: new Date(), last_message_preview: truncateCodePoints(commentText, 255), status: "open" });
     await tx.update(contacts)
       .set({ last_interaction_at: new Date() })
       .where(eq(contacts.id, contactId));

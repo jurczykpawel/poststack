@@ -1,4 +1,4 @@
-import { textLength } from "./validate";
+import { textLength } from "@/lib/text-length";
 import type { ConnectedAccount } from "@/lib/platforms/base";
 import { safeFetch } from "@/lib/media/ssrf";
 import { readProviderBody } from "./download";

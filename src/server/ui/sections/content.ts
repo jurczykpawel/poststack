@@ -80,6 +80,7 @@ function libCard(
       ${platformStrip(posts)}
       <span class="lib-when">${relTime(c.updated_at)}</span>
     </div>
+    ${status === "needs_attention" ? html`<span class="btn btn-sm">Open to fix</span>` : ""}
   </a>`;
 }
 

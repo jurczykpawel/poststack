@@ -1,4 +1,5 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { truncateSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
 import { setPro } from "./helpers";
@@ -35,6 +36,9 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Schedule", exact: true }).click();
     await page.locator('input[type="datetime-local"]').fill("2030-01-15T14:30");
     await expect(page.locator("#compose-blockers")).toContainText("A PDF works only on LinkedIn. Turn off");
+    const tiktok = page.getByRole("region", { name: "TikTok publishing" });
+    await expect(tiktok.getByText("TikTok does not take documents.")).toBeVisible();
+    await expect(tiktok.locator("video")).toBeHidden();
     await shot("compose-blocked");
     for (const other of ["Instagram", "Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: other }).click();
     await expect(page.locator("#compose-blockers")).toBeHidden();
@@ -54,3 +58,52 @@ for (const width of [1440, 390]) {
     expect(errors).toEqual([]);
   });
 }
+
+const openCompose = async (page: Page) => {
+  await setPro(page.request);
+  await page.goto("/compose");
+  await page.getByRole("button", { name: "Brand", exact: true }).click();
+  await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+  await page.getByRole("button", { name: "Add media", exact: true }).click();
+};
+const png = { name: "a.png", mimeType: "image/png", buffer: Buffer.alloc(3 * 1024 * 1024) };
+
+test("a PDF over the limit is refused before the upload starts", async ({ page }, testInfo) => {
+  let uploads = 0;
+  await page.route("**/api/v1/media?*", (route) => { uploads++; return route.abort(); });
+  await openCompose(page);
+  const big = testInfo.outputPath("big.pdf");
+  writeFileSync(big, PDF);
+  truncateSync(big, 101 * 1024 * 1024);
+  await page.getByLabel("Upload media").setInputFiles(big);
+  await expect(page.getByText("A PDF can be up to 100 MB. This one has 101 MB.")).toBeVisible();
+  await expect(page.locator("#compose-blockers")).not.toContainText("Wait for the media upload");
+  expect(uploads).toBe(0);
+});
+
+test("an upload a proxy refuses or lets hang ends with a message", async ({ page }) => {
+  await page.clock.install();
+  await openCompose(page);
+  const field = page.getByLabel("Upload media");
+  const message = page.getByText("The upload was stopped before it reached PostStack (3 MB).");
+  await page.route("**/api/v1/media?*", (route) => route.fulfill({ status: 413, contentType: "text/html", body: "<h1>413</h1>" }));
+  await field.setInputFiles(png);
+  await expect(message).toBeVisible();
+  await page.unroute("**/api/v1/media?*");
+  await page.route("**/api/v1/media?*", () => {});
+  await field.setInputFiles(png);
+  await expect(page.locator("#compose-blockers")).toContainText("Wait for the media upload to finish");
+  await expect(message).toBeHidden();
+  await page.clock.fastForward(31_000);
+  await expect(message).toBeVisible();
+  await expect(page.locator("#compose-blockers")).not.toContainText("Wait for the media upload");
+});
+
+test("Automations are shown only for channels that have them", async ({ page }) => {
+  await openCompose(page);
+  const heading = page.getByRole("heading", { name: "Automations" });
+  await expect(heading).toBeVisible();
+  for (const other of ["Instagram", "Facebook", "TikTok"]) await page.locator(".target").filter({ hasText: other }).click();
+  await expect(page.locator(".target").filter({ hasText: "LinkedIn" })).toBeVisible();
+  await expect(heading).toBeHidden();
+});

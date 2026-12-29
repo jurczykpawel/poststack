@@ -562,6 +562,20 @@ describe("incoming-comment worker", () => {
 
   // a comment on a fresh conversation is unread work for the operator; the inbox badge
   // must reflect it. A redelivery of the same comment must not double-count.
+  it("shows the latest comment of a thread in the preview, not a redelivered older one", async () => {
+    if (!TEST_DB) return;
+    const job = (id: string, text: string) => ({ platform: "facebook" as const, pageId: PAGE, commentId: id, postId: "post-prev", senderId: "PREV-U", senderName: "Prev", text, timestamp: ts() });
+    const preview = async () => {
+      const cc = (await db.query.contactChannels.findFirst({ where: eq(s.contactChannels.platform_sender_id, "PREV-U") }))!;
+      return (await db.query.conversations.findFirst({ where: and(eq(s.conversations.contact_id, cc.contact_id), eq(s.conversations.thread_ref, "post-prev")) }))?.last_message_preview;
+    };
+    await w.processIncomingComment(job("cmt-prev-1", "first comment"), helpers);
+    await w.processIncomingComment(job("cmt-prev-2", "second comment"), helpers);
+    expect(await preview()).toBe("second comment");
+    await w.processIncomingComment(job("cmt-prev-1", "first comment"), helpers);
+    expect(await preview()).toBe("second comment");
+  });
+
   it("increments unread_count for a new comment, not on redelivery", async () => {
     if (!TEST_DB) return;
     const job = { platform: "facebook", pageId: PAGE, commentId: "cmt-unread", postId: "p1", senderId: "UNREAD-COMMENTER", senderName: "U", text: "hello", timestamp: ts() };

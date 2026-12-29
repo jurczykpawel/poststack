@@ -149,3 +149,60 @@ it("does not publish when another poll has claimed finalization", async () => {
   await expect(provider.publishStatus!(tokens, handle, async () => { throw new Error("checkpoint changed"); })).rejects.toThrow("checkpoint changed");
   expect(fetcher.mock.calls.every(([, init]) => !init?.method)).toBe(true);
 });
+
+describe("Threads final publish step", () => {
+  async function refusedPublish(answer: Response) {
+    fixture(); const handle = await start(); await poll(handle);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? answer.clone() : Response.json({ status: "FINISHED" })));
+    return { handle, error: await poll(handle).catch((err: unknown) => err) };
+  }
+  const publishes = (fetcher: ReturnType<typeof fixture>) => fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish"));
+
+  it("runs again after a rate limit, once the wait has passed", async () => {
+    const { handle, error } = await refusedPublish(Response.json({ error: { code: 4, message: "limit" } }, { status: 429, headers: { "retry-after": "120" } }));
+    expect(error).toMatchObject({ kind: "rate_limited", retryAfterSeconds: 120 });
+    const retry = fixture();
+    expect(await poll(handle)).toMatchObject({ state: "published", postId: "987" });
+    expect(publishes(retry)).toHaveLength(1);
+  });
+  it("runs again after the account was reconnected", async () => {
+    const { handle, error } = await refusedPublish(Response.json({ error: { code: 190, message: "expired" } }, { status: 400 }));
+    expect(error).toBeInstanceOf(TokenInvalidError);
+    fixture();
+    expect(await poll(handle)).toMatchObject({ state: "published" });
+  });
+  it("does not run again after a server error, even one that names a wait", async () => {
+    const { handle } = await refusedPublish(new Response("", { status: 503, headers: { "retry-after": "120" } }));
+    const retry = fixture();
+    expect(await poll(handle)).toMatchObject({ state: "accepted" });
+    expect(publishes(retry)).toHaveLength(0);
+  });
+});
+
+describe("Threads post link", () => {
+  // Shape measured on a live account 2026-12: reading the post by id answered 403, the account's list worked.
+  async function publishWith(list: () => Response) {
+    const handle = await start();
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("me/threads?")) return list();
+      if (String(url).includes("threads_publish")) return Response.json({ id: "987" });
+      return Response.json(init?.method === "POST" ? { id: "1" } : { status: "FINISHED" });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await poll(handle);
+    return { result: await poll(handle), fetcher };
+  }
+  it("returns the permalink of the new post", async () => {
+    const { result } = await publishWith(() => Response.json({ data: [{ id: "986", permalink: "https://www.threads.com/@a/post/old" }, { id: "987", permalink: "https://www.threads.com/@a/post/new" }] }));
+    expect(result).toMatchObject({ state: "published", postId: "987", url: "https://www.threads.com/@a/post/new" });
+  });
+  it.each([
+    ["a refusal", () => Response.json({ error: { code: 10 } }, { status: 403 })],
+    ["a lost connection", () => { throw new Error("socket"); }],
+  ])("stays published without a link after %s", async (_name, list) => {
+    const { result, fetcher } = await publishWith(list);
+    expect(result).toMatchObject({ state: "published", postId: "987" });
+    expect(result).not.toHaveProperty("url", expect.any(String));
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish"))).toHaveLength(1);
+  });
+});

@@ -191,6 +191,17 @@ type ThreadsPublish = {
   stage: "ready" | "creating" | "publishing" | "published";
 };
 
+/** Link of a just published post. The list is read because a read by id is refused (403) for some accounts. */
+async function permalink(tokens: TokenSet, postId: string): Promise<string | undefined> {
+  try {
+    const { json } = await threadsRequest(tokens, "me/threads?fields=id,permalink");
+    const { data } = json as { data?: { id?: unknown; permalink?: string }[] };
+    return data?.find((post) => asString(post.id) === postId)?.permalink;
+  } catch {
+    return undefined;
+  }
+}
+
 async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?: (handle: string) => Promise<void>): Promise<PublishStatus> {
   const state = JSON.parse(handle.providerHandle) as ThreadsPublish;
   const checkpoint = async () => {
@@ -205,6 +216,11 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
     if (!answer.ok) throw answer.failure();
     return answer.json;
   };
+  // Back to `ready`, so the next poll may run the step again.
+  const release = async () => {
+    state.stage = "ready";
+    await checkpoint().catch(() => {});
+  };
   const create = async (body: Record<string, string>) => {
     state.stage = "creating";
     await checkpoint();
@@ -213,10 +229,7 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
       json = await call(`${encodeURIComponent(state.accountId)}/threads`, body);
     } catch (err) {
       // An answered 4xx proves no container was made; only a timeout/network/5xx leaves it uncertain.
-      if (err instanceof ProviderError && !(err instanceof TransientError)) {
-        state.stage = "ready";
-        await checkpoint().catch(() => {});
-      }
+      if (err instanceof ProviderError && !(err instanceof TransientError)) await release();
       throw err;
     }
     const id = asString(json.id);
@@ -247,12 +260,17 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
     if (current !== "FINISHED" || state.stage === "publishing") return { state: "accepted" };
     state.stage = "publishing";
     await checkpoint();
-    const json = await call(`${encodeURIComponent(state.accountId)}/threads_publish`, { creation_id: state.container });
-    state.postId = asString(json.id) || undefined;
+    const answer = await threadsRequest(tokens, `${encodeURIComponent(state.accountId)}/threads_publish`, { creation_id: state.container });
+    if (!answer.ok) {
+      // Only a 4xx proves nothing was published; a 503 with Retry-After does not.
+      if (answer.res.status >= 400 && answer.res.status < 500) await release();
+      throw answer.failure();
+    }
+    state.postId = asString(answer.json.id) || undefined;
     if (!state.postId) return { state: "accepted" };
     state.stage = "published";
     await checkpoint();
-    return published();
+    return { ...published(), url: await permalink(tokens, state.postId) };
   } catch (err) {
     if (err instanceof PermanentError) return { state: "failed", error: err.message };
     throw err;

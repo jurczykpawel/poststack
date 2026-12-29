@@ -500,6 +500,8 @@ test("removed channel keeps a stale reply copyable and hides generation", async 
     await expect(thread.getByPlaceholder("Reply unavailable")).toBeDisabled();
     expect(errors).toEqual([]);
   } finally {
+    // Other specs take any Facebook channel of the shared workspace (#358).
+    await client.query("DELETE FROM channels WHERE platform='facebook' AND deleted_at IS NOT NULL");
     await client.end();
   }
 });

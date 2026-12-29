@@ -855,6 +855,11 @@ describe("publishPost with a PDF document", () => {
   });
 });
 
+it("two PDFs without a content type are refused for their number", async () => {
+  const { documentProblem } = await import("@/lib/media/kinds");
+  expect(documentProblem("linkedin", "carousel", ["document", "document"])).toBe("A document post takes exactly one PDF.");
+});
+
 describe("publishPost: the cover must be a picture", () => {
   const cover = async (kind: string, url: string) => db.insert(schema.media)
     .values({ workspace_id: WS, checksum: `c${Math.random()}`, storage_key: "k", url, kind });

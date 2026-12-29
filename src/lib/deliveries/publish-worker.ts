@@ -174,6 +174,10 @@ export async function stuckSendingSweep(): Promise<number> {
 
 const RATE_LIMIT_DEFER_BASE_MS = 5_000;
 
+// A post that cannot be sent is given up only after both: the attempts and the time past its schedule.
+const GIVE_UP_ATTEMPTS = 10;
+const GIVE_UP_AFTER_MS = 24 * 60 * 60_000;
+
 /** Re-enqueue with jittered backoff instead of rethrowing (avoids a synchronized retry storm). PSA14. */
 async function deferPublish(postId: string, attempts: number, retryAfterSec?: number, notBefore?: Date): Promise<void> {
   const base = RATE_LIMIT_DEFER_BASE_MS;
@@ -289,6 +293,12 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
     return;
   }
   const encryptedSession = (post.payload as Record<string, unknown>)._youtubeUploadSession;
+  // A fresh claim with no recorded end is a send still running: look again once the claim expires.
+  const claimExpires = (post.attempt_started_at?.getTime() ?? 0) + STUCK_SENDING_MINUTES * 60_000;
+  if (post.status === "sending" && post.last_error === null && typeof encryptedSession !== "string" && claimExpires > Date.now()) {
+    await addJobTx(db, "publish", { postId }, { runAt: new Date(claimExpires), jobKey: `publish:${postId}` });
+    return;
+  }
   function channelUnavailable(blocked?: { id: string; platform: string; status: string }) {
     if ((post.status === "sending" || post.status === "processing") && typeof encryptedSession !== "string") {
       return markUnknown(postId, ws, "The channel is unavailable. Check the platform to see whether this post was published.", post.status);
@@ -419,7 +429,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   // Atomically claim: scheduled -> sending (committed BEFORE the external call).
   const claimed = await db
     .update(deliveries)
-    .set({ status: "sending", attempt_started_at: new Date(), attempts: post.attempts + 1, updated_at: new Date() })
+    .set({ status: "sending", attempt_started_at: new Date(), attempts: post.attempts + 1, last_error: null, updated_at: new Date() })
     .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, uploadSession && ["sending", "processing"].includes(post.status) ? post.status : "scheduled"), lte(deliveries.scheduled_at, dueAt)))
     .returning({ id: deliveries.id, payload: deliveries.payload, tiktok_confirmation: deliveries.tiktok_confirmation });
   if (claimed.length === 0) return; // lost the race / not schedulable (PSA14: consumed no token)
@@ -548,6 +558,11 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
     // PSA36: a pre_commit transient/rate-limited failure provably happened before any irreversible
     // platform mutation — safe to reset to `scheduled` and fully re-run (honoring retry-after).
     if ((err instanceof TransientError || err instanceof RateLimitedError) && err.phase === "pre_commit") {
+      const tries = post.attempts + 1 - ((post.payload as { _retriedAtAttempt?: number })._retriedAtAttempt ?? 0);
+      if (tries >= GIVE_UP_ATTEMPTS && Date.now() - post.scheduled_at.getTime() >= GIVE_UP_AFTER_MS) {
+        await failDelivery(postId, ws, err.message.replace(RETRY_PROMISE, ""), attemptStatus);
+        return;
+      }
       if (!await setStatus(postId, ws, "scheduled", { last_error: err.message }, attemptStatus)) return;
       await deferPublish(postId, post.attempts, err instanceof RateLimitedError ? err.retryAfterSeconds : undefined);
       return;

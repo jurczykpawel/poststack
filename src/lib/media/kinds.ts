@@ -14,6 +14,7 @@ export function documentProblem(platform: string, format: string, kinds: string[
   const pdf = kinds.includes("document");
   if (!pdf && format !== "document") return;
   if (platform !== "linkedin") return `${DOCUMENT_LINKEDIN_ONLY} Turn off the other platforms or remove the PDF.`;
+  if (kinds.length > 1) return DOCUMENT_ONE_FILE;
   if (format !== "document") return 'This is a PDF. Set contentType to "document".';
   if (kinds.some((kind) => kind && kind !== "document")) return "A document post takes one PDF file.";
 }
