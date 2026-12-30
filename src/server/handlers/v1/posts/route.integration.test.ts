@@ -797,10 +797,10 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
 
   const failedNow = (id: string) => db.update(s.deliveries).set({ status: "failed" }).where(eq(s.deliveries.id, id));
 
-  it("a photo sent as a Story stays a Story when the same file comes with the new text", async () => {
-    const mediaUrls = ["https://cdn.example/story.jpg"];
+  it.each(["mediaUrls", "mediaUrl"])("a photo sent as a Story from %s stays a Story when the same file comes with the new text", async (field) => {
+    const mediaUrls = [`https://cdn.example/${field}.jpg`];
     await db.insert(s.media).values({ workspace_id: WS, checksum: `i${Math.random()}`, storage_key: "i", url: mediaUrls[0]!, kind: "image" });
-    const f = await queued("instagram", { mediaUrls }, "story");
+    const f = await queued("instagram", field === "mediaUrl" ? { mediaUrl: mediaUrls[0] } : { mediaUrls }, "story");
     await failedNow(f.id);
     expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls })).status).toBe(200);
     expect(await row(f.id)).toMatchObject({ format: "story", payload: { format: "story", caption: "new text" } });
@@ -820,9 +820,27 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
     const before = await row(f.id);
     const res = await call("PATCH", `/posts/${f.postId}`, { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
     expect(res.status).toBe(409);
-    expect((await res.json()).error.message).toContain("publish it again");
+    expect((await res.json()).error.message).toContain("tiktokConsent");
     expect(await row(f.id)).toEqual(before);
     expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text" })).status).toBe(200);
+    expect(await caption(f.id)).toBe("new text");
+  });
+
+  it("a refused TikTok Direct Post keeps the video and the AI label the creator agreed to", async () => {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox", aiDisclosure: "ai_generated" });
+    await db.update(s.posts).set({ tiktok_publish_mode: "direct", tiktok_privacy_level: "PUBLIC_TO_EVERYONE" }).where(eq(s.posts.id, f.postId));
+    await failedNow(f.id);
+    const before = await row(f.id);
+    for (const change of [{ mediaUrls: ["https://cdn.example/other.mp4"] }, { aiDisclosure: null }]) {
+      expect((await call("PATCH", `/posts/${f.postId}`, change)).status).toBe(409);
+    }
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls: [videoUrl], aiDisclosure: "ai_generated" })).status).toBe(200);
+  });
+
+  it("YouTube translations saved on a post for another platform do not block its text", async () => {
+    const f = await queued("facebook", { youtubeLocalizations: { pl: { title: "Tytuł", description: "Opis" } } });
+    await edits.api(f, "new text");
     expect(await caption(f.id)).toBe("new text");
   });
 

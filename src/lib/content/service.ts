@@ -257,13 +257,19 @@ export async function getPost(id: string, workspaceId: string): Promise<PostRow 
 
 const NOT_PENDING = "Delivery is already publishing or finished; only scheduled, held or failed deliveries can be edited";
 export const UPLOAD_STARTED = "The upload to YouTube has already started, so this post cannot be changed. Check your YouTube channel. If the video is not there, cancel the post in Queue and publish it again.";
-const TIKTOK_CONSENT = "These TikTok settings need the creator's consent. Cancel the post in Queue and publish it again to change them.";
+const TIKTOK_CONSENT = "A TikTok Direct Post needs the creator's consent to a new file or new settings. Cancel the delivery, change the post and publish it again with tiktokConsent.";
 const STORY_PUBLISHED = "Part of this Story is already published, so its files cannot be changed.";
 
 function assertContentEditable(delivery: DeliveryRow | undefined): asserts delivery is DeliveryRow {
   if (!delivery || !EDITABLE_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
   // The video may already exist on YouTube; a new upload could create a second one.
   if ((delivery.payload as Record<string, unknown>)._youtubeUploadSession) throw new ApiError("conflict", UPLOAD_STARTED, 409);
+}
+
+/** The files a post publishes, whichever of its fields holds them. */
+function postFiles(post: PostRow): string {
+  const urls = Array.isArray(post.media_urls) ? post.media_urls as unknown[] : [];
+  return JSON.stringify([post.video_url || post.media_url || urls[0], urls.length > 1 ? urls : []]);
 }
 
 /** A failed delivery keeps the time it failed. */
@@ -291,11 +297,11 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number };
     const { _storyClipHandles, _retriedAtAttempt } = previous;
     const publishedClips = !!_storyClipHandles?.length;
-    const newFiles = (["media_url", "video_url", "media_urls"] as const).some((key) => JSON.stringify(updated[key]) !== JSON.stringify(existing[key]));
+    const newFiles = postFiles(updated) !== postFiles(existing);
     if (publishedClips && newFiles) throw new ApiError("conflict", STORY_PUBLISHED, 409);
-    // Consent to a Direct Post covers its settings, and only publishing asks for it.
+    // Consent to a Direct Post covers its file and settings, and only publishing asks for it.
     if (delivery.status === "failed" && updated.platform === "tiktok" && updated.tiktok_publish_mode === "direct"
-      && JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing))) {
+      && (newFiles || updated.ai_disclosure !== existing.ai_disclosure || JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing)))) {
       throw new ApiError("conflict", TIKTOK_CONSENT, 409);
     }
     const mediaChanged = !publishedClips && ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
@@ -304,7 +310,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
     const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, newFiles ? undefined : delivery.format);
     if (!mediaChanged) request.media = previous.media;
-    if (request.options?.localizations && !request.options.defaultLanguage) throw new ApiError("invalid_request", "YouTube translations need a default language", 422);
+    if (updated.platform === "youtube" && request.options?.localizations && !request.options.defaultLanguage) throw new ApiError("invalid_request", "YouTube translations need a default language", 422);
     // What a post can choose comes from the post alone, so a cleared option must not survive.
     const kept = { ...previous.options };
     for (const name of POST_OPTIONS) delete kept[name];
