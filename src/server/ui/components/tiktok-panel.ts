@@ -1,6 +1,11 @@
 import { html } from "hono/html";
 import { assetUrl } from "../assets";
 
+// The wording TikTok requires, shared with the Content card.
+export const TIKTOK_CONFIRM_LABEL = "I confirm this TikTok submission with these settings.";
+export const TIKTOK_AGREEMENT = html`By submitting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.`;
+export const TIKTOK_BRANDED_AGREEMENT = html`You also agree to the <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>.`;
+
 export function tiktokPanelScript() {
   return html`<script src="${assetUrl("tiktok-panel.js")}"></script>`;
 }
@@ -58,10 +63,10 @@ export function tiktokPanel() {
       <p>Processing may take a few minutes. Check the post's delivery status after submission.</p>
       <div x-show="publishMode !== 'draft'">
         <p x-show="publishMode === 'schedule'" x-text="tiktokScheduleText()" role="status"></p>
-        <p>By submitting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.
-          <span x-show="tt.mode === 'direct' &amp;&amp; tt.disclosure &amp;&amp; tt.brandedContent">You also agree to the <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>.</span>
+        <p>${TIKTOK_AGREEMENT}
+          <span x-show="tt.mode === 'direct' &amp;&amp; tt.disclosure &amp;&amp; tt.brandedContent">${TIKTOK_BRANDED_AGREEMENT}</span>
         </p>
-        <label class="compose-toggle"><input type="checkbox" :checked="tt.consent" @change="tt.confirm(tiktokConsentKey(), $el.checked)" /><span>I confirm this TikTok submission with these settings.</span></label>
+        <label class="compose-toggle"><input type="checkbox" :checked="tt.consent" @change="tt.confirm(tiktokConsentKey(), $el.checked)" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
       </div>
     </div>
   </section>`;

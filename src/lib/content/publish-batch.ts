@@ -3,9 +3,14 @@ import { db } from "@/lib/db";
 import { posts, content as contentTable } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
-import { publishPost, type PublishPostDeps } from "./publish";
+import type { AuditActor } from "@/lib/audit";
+import { publishPost, TIKTOK_CONSENT_REQUIRED, type PublishPostDeps } from "./publish";
 
 export const ARTICLE_URL_NEEDED = "Add the article URL before publishing";
+export const TIKTOK_TICK_CONSENT = "Tick the TikTok confirmation on this post, then try again.";
+
+/** A person publishing from the dashboard: who it is and what they confirmed, as `postId:channelId:updatedAt`. */
+export interface BatchConsent { actor: AuditActor; confirmed: string[] }
 
 export type ResolveResult = { channelId: string; label: string } | { reason: string };
 
@@ -40,6 +45,7 @@ export async function publishPosts(
   when: "now" | string,
   workspaceId: string,
   deps?: PublishPostDeps,
+  consent?: BatchConsent,
 ): Promise<PostPublishResult[]> {
   const out: PostPublishResult[] = [];
   for (const postId of postIds) {
@@ -48,13 +54,15 @@ export async function publishPosts(
       out.push({ postId, ok: false, reason: target.reason });
       continue;
     }
+    const seen = consent?.confirmed.find((value) => value.startsWith(`${postId}:`))?.slice(postId.length + 1);
+    const input = { postId, channelId: target.channelId, when,
+      ...(consent ? { actor: consent.actor, tiktokConsent: seen !== undefined, consentSeen: seen } : {}) };
     try {
-      const { delivery } = deps
-        ? await publishPost({ postId, channelId: target.channelId, when }, workspaceId, deps)
-        : await publishPost({ postId, channelId: target.channelId, when }, workspaceId);
+      const { delivery } = deps ? await publishPost(input, workspaceId, deps) : await publishPost(input, workspaceId);
       out.push({ postId, ok: true, deliveryId: delivery.id });
     } catch (err) {
-      out.push({ postId, ok: false, reason: err instanceof ApiError ? err.message : "publish failed" });
+      const reason = err instanceof ApiError ? err.message : "publish failed";
+      out.push({ postId, ok: false, reason: consent && reason === TIKTOK_CONSENT_REQUIRED ? TIKTOK_TICK_CONSENT : reason });
     }
   }
   return out;

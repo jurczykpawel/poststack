@@ -868,6 +868,9 @@
   background: var(--surface-2); border: 1px solid var(--border); }
 .card-publish { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
 .card-publish select, .card-publish input[type="datetime-local"] { font-size: 0.82rem; padding: 4px 6px; }
+.card-consent { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; }
+.card-consent p, .publish-consent { margin: 0; }
+.publish-consent { flex-basis: 100%; }
 .card-published { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
 .card-hint { border-top: 1px solid var(--border); padding-top: 10px; color: var(--text-3); margin: 0; }
 .collab-states { list-style: none; margin: 0; padding: 0; width: 100%; color: var(--text-3); font-size: 12.5px; overflow-wrap: anywhere; }
@@ -1776,6 +1779,9 @@ form.htmx-request { opacity: 0.85; transition: opacity 0.1s; }
   .dl-split.has-detail { grid-template-columns: minmax(0, 1fr); }
   .dl-detail { position: fixed; inset: 0; z-index: 45; max-height: none; border: 0; border-radius: 0; }
   .dl-detail-head .btn-ic { min-width: 44px; min-height: 44px; }
+  /* A message gets its own strip under the open panel, so it covers none of the panel's controls. */
+  body:has(.dl-detail) .toasts { bottom: 12px; }
+  body:has(.toast) .dl-detail { border-bottom: 128px solid var(--surface); }
   .dl-table, .dl-table tbody { display: block; width: 100%; }
   .dl-table thead, .dl-table colgroup { display: none; }
   .dl-table tbody tr { display: block; margin: 0; background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; overflow: visible; }

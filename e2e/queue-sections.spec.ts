@@ -167,6 +167,48 @@ test("a refused text keeps the list, the panel and the typed text", async ({ pag
   await db.query("DELETE FROM deliveries WHERE id=$1", [id]);
 });
 
+test("text typed into a post that has started publishing stays in the panel", async ({ page, context }, testInfo) => {
+  await zoneCookie(context, testInfo.project.use.baseURL!);
+  const id = await seed("scheduled", `${PREFIX} starts soon`, "now() + interval '12 minutes'");
+  await gotoOk(page, `/queue?open=${id}`);
+  await wired(page);
+  const panel = page.locator(".dl-detail");
+  await panel.getByLabel("Text").fill("Two lines\nof <b>typed</b> text");
+  await db.query("UPDATE deliveries SET status='processing' WHERE id=$1", [id]);
+  await panel.getByRole("button", { name: "Save text" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Your text is below in case you want to copy it.");
+  await expect(panel.getByRole("alert").locator("p")).toHaveText("Two lines\nof <b>typed</b> text");
+  await expect(panel.getByRole("button", { name: "Save text" })).toHaveCount(0);
+  expect(await captionOf(id)).toBe(`${PREFIX} starts soon`);
+  await db.query("DELETE FROM deliveries WHERE id=$1", [id]);
+});
+
+for (const height of [844, 667]) test(`a message covers no control of the panel on a ${height} px high phone`, async ({ page, context }, testInfo) => {
+  await zoneCookie(context, testInfo.project.use.baseURL!);
+  await page.setViewportSize({ width: 390, height });
+  const id = await seed("scheduled", `${PREFIX} phone message`, "now() + interval '13 minutes'");
+  await db.query("UPDATE deliveries SET format='feed_post', payload = payload || jsonb_build_object('format','feed_post','media',jsonb_build_array(jsonb_build_object('mediaId',gen_random_uuid()))) WHERE id=$1", [id]);
+  await gotoOk(page, `/queue?open=${id}`);
+  await wired(page);
+  const panel = page.locator(".dl-detail");
+  await panel.getByRole("button", { name: "Save text" }).click();
+  await expect(page.locator(".toast")).toBeVisible();
+  const covered = await page.evaluate(() => {
+    const toast = document.querySelector(".toast")!.getBoundingClientRect();
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".dl-detail button, .dl-detail a, .dl-detail textarea, .dl-detail summary")) {
+      if (!el.checkVisibility()) continue; // inside a closed section
+      el.scrollIntoView({ block: "nearest" });
+      const box = el.getBoundingClientRect();
+      if (box.bottom > toast.top && box.top < toast.bottom) out.push(el.textContent!.trim());
+    }
+    return out;
+  });
+  expect(covered).toEqual([]);
+  await db.query("SELECT graphile_worker.remove_job($1)", [`publish:${id}`]);
+  await db.query("DELETE FROM deliveries WHERE id=$1", [id]);
+});
+
 test("full list pages and phone layout stay usable", async ({ page, context }, testInfo) => {
   await zoneCookie(context, testInfo.project.use.baseURL!);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -144,6 +144,7 @@ test("Instagram options go from Compose to the saved post and back into Edit", a
     await card.getByRole("button", { name: "Cancel" }).click();
     await expect.soft(card.getByRole("button", { name: "Edit" })).toBeFocused({ timeout: 3000 });
     await card.getByRole("button", { name: "Edit" }).click();
+    await expect.soft(card.getByLabel("Description")).toBeFocused({ timeout: 3000 });
     await card.getByRole("button", { name: "Save" }).click();
     await expect.soft(card.getByRole("button", { name: "Edit" })).toBeFocused({ timeout: 3000 });
 

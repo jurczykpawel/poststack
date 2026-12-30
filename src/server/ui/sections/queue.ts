@@ -257,7 +257,9 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
       }
       if (!item && !conflict) return c.text("not found", 404);
       const tz = await resolveZone(getCookie(c, TZ_COOKIE));
-      return c.html(await renderQueue(a.workspaceId, currentListUrl(c.req.url, c.req.header("HX-Current-URL")), tz), conflict ? 409 : 200);
+      const unsaved = conflict && c.req.path.endsWith("/text")
+        ? { id, message: conflict.message, text: String((await c.req.parseBody()).text ?? "") } : undefined;
+      return c.html(await renderQueue(a.workspaceId, currentListUrl(c.req.url, c.req.header("HX-Current-URL")), tz, unsaved), conflict ? 409 : 200);
     };
   }
 

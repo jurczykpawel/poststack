@@ -202,7 +202,9 @@ export const postCreateBody = postCreate.extend({
   youtubeChapters: z.clone(youtubeChaptersSchema, { ...youtubeChaptersSchema.def, element: youtubeChaptersSchema.element.strict() }).nullish(),
   youtubeLocalizations: z.clone(youtubeLocalizations, { ...youtubeLocalizations.def, valueType: youtubeLocalizations.def.valueType.strict() }).nullish(),
 }).strict();
-export const postPatchBody = postCreateBody.partial();
+export const postPatchBody = postCreateBody.partial().extend({
+  tiktokConsent: z.boolean().optional().describe("Required true when the change alters the files, settings, AI label or publish mode of a scheduled or held TikTok Direct Post. Set it only after the creator explicitly confirmed this post with its new settings and agreed to TikTok Music Usage Confirmation and, for branded content, Branded Content Policy. Not saved on the post."),
+});
 export const contentCreateBody = contentCreate.strict();
 export const contentPatchBody = contentPatch.strict();
 

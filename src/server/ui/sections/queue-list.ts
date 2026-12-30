@@ -23,6 +23,8 @@ import {
 } from "./queue-data";
 
 type Html = ReturnType<typeof html>;
+/** Text a post refused because its publishing had started, given back to be copied. */
+interface UnsavedText { id: string; message: string; text: string }
 type PanelSection = Exclude<QueueSection, "attention">;
 
 const PATH = "/queue";
@@ -171,7 +173,7 @@ function validDay(day: string | undefined): day is string {
   return Number.isFinite(at.getTime()) && at.toISOString().startsWith(day);
 }
 
-async function panel(workspaceId: string, st: ListState): Promise<{ detail?: DataListProps<QueueRow>["detail"]; status?: string }> {
+async function panel(workspaceId: string, st: ListState, unsaved?: UnsavedText): Promise<{ detail?: DataListProps<QueueRow>["detail"]; status?: string }> {
   if (!isUuid(st.open)) return {};
   const item = await getQueueItem(workspaceId, st.open);
   if (!item) return {};
@@ -195,6 +197,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
       title: html`<span class="q-chan">${platformGlyph(channel.platform, 15, channel.metadata)}<span>${channelName}</span></span>`,
       body: html`<p class="q-panel-status">${statusBadge(post.status)} <span class="q-fmt">${post.format}</span></p>
         ${mediaCount > 1 ? html`<p class="q-panel-status" data-media-count>Media <span class="panel-count">${mediaCount}</span></p>` : ""}
+        ${unsaved?.id === post.id ? html`<div class="notice notice-err" role="alert">${unsaved.message.replace(/\.$/, "")}. Your text is below in case you want to copy it.<p class="q-panel-text">${unsaved.text}</p></div>` : ""}
         ${post.last_error ? html`<p class="dl-problem q-panel-error">${post.last_error}</p>` : ""}
         ${noComment ? html`<p class="muted q-hint-line">First comment not posted: Threads did not return the ID of this post.</p>` : ""}
         ${editable
@@ -267,7 +270,7 @@ function blankSlate(): Html {
 }
 
 /** The whole list for one address. Pages and actions both render through here, so filters survive an action. */
-export async function renderQueue(workspaceId: string, href: string, tz: string): Promise<Html> {
+export async function renderQueue(workspaceId: string, href: string, tz: string, unsaved?: UnsavedText): Promise<Html> {
   const url = new URL(href);
   const st = readListState(href, ["status", "channel", "format", "day"]);
   if (!isUuid(st.filters.channel)) delete st.filters.channel;
@@ -276,7 +279,7 @@ export async function renderQueue(workspaceId: string, href: string, tz: string)
   const section = st.filters.status as QueueSection | undefined;
 
   const filters: QueueFilters = { workspaceId, q: st.q, channelId: st.filters.channel, format: st.filters.format };
-  const [{ byStatus: counts, formats }, channels, opened] = await Promise.all([queueCounts(filters), channelOptions(workspaceId), panel(workspaceId, st)]);
+  const [{ byStatus: counts, formats }, channels, opened] = await Promise.all([queueCounts(filters), channelOptions(workspaceId), panel(workspaceId, st, unsaved)]);
   if (st.open && !opened.detail) throw new ApiError("not_found", "Not found", 404);
 
   const base = shared(st, channels, formats);

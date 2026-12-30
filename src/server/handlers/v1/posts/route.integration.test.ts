@@ -838,6 +838,71 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
     expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls: [videoUrl], aiDisclosure: "ai_generated" })).status).toBe(200);
   });
 
+  const direct = { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" };
+  const NEEDS_CONSENT = "TikTok Direct Post requires tiktokConsent: true";
+  const other = "https://cdn.example/other.mp4";
+  const logs = () => db.select().from(s.auditLogs).where(eq(s.auditLogs.workspace_id, WS));
+  async function queuedDirect(status: "scheduled" | "held") {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox" });
+    await db.update(s.posts).set({ tiktok_publish_mode: "direct", tiktok_privacy_level: "PUBLIC_TO_EVERYONE" }).where(eq(s.posts.id, f.postId));
+    await db.update(s.deliveries).set({ status }).where(eq(s.deliveries.id, f.id));
+    await db.insert(s.media).values({ workspace_id: WS, checksum: `o${Math.random()}`, storage_key: "o", url: other, kind: "video" });
+    return f;
+  }
+  const state = async (f: { id: string; postId: string }) => ({ delivery: await row(f.id), post: await db.query.posts.findFirst({ where: eq(s.posts.id, f.postId) }) });
+  const changes: [string, Record<string, unknown>][] = [
+    ["file", { mediaUrls: [other] }], ["settings", { tiktokDisableDuet: false }], ["AI label", { aiDisclosure: "ai_generated" }],
+  ];
+
+  it.each((["scheduled", "held"] as const).flatMap((status) => changes.map(([name, change]) => ({ status, name, change }))))(
+    "a new $name of a $status TikTok Direct Post needs tiktokConsent", async ({ status, change }) => {
+      const f = await queuedDirect(status);
+      const before = await state(f);
+      for (const tiktokConsent of [undefined, false]) {
+        const res = await call("PATCH", `/posts/${f.postId}`, { ...change, description: "new text", tiktokConsent });
+        expect(res.status).toBe(422);
+        expect((await res.json()).error.message).toContain(NEEDS_CONSENT);
+      }
+      expect(await state(f)).toEqual(before);
+      expect(await logs()).toHaveLength(0);
+      expect((await call("PATCH", `/posts/${f.postId}`, { ...change, tiktokConsent: true })).status).toBe(200);
+      const all = await logs();
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ actor_type: "api_key", action: "tiktok.submission_confirmed", target_id: f.postId,
+        metadata: { channelId: f.channelId, postIds: [f.postId], mode: "schedule", submissionHash: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    });
+
+  it("turning a scheduled inbox post into a Direct Post needs tiktokConsent", async () => {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox" });
+    const before = await state(f);
+    expect((await call("PATCH", `/posts/${f.postId}`, direct)).status).toBe(422);
+    expect(await state(f)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { ...direct, tiktokConsent: true })).status).toBe(200);
+    expect(await row(f.id)).toMatchObject({ payload: { options: { publishMode: "direct" } } });
+    expect(await logs()).toHaveLength(1);
+  });
+
+  it("corrections that leave the TikTok file and settings as confirmed need no tiktokConsent", async () => {
+    const f = await queuedDirect("scheduled");
+    for (const change of [
+      { description: "new text" }, { scheduledDate: "2030-01-05T08:00:00Z" }, { notes: "n" },
+      { ...direct, mediaUrls: [videoUrl], aiDisclosure: null }, { description: "with consent", tiktokConsent: true },
+      { tiktokPublishMode: "inbox" },
+    ]) expect((await call("PATCH", `/posts/${f.postId}`, change)).status, JSON.stringify(change)).toBe(200);
+    const inbox = await queued("tiktok", { tiktokPublishMode: "inbox" });
+    expect((await call("PATCH", `/posts/${inbox.postId}`, { tiktokDisableDuet: true })).status).toBe(200);
+    const facebook = await queued("facebook", direct);
+    expect((await call("PATCH", `/posts/${facebook.postId}`, { tiktokDisableDuet: true })).status).toBe(200);
+    expect(await logs()).toHaveLength(0);
+  });
+
+  it("tiktokConsent does not reopen a failed post and is not a post field", async () => {
+    const f = await queuedDirect("scheduled");
+    await failedNow(f.id);
+    expect((await call("PATCH", `/posts/${f.postId}`, { tiktokDisableDuet: false, tiktokConsent: true })).status).toBe(409);
+    expect((await createOne({ tiktokConsent: true })).res.status).toBe(422);
+  });
+
   it("YouTube translations saved on a post for another platform do not block its text", async () => {
     const f = await queued("facebook", { youtubeLocalizations: { pl: { title: "Tytuł", description: "Opis" } } });
     await edits.api(f, "new text");

@@ -18,8 +18,9 @@ import { instagramFields, instagramPatch } from "../components/instagram-fields"
 import { listContent, getContent, getPost, patchPost, shownStatus, UPLOAD_STARTED, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
-import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
-import { POST_CHANGED_WHILE_PUBLISHING } from "@/lib/content/publish";
+import { ARTICLE_URL_NEEDED, TIKTOK_TICK_CONSENT, publishPosts, type BatchConsent } from "@/lib/content/publish-batch";
+import { POST_CHANGED_WHILE_PUBLISHING, TIKTOK_CONSENT_STALE, consentKey } from "@/lib/content/publish";
+import { TIKTOK_AGREEMENT, TIKTOK_BRANDED_AGREEMENT, TIKTOK_CONFIRM_LABEL } from "../components/tiktok-panel";
 import { renderPage } from "../layout";
 import { statusBadge, statusLabel, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
@@ -211,6 +212,7 @@ interface DeliveryState { channelRemoved?: boolean; waitingReason?: string | nul
 
 interface PostView {
   post: PostRow & DeliveryState;
+  channelId?: string;
   channelLabel?: string;
   reason?: string;
   card?: PostCardData;
@@ -241,7 +243,7 @@ async function resolveTargets(ws: string, profile: string | null, posts: PostRow
       if (post.status !== "planned") return { post, card: post.status === "sent" && post.delivery_id ? await deliveryPostCard(ws, post.delivery_id) : undefined, invites: invites.get(post.delivery_id ?? "") };
       if (!brandKey) return { post, reason: "Content has no brand — set its profile" };
       const ch = await resolveChannelForBrandPlatform(ws, brandKey, post.platform);
-      return ch ? { post, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
+      return ch ? { post, channelId: ch.id, channelLabel: ch.label } : { post, reason: await unmappedChannelReason(ws, brandKey, post.platform) };
     }),
   );
 }
@@ -264,6 +266,21 @@ function copyRow(label: string, value: string | null, copyLabel: string): Html {
 
 const warning = (text: string) => html`<div class="card-warn">${icon("alert", "ico", 13)}<small>${text}</small></div>`;
 
+const TIKTOK_AUDIENCE: Record<string, string> = { PUBLIC_TO_EVERYONE: "Everyone", MUTUAL_FOLLOW_FRIENDS: "Friends", FOLLOWER_OF_CREATOR: "Followers", SELF_ONLY: "Only me" };
+
+/** What a person confirms before a TikTok Direct Post leaves; `value` ties the tick to what is on screen. */
+function tiktokConfirmation(post: PostRow, value: string): Html {
+  const audience = post.tiktok_privacy_level;
+  const branded = post.tiktok_brand_content_toggle;
+  const disclosure = branded ? "Paid partnership" : post.tiktok_brand_organic_toggle ? "Promotional content" : "";
+  return html`<div class="card-consent">
+    <p>Who can view: <strong>${audience ? TIKTOK_AUDIENCE[audience] ?? audience : "Not selected"}</strong></p>
+    ${disclosure ? html`<p>Commercial Content Disclosure: <strong>${disclosure}</strong></p>` : ""}
+    <p>${TIKTOK_AGREEMENT} ${branded ? TIKTOK_BRANDED_AGREEMENT : ""}</p>
+    <label class="compose-toggle"><input type="checkbox" name="tiktokConsent" value="${value}" x-model="confirmed" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
+  </div>`;
+}
+
 function publishControl(contentId: string, v: PostView): Html {
   const { post } = v;
   if (post.status !== "planned") {
@@ -285,14 +302,16 @@ function publishControl(contentId: string, v: PostView): Html {
     </div>`;
   }
   const action = `/content/${contentId}/posts/${post.id}/publish`;
-  return html`<div class="card-publish">
+  const value = post.platform === "tiktok" && post.tiktok_publish_mode === "direct" ? `${post.id}:${consentKey(v.channelId!, post)}` : "";
+  return html`<div class="card-publish" x-init="needs['${post.id}'] = '${value}'">
+    ${value ? tiktokConfirmation(post, value) : ""}
     <label class="pub-pick">
       <input type="checkbox" class="pub-check" name="postIds" value="${post.id}" x-model="selected" />
       <span class="pub-target">→ ${v.channelLabel}</span>
     </label>
     <button type="button" class="btn btn-primary btn-sm"
       hx-post="${action}" hx-include="#publish-panel" hx-target="#publish-panel" hx-swap="outerHTML"
-      :disabled="!validFuture" x-text="rowLabel()">Publish now</button>
+      :disabled="!validFuture${value ? raw(` || !confirmed.includes('${value}')`) : ""}" x-text="rowLabel()">Publish now</button>
   </div>`;
 }
 
@@ -341,7 +360,7 @@ function postCardEdit(contentId: string, post: PostRow, contentType: string | nu
     <header class="post-card-head">${platformCell(post.platform)} ${statusBadge(post.status)}</header>
     ${notice ?? ""}
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
-      <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description">${post.description ?? ""}</textarea>
+      <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description" autofocus>${post.description ?? ""}</textarea>
       ${contentType === "article" ? articleUrlField(post, articleUrlError) : ""}
       ${instagramFields(post, contentType, licensed)}
       <label class="fld"><span>Post language</span><select name="language" aria-label="Post language">
@@ -386,7 +405,8 @@ function publishPanel(contentId: string, views: PostView[]): Html {
         ? html`<label class="select-all"><input type="checkbox" :checked="allSelected" @change="toggleAll($event.target.checked)" /> Select all</label>
             <button type="button" class="btn btn-primary btn-sm publish-bulk"
               hx-post="/content/${contentId}/publish-batch" hx-include="#publish-panel" hx-target="#publish-panel" hx-swap="outerHTML"
-              :disabled="selected.length===0 || !validFuture" x-text="bulkLabel()">Publish now</button>`
+              :disabled="selected.length===0 || !validFuture || unconfirmed" x-text="bulkLabel()">Publish now</button>
+            <p class="notice notice-warn publish-consent" role="status" x-show="unconfirmed" x-cloak>To publish with TikTok, tick its confirmation on the card or unselect that post.</p>`
         : html`<span class="publish-none"><small>Nothing to publish — every platform is already scheduled, sent or unmapped.</small></span>`}
     </div>
     <p class="notice notice-warn" role="status" x-show="scheduleNotice" x-text="scheduleNotice" x-cloak></p>
@@ -403,6 +423,9 @@ function publishPanelScript(): Html {
       return {
         all: ids || [],
         selected: [...(ids || [])],
+        needs: {},
+        confirmed: [],
+        get unconfirmed() { return this.selected.some((id) => this.needs[id] && !this.confirmed.includes(this.needs[id])); },
         mode: "now",
         atLocal: "",
         get minLocal() {
@@ -488,6 +511,11 @@ async function cardFragment(ws: string, contentId: string, postId: string, edit:
   // The card replaces the form that had the keyboard focus.
   if (!edit) return postCard(contentId, view!, notice, true);
   return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type, await hasFeature("instagram_collaborators"), edit);
+}
+
+/** The signed-in person and the TikTok confirmations they ticked. */
+function formConsent(a: AuthContext, form: Record<string, unknown>): BatchConsent {
+  return { actor: { type: "user", id: a.userId }, confirmed: [form.tiktokConsent ?? []].flat().map(String) };
 }
 
 function whenFromForm(form: Record<string, unknown>): "now" | string {
@@ -612,9 +640,9 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const a = await auth(c);
     if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
     const { id, postId } = c.req.param();
-    const form = await c.req.parseBody();
+    const form = await c.req.parseBody({ all: true });
     const when = whenFromForm(form);
-    const [res] = await publishPosts([postId], when, a.workspaceId);
+    const [res] = await publishPosts([postId], when, a.workspaceId, undefined, formConsent(a, form));
     const panel = await renderPublishPanel(a.workspaceId, id);
     if (!panel) return c.text("not found", 404);
     if (isHtmx(c)) {
@@ -632,11 +660,15 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const form = await c.req.parseBody({ all: true });
     const rawIds = form.postIds;
     const postIds = Array.isArray(rawIds) ? rawIds.map(String) : rawIds ? [String(rawIds)] : [];
-    const when = whenFromForm(form as Record<string, unknown>);
-    const results = await publishPosts(postIds, when, a.workspaceId);
+    const when = whenFromForm(form);
+    const consent = formConsent(a, form);
+    const results = await publishPosts(postIds, when, a.workspaceId, undefined, consent);
     const ok = results.filter((res) => res.ok).length;
     const failed = results.length - ok;
-    const said = [ARTICLE_URL_NEEDED, POST_CHANGED_WHILE_PUBLISHING].filter((reason) => results.some((res) => !res.ok && res.reason === reason));
+    const known = [ARTICLE_URL_NEEDED, POST_CHANGED_WHILE_PUBLISHING, TIKTOK_TICK_CONSENT, TIKTOK_CONSENT_STALE].filter((reason) => results.some((res) => !res.ok && res.reason === reason));
+    // A refused post the person confirmed for TikTok always says why.
+    const tiktok = results.flatMap((res) => !res.ok && consent.confirmed.some((value) => value.startsWith(`${res.postId}:`)) ? [res.reason] : []);
+    const said = [...new Set([...known, ...tiktok])];
     const why = said.length ? `: ${said.join(". ")}` : "";
     const panel = await renderPublishPanel(a.workspaceId, id);
     if (!panel) return c.text("not found", 404);
