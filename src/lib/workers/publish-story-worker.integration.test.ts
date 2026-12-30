@@ -3,6 +3,7 @@ import type { JobHelpers } from "graphile-worker";
 import type { StoryCard } from "@/lib/stories";
 import { eq, sql } from "drizzle-orm";
 import documented from "../../../tests/fixtures/provider-docs/article-story.json";
+import { TransientError, UnconfirmedPublishError } from "@/lib/providers/errors";
 
 const { prepareStoryMedia } = vi.hoisted(() => ({ prepareStoryMedia: vi.fn() }));
 vi.mock("@/lib/stories/media", async importOriginal => ({
@@ -215,18 +216,35 @@ describe("publish-story worker (STORY1)", () => {
     expect(row?.status).toBe("unknown");
   });
 
-  it("publishes a Story once when the platform does not confirm it", async () => {
+  it.each([
+    ["does not confirm it", new UnconfirmedPublishError("Instagram", 200)],
+    ["fails while publishing it", new TransientError("Meta is temporarily unavailable (500).")],
+  ])("publishes a Story once when the platform %s", async (_case, error) => {
     const { channelId, deliveryId } = await seed();
     fakeRenderer();
-    const { UnconfirmedPublishError } = await import("@/lib/providers/errors");
-    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
-      .mockRejectedValue(new UnconfirmedPublishError("Instagram", 200));
+    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory").mockRejectedValue(error);
     const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
     await processPublishStory(args, helpers);
     await processPublishStory(args, helpers);
     expect(pub).toHaveBeenCalledTimes(1);
     const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
     expect(row?.status).toBe("unknown");
+  });
+
+  it.each([
+    ["a failed container", new TransientError("Meta is temporarily unavailable (500).", "pre_commit")],
+    ["a failed upload check", Object.assign(new TransientError("Meta video status unavailable"), { beforeSend: true })],
+  ])("tries again after %s, before anything is published", async (_case, error) => {
+    const { channelId, deliveryId } = await seed();
+    fakeRenderer();
+    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockRejectedValueOnce(error).mockResolvedValueOnce({ providerHandle: "story-2" });
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    await expect(processPublishStory(args, helpers)).rejects.toThrow();
+    await processPublishStory(args, helpers);
+    expect(pub).toHaveBeenCalledTimes(2);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(row?.status).toBe("sent");
   });
 
   it("tries again when preparing the Story media times out", async () => {
