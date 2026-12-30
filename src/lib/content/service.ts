@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
@@ -283,7 +283,7 @@ async function lockPost(id: string, workspaceId: string, tx: DbTx): Promise<Post
   const locked = await tx.select().from(posts)
     .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
     .orderBy(posts.id).for("update");
-  return locked.find((p) => p.id === id);
+  return locked.find((p) => p.id === id.toLowerCase()); // an id may arrive in capitals
 }
 
 async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx): Promise<PostRow | undefined> {
@@ -383,8 +383,11 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
       // Posts updated elsewhere take a key-share lock on their content, so this one must allow it.
       .where(and(eq(contentTable.id, contentId), eq(contentTable.workspace_id, workspaceId))).for("no key update");
     if (!parent) throw new ApiError("not_found", "Content not found", 404);
+    // Posts outside this content that share a delivery move with it, so they are locked in the same order.
+    const own = and(eq(posts.content_id, contentId), eq(posts.workspace_id, workspaceId));
     const rows = await tx.select().from(posts)
-      .where(and(eq(posts.content_id, contentId), eq(posts.workspace_id, workspaceId))).orderBy(posts.id).for("update");
+      .where(and(eq(posts.workspace_id, workspaceId), or(own, inArray(posts.delivery_id, tx.select({ id: posts.delivery_id }).from(posts).where(own)))))
+      .orderBy(posts.id).for("update");
     const linked = rows.filter((p) => p.delivery_id);
     if (!linked.length) throw new ApiError("conflict", "Content has no scheduled deliveries", 409);
     for (const post of linked) await patchPostTx(post.id, workspaceId, { scheduledDate: scheduledAt }, tx);

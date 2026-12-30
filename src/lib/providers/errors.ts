@@ -33,8 +33,8 @@ export class TransientError extends ProviderError {
 
 /** A publishing step answered with a success that confirms nothing: the post may be live. */
 export class UnconfirmedPublishError extends TransientError {
-  constructor(platform: string, status: number) {
-    super(`${platform} did not confirm the post (${status}).`, "commit_uncertain");
+  constructor(platform: string, detail: number | string) {
+    super(`${platform} did not confirm the post (${detail}).`, "commit_uncertain");
   }
 }
 

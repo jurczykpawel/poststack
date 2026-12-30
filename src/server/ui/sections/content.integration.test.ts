@@ -251,6 +251,16 @@ describe("content cockpit", () => {
     expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"]).toEqual({ tone: "warn", msg: message });
   });
 
+  it("says both why an article and why a changed post were skipped", async () => {
+    const article = await seedArticle();
+    const { contentId, postId } = await seedMapped();
+    const { ApiError } = await import("@/lib/api/response");
+    (publishPost as Mock).mockRejectedValueOnce(new ApiError("conflict", "This post changed while it was being published. Check it and publish it again.", 409));
+    const form = new URLSearchParams([["postIds", article.postId], ["postIds", postId], ["mode", "now"]]);
+    const res = await app.request(`/content/${contentId}/publish-batch`, { method: "POST", headers: htmx, body: form });
+    expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"].msg).toBe("Published 0 (2 skipped: Add the article URL before publishing. This post changed while it was being published. Check it and publish it again.)");
+  });
+
   it("redirects to login without a session", async () => {
     if (!TEST_DB) return;
     expect((await app.request("/content")).status).toBe(302);

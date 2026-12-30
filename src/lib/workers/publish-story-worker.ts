@@ -95,7 +95,11 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
       const handles = await publishClips(mediaUrls, publishedClips,
         async mediaUrl => (await publishStory({ tokens, accountId: channel.platform_id, mediaUrl, mediaKind: selected.mediaKind ?? "image", channelMetadata })
           .catch((error: unknown) => { throw error instanceof TransientError && error.phase === "commit_uncertain" && !("beforeSend" in error) ? new UnclearSendError(error.message) : error; })).providerHandle,
-        async storyClipHandles => { if (mediaUrls.length > 1) await db.update(outboundDeliveries).set({ payload: mergePayload({ storyClipHandles }) }).where(ledgerWhere); });
+        async storyClipHandles => {
+          if (mediaUrls.length <= 1) return;
+          ledgerPayload.storyClipHandles = storyClipHandles; // parking the Story rewrites the ledger from this object
+          await db.update(outboundDeliveries).set({ payload: mergePayload({ storyClipHandles }) }).where(ledgerWhere);
+        });
       return { platformMessageId: handles[0] ?? null };
     },
     // No local table to mirror: the delivery ledger row IS the record of the published Story.

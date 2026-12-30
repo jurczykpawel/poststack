@@ -2048,4 +2048,53 @@ describe("a run that no longer owns the delivery", () => {
       expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "sent", attempts: 2 });
     } finally { resume(); lookup.mockRestore(); publish.mockRestore(); }
   });
+
+  it("the recovery sweep leaves a delivery that made progress after the sweep read it", async () => {
+    const { postId } = await scenario();
+    await db.update(schema.deliveries).set({ status: "sending", attempts: 1, attempt_started_at: new Date(Date.now() - 20 * 60_000) }).where(eq(schema.deliveries.id, postId));
+    const original = db.query.deliveries.findMany.bind(db.query.deliveries);
+    const read = vi.spyOn(db.query.deliveries, "findMany").mockImplementationOnce(((...args: Parameters<typeof original>) => (async () => {
+      const rows = await original(...args);
+      await db.update(schema.deliveries).set({ attempt_started_at: new Date() }).where(eq(schema.deliveries.id, postId));
+      return rows;
+    })()) as unknown as typeof original);
+    try {
+      await stuckSendingSweep();
+      expect(await status(postId)).toBe("sending");
+    } finally { read.mockRestore(); }
+  });
+
+  it("a late refusal does not mark a post published by a newer run as failed", async () => {
+    const { postId } = await scenario();
+    await linkEditorial(postId);
+    const old = held<{ providerHandle: string }>();
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockImplementationOnce(old.call);
+    let first!: Promise<void>;
+    try {
+      first = processPublish({ postId }, helpers);
+      await old.entered;
+      await db.transaction(async (tx) => {
+        await tx.select().from(schema.posts).where(eq(schema.posts.delivery_id, postId)).for("update");
+        old.fail(new errs.PermanentError("old refusal"));
+        await expect.poll(async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n)).toBe(1);
+        await tx.update(schema.deliveries).set({ status: "sent", attempts: 2 }).where(eq(schema.deliveries.id, postId));
+        await tx.update(schema.posts).set({ status: "published" }).where(eq(schema.posts.delivery_id, postId));
+      });
+      await first;
+      expect(await status(postId)).toBe("sent");
+      expect((await db.query.posts.findFirst({ where: eq(schema.posts.delivery_id, postId) }))?.status).toBe("published");
+    } finally { publish.mockRestore(); }
+  });
+
+  it("a Threads post whose publication cannot be checked ends as unconfirmed", async () => {
+    const { postId, channelId } = await scenario();
+    await linkEditorial(postId);
+    await db.update(schema.channels).set({ platform: "threads" }).where(eq(schema.channels.id, channelId));
+    const state = { accountId: "1", format: "text", urls: [], kinds: [], children: [], container: "9", stage: "publishing" };
+    await db.update(schema.deliveries).set({ status: "processing", attempts: 1, provider_handle: JSON.stringify(state) }).where(eq(schema.deliveries.id, postId));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "no access" } }, { status: 403 })));
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    expect((await db.query.posts.findFirst({ where: eq(schema.posts.delivery_id, postId) }))?.status).toBe("needs_attention");
+  });
 });

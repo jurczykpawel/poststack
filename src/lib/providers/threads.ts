@@ -1,7 +1,7 @@
 import { oauthCredentials } from "./oauth-credentials";
 import type { TokenSet } from "./types";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, PublishStatus } from "./types";
-import { PermanentError, PermissionError, ProviderError, TokenInvalidError, TransientError, type PublishPhase } from "./errors";
+import { PermanentError, PermissionError, ProviderError, TokenInvalidError, TransientError, UnconfirmedPublishError, type PublishPhase } from "./errors";
 import { classifyHttp } from "./http";
 import { asString } from "./util";
 
@@ -238,7 +238,14 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
     state.stage = "ready";
     return id;
   };
-  const status = async (id: string) => containerStatus(await call(`${encodeURIComponent(id)}?fields=status,error_message`), state.stage === "publishing");
+  const status = async (id: string) => {
+    const publishing = state.stage === "publishing";
+    const json = await call(`${encodeURIComponent(id)}?fields=status,error_message`).catch((err: unknown) => {
+      // A refused read says nothing about a publication already started.
+      throw publishing && err instanceof PermanentError ? new UnconfirmedPublishError("Threads", err.message) : err;
+    });
+    return containerStatus(json, publishing);
+  };
   try {
     if (!state.container) {
       if (state.format === "carousel") {

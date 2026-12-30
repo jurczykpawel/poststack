@@ -225,6 +225,17 @@ describe("Threads status answer without a status", () => {
       expect(fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish"))).toHaveLength(1);
     });
 
+  it("after a lost publish answer, a refused status check leaves the post unconfirmed", async () => {
+    fixture(); const handle = await start(); await poll(handle);
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("threads_publish")) throw new Error("lost");
+      return Response.json({ status: "FINISHED" });
+    }));
+    await expect(poll(handle)).rejects.toThrow("lost");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "no access" } }, { status: 403 })));
+    await expect(poll(handle)).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain" });
+  });
+
   it("before publishing, a missing status is checked again", async () => {
     fixture(); const handle = await start(); await poll(handle);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));

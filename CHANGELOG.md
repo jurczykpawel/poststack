@@ -16,7 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - When a platform accepts a post but its answer gets lost, the post is shown as unconfirmed, so you can check the platform first, instead of as failed. An automatic Story in the same situation is not sent a second time. <!-- docs: none, the unconfirmed state and its handling were already documented -->
-- A long Instagram Story sent again after an interruption keeps the parts already published and your corrected text, and an interrupted attempt no longer overwrites the result of a newer one. <!-- docs: none, how Retry works is unchanged -->
+- A long Instagram Story sent again after an interruption continues after the last part Instagram confirmed and keeps your corrected text, and an interrupted attempt no longer overwrites the result of a newer one. <!-- docs: none, how Retry works is unchanged -->
 - A post edited at the very moment it is being published is not sent in its old version: you are asked to check it and publish it again. <!-- docs: src/lib/api/openapi.ts -->
 - Clearing a YouTube or TikTok option, or the AI disclosure, on a planned post now also removes it from what is published. <!-- docs: none, the fields and the API are unchanged, only the stale value is gone -->
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->

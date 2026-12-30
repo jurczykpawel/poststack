@@ -393,6 +393,12 @@ describe("TikTok video init", () => {
     await expect(publish()).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain" });
   });
 
+  it("PULL_FROM_URL: a returned id is followed even when the answer has no error code", async () => {
+    vi.stubEnv("TIKTOK_PULL_URL_PREFIX", "https://cdn/");
+    init('{"data":{"publish_id":"p"}}');
+    await expect(publish()).resolves.toEqual({ providerHandle: "p", processing: true });
+  });
+
   it("FILE_UPLOAD: nothing exists before the upload, so 500 is safe to run again", async () => {
     init("", 500);
     await expect(publish()).rejects.toMatchObject({ kind: "transient", phase: "pre_commit" });

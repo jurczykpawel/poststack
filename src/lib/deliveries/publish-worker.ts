@@ -1,6 +1,6 @@
 import { httpUrl, postUrlFor } from "@/lib/posts/post-url";
 import type { JobHelpers } from "graphile-worker";
-import { and, count, eq, gte, lte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, count, eq, gte, lte, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { deliveries, channels, posts, type Platform } from "@/db/schema";
 import { decryptString, encryptString, decryptTokens } from "@/lib/crypto";
@@ -9,7 +9,7 @@ import { getProviderForPlatform, subKindForPlatform } from "@/lib/providers";
 import { can } from "@/lib/channels/capabilities";
 import { provisionAutoReply } from "@/lib/autoreply/provision";
 import { hasFeature } from "@/lib/license/gate";
-import { ConfirmationRequiredError, TokenInvalidError, PermanentError, TransientError, RateLimitedError } from "@/lib/providers/errors";
+import { ConfirmationRequiredError, TokenInvalidError, PermanentError, TransientError, RateLimitedError, UnconfirmedPublishError } from "@/lib/providers/errors";
 import { RETRY_PROMISE } from "@/lib/providers/http";
 import { drainIfActive } from "@/lib/channels/drain";
 import { markChannelNeedsReauth } from "@/lib/channels/health";
@@ -33,6 +33,7 @@ import { fetchInstagramStoryClips, publishClips, STORY_CLIP_SEC } from "@/lib/st
 import type { AiDisclosureLevel } from "@/db/schema";
 
 type DeliveryRow = typeof deliveries.$inferSelect;
+type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** The row while it still belongs to the attempt this run read or claimed. */
 function ownAttempt(post: DeliveryRow) {
@@ -44,23 +45,28 @@ async function setStatus(
   status: DeliveryRow["status"],
   extra: Partial<DeliveryRow> = {},
   expected: DeliveryRow["status"] = "sending",
+  guard?: SQL,
+  tx: Executor = db,
 ): Promise<boolean> {
   // PSA13: never persist a token/secret echoed back in a provider error string.
   if (typeof extra.last_error === "string") extra = { ...extra, last_error: redactSecrets(extra.last_error) };
-  const changed = await db.update(deliveries).set({ status, updated_at: new Date(), ...extra })
-    .where(and(ownAttempt(post), eq(deliveries.status, expected)))
+  const changed = await tx.update(deliveries).set({ status, updated_at: new Date(), ...extra })
+    .where(and(ownAttempt(post), eq(deliveries.status, expected), guard))
     .returning({ id: deliveries.id });
   return changed.length > 0;
 }
 
-/** Reflect a delivery's terminal outcome onto the editorial post linked to it (if any). */
-async function reflectEditorial(
-  deliveryId: string,
-  workspaceId: string,
-  status: string,
-  extra: Partial<typeof posts.$inferInsert> = {},
-): Promise<void> {
-  await db.update(posts).set({ status, updated_at: new Date(), ...extra }).where(and(eq(posts.delivery_id, deliveryId), eq(posts.workspace_id, workspaceId)));
+/** `setStatus` together with the editorial posts linked to the delivery, so a newer run is never half overwritten. */
+async function settle(post: DeliveryRow, status: DeliveryRow["status"], postStatus: string, ...rest: [extra?: Partial<DeliveryRow>, expected?: DeliveryRow["status"], guard?: SQL]): Promise<boolean> {
+  const linked = and(eq(posts.delivery_id, post.id), eq(posts.workspace_id, post.workspace_id));
+  return db.transaction(async (tx) => {
+    // The lock order of every writer: posts by id, then the delivery.
+    await tx.select({ id: posts.id }).from(posts).where(linked).orderBy(posts.id).for("update");
+    const [extra, expected, guard] = rest;
+    if (!await setStatus(post, status, extra, expected, guard, tx)) return false;
+    await tx.update(posts).set({ status: postStatus, updated_at: new Date() }).where(linked);
+    return true;
+  });
 }
 
 /**
@@ -125,13 +131,9 @@ async function buildAiDisclosureSent(
 async function failDelivery(post: DeliveryRow, message: string, expected: DeliveryRow["status"], onlyIfDueAt?: Date): Promise<void> {
   const { id: deliveryId, workspace_id: workspaceId } = post;
   message = redactSecrets(message); // PSA13
-  const changed = await db.update(deliveries).set({ status: "failed", last_error: message, updated_at: new Date() })
-    .where(and(ownAttempt(post), eq(deliveries.status, expected),
-      // A Date holds milliseconds, the column microseconds.
-      onlyIfDueAt && sql`date_trunc('milliseconds', ${deliveries.scheduled_at}) = ${onlyIfDueAt.toISOString()}::timestamptz`))
-    .returning({ id: deliveries.id });
-  if (!changed.length) return;
-  await reflectEditorial(deliveryId, workspaceId, "failed");
+  // A Date holds milliseconds, the column microseconds.
+  const due = onlyIfDueAt && sql`date_trunc('milliseconds', ${deliveries.scheduled_at}) = ${onlyIfDueAt.toISOString()}::timestamptz`;
+  if (!await settle(post, "failed", "failed", { last_error: message }, expected, due)) return;
   await emitPostEvent(workspaceId, "post.failed", deliveryId, { error: message }).catch(() => {});
   await alertFailed(deliveryId, workspaceId, message).catch(() => {});
 }
@@ -147,11 +149,10 @@ async function alertFailed(deliveryId: string, workspaceId: string, detail: stri
 }
 
 /** Land a delivery in `unknown` (indeterminate), but OBSERVABLE (PSA3): event + editorial needs_attention. */
-async function markUnknown(post: DeliveryRow, reason: string, expected: "sending" | "processing" = "sending"): Promise<void> {
+async function markUnknown(post: DeliveryRow, reason: string, expected: "sending" | "processing" = "sending", guard?: SQL): Promise<void> {
   const { id: deliveryId, workspace_id: workspaceId } = post;
   reason = redactSecrets(reason); // PSA13
-  if (!await setStatus(post, "unknown", {}, expected)) return;
-  await reflectEditorial(deliveryId, workspaceId, "needs_attention");
+  if (!await settle(post, "unknown", "needs_attention", {}, expected, guard)) return;
   await emitPostEvent(workspaceId, "post.unknown", deliveryId, { reason }).catch(() => {});
 }
 
@@ -162,14 +163,13 @@ const STUCK_SENDING_MINUTES = 15;
  *  (instance-wide cron). Returns the count. */
 export async function stuckSendingSweep(): Promise<number> {
   const cutoff = new Date(Date.now() - STUCK_SENDING_MINUTES * 60_000);
-  const stuck = await db.query.deliveries.findMany({
-    where: and(eq(deliveries.status, "sending"), lt(deliveries.attempt_started_at, cutoff)),
-  });
+  const overdue = lt(deliveries.attempt_started_at, cutoff); // checked again on write: a published Story part restarts the window
+  const stuck = await db.query.deliveries.findMany({ where: and(eq(deliveries.status, "sending"), overdue) });
   for (const d of stuck) {
     if (typeof (d.payload as Record<string, unknown>)._youtubeUploadSession === "string") {
       if (!await setStatus(d, "processing")) continue;
       await addJobTx(db, "publish", { postId: d.id }, { jobKey: `publish:${d.id}` });
-    } else await markUnknown(d, "stuck in sending past the recovery window");
+    } else await markUnknown(d, "stuck in sending past the recovery window", "sending", overdue);
   }
   const processing = await db.query.deliveries.findMany({
     where: and(eq(deliveries.status, "processing"), lt(deliveries.updated_at, new Date(Date.now() - 5 * 60_000))),
@@ -345,6 +345,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
       await db.update(deliveries).set({ last_error: null, updated_at: new Date() })
         .where(and(ownAttempt(post), eq(deliveries.status, "processing")));
     } catch (err) {
+      if (err instanceof UnconfirmedPublishError) return markUnknown(post, err.message, "processing");
       helpers.logger.error(redactSecrets(`publish status check failed for post ${postId}: ${errorText(err)}`));
       await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
         .where(and(ownAttempt(post), eq(deliveries.status, "processing")));
@@ -446,7 +447,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   Object.assign(post, claimed[0]); // from here on post.attempts is this run's own attempt
   // Another run may have saved an upload session since the first read.
   uploadSession = readSession((post.payload as Record<string, unknown>)._youtubeUploadSession);
-  await reflectEditorial(postId, ws, "publishing"); // mirror in-flight onto editorial
+  // Mirror in-flight onto the editorial post.
+  await db.update(posts).set({ status: "publishing", updated_at: new Date() }).where(and(eq(posts.delivery_id, postId), eq(posts.workspace_id, ws)));
 
   let attemptStatus: DeliveryRow["status"] = "sending";
   // Proactive per-minute rate limit — consumed only now THIS worker owns the send (PSA14).
@@ -480,7 +482,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
     if (err instanceof MediaIngestingError) {
       // A pending edit may have changed media between the preflight and the claim.
       if (!await setStatus(post, "scheduled", { attempts: post.attempts - 1, attempt_started_at: post.attempt_started_at })) return;
-      await deferPublish(postId, post.attempts - 1, undefined, post.scheduled_at);
+      post.attempts--;
+      await deferPublish(postId, post.attempts, undefined, post.scheduled_at);
       return;
     }
     if (err instanceof PermanentError) {
@@ -524,7 +527,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
               payload: sql`${deliveries.payload} || ${JSON.stringify({ _storyClipHandles })}::jsonb`,
               attempt_started_at: sql`case when ${deliveries.status} = 'sending' then ${sql.param(new Date(), deliveries.attempt_started_at)} else ${deliveries.attempt_started_at} end`,
               updated_at: new Date(),
-            }).where(ownAttempt(post));
+              // After a retry the files can be replaced; a part of the old video is not a part of the new one.
+            }).where(and(ownAttempt(post), sql`${deliveries.payload}->'media' = ${JSON.stringify(request.media)}::jsonb`));
           });
         await completePublish(post, channel, handles[0]!);
         return;
@@ -559,16 +563,14 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   } catch (err) {
     if (err instanceof ConfirmationRequiredError) {
       const reason = redactSecrets(err.message);
-      if (!await setStatus(post, "held", { tiktok_confirmation: "required", last_error: reason }, attemptStatus)) return;
-      await reflectEditorial(postId, ws, "held");
+      if (!await settle(post, "held", "held", { tiktok_confirmation: "required", last_error: reason }, attemptStatus)) return;
       await emitPostEvent(ws, "post.held", postId, { reason, platform: channel.platform, confirmationUrl: `/queue/${postId}/confirm` }).catch(() => {});
       await dispatchAlert({ type: "delivery_held", workspaceId: ws, channelId: channel.id, platform: "tiktok", detail: `${reason} Review /queue/${postId}/confirm` });
       return;
     }
     if (err instanceof TokenInvalidError) {
       // AUD48: leave the post reattemptable FIRST; the channel flag + event are best-effort.
-      if (!await setStatus(post, "held", { last_error: err.message }, attemptStatus)) return;
-      await reflectEditorial(postId, ws, "held").catch(() => {}); // PSA3
+      if (!await settle(post, "held", "held", { last_error: err.message }, attemptStatus)) return; // PSA3
       await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
       await drainIfActive(channel.id, ws);
       await emitPostEvent(ws, "post.held", postId, { reason: redactSecrets(err.message), platform: channel.platform }).catch(() => {});
@@ -614,8 +616,7 @@ const CHANNEL_HOLD_REASON: Record<string, string> = {
 async function holdForChannel(post: DeliveryRow, channel: { id: string; platform: string; status: string }) {
   const { id: postId, workspace_id: ws } = post;
   const reason = CHANNEL_HOLD_REASON[channel.status] ?? "The channel is disconnected. Connect it again to publish this post.";
-  if (!await setStatus(post, "held", { last_error: reason }, post.status)) return;
-  await reflectEditorial(postId, ws, "held"); // PSA3
+  if (!await settle(post, "held", "held", { last_error: reason }, post.status)) return; // PSA3
   await emitPostEvent(ws, "post.held", postId, { reason, platform: channel.platform }).catch(() => {});
   if (!await drainIfActive(channel.id, ws)) await dispatchAlert({ type: "delivery_held", workspaceId: ws, channelId: channel.id, platform: channel.platform, detail: reason }).catch(() => {});
 }

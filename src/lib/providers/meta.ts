@@ -49,9 +49,9 @@ export function classifyMetaError(
   return classifyHttp(status, error?.message, phase, { provider: "meta", body: { error }, headers: response?.headers });
 }
 
-/** A publishing step's failure. A 2xx that neither names a result nor says no may still be live. */
+/** A publishing step's failure. A 2xx that neither names a result nor says no may still be live, and so may a 503. */
 function commitError(network: "Facebook" | "Instagram", res: Response, body: { success?: boolean; error?: { code?: number; message?: string } }) {
-  return res.ok && body.success !== false && !body.error?.code && !body.error?.message
+  return res.status === 503 || (res.ok && body.success !== false && !body.error?.code && !body.error?.message)
     ? new UnconfirmedPublishError(network, res.status)
     : classifyMetaError(res.status, body.error, "commit_uncertain", res);
 }
@@ -222,12 +222,11 @@ async function publishCarousel(args: Parameters<Provider["publish"]>[0], faceboo
   };
   const create = async (path: string, values: Record<string, string>, phase: PublishPhase): Promise<string> => {
     const res = await fetch(`${base}/${path}`, { method: "POST", body: new URLSearchParams({ ...values, access_token: token }) });
-    const data = (await res.json().catch(() => ({}))) as { id?: unknown; error?: { code?: number; message?: string } };
-    if (!res.ok) throw classifyMetaError(res.status, data.error, phase, res);
+    const data = (await res.json().catch(() => null) ?? {}) as { id?: unknown; error?: { code?: number; message?: string } };
     const id = asString(data.id);
-    if (!id) throw phase === "commit_uncertain"
-      ? new UnconfirmedPublishError(facebook ? "Facebook" : "Instagram", res.status)
-      : new TransientError("Meta carousel returned no id", phase);
+    if (phase === "commit_uncertain" && (!res.ok || !id)) throw commitError(facebook ? "Facebook" : "Instagram", res, data);
+    if (!res.ok) throw classifyMetaError(res.status, data.error, phase, res);
+    if (!id) throw new TransientError("Meta carousel returned no id", phase);
     return id;
   };
   let parent: string | undefined;
@@ -419,7 +418,7 @@ export const metaProvider: Provider = {
         const link = firstLink(message);
         const body = new URLSearchParams({ message, ...(link ? { link } : {}), published: String(published), access_token: tokens.accessToken });
         const res = await fetch(`${GRAPH}/${accountId}/feed`, { method: "POST", body });
-        const j = (await res.json().catch(() => ({}))) as { id?: unknown; error?: { code?: number; message?: string } };
+        const j = (await res.json().catch(() => null) ?? {}) as { id?: unknown; error?: { code?: number; message?: string } };
         const handle = asString(j.id);
         if (!res.ok || !handle) throw commitError("Facebook", res, j);
         return { providerHandle: handle };
@@ -470,7 +469,7 @@ export const metaProvider: Provider = {
           access_token: tokens.accessToken,
         });
         const res = await fetch(`${GRAPH}/${accountId}/photos`, { method: "POST", body });
-        const j = (await res.json().catch(() => ({}))) as {
+        const j = (await res.json().catch(() => null) ?? {}) as {
           id?: unknown;
           post_id?: unknown;
           error?: { code?: number; message?: string };
@@ -488,7 +487,7 @@ export const metaProvider: Provider = {
         access_token: tokens.accessToken,
       });
       const res = await fetch(`${GRAPH}/${accountId}/videos`, { method: "POST", body });
-      const j = (await res.json().catch(() => ({}))) as {
+      const j = (await res.json().catch(() => null) ?? {}) as {
         id?: unknown;
         error?: { code?: number; message?: string };
       };
@@ -557,7 +556,7 @@ export const metaProvider: Provider = {
         method: "POST",
         body: new URLSearchParams({ creation_id: containerId, access_token: igRawToken }),
       });
-      const pubj = (await pub.json().catch(() => ({}))) as {
+      const pubj = (await pub.json().catch(() => null) ?? {}) as {
         id?: unknown;
         error?: { code?: number; message?: string };
       };
@@ -587,7 +586,7 @@ export const metaProvider: Provider = {
       if (!upload.ok || uploaded.success === false) throw classifyMetaError(upload.status, uploaded.error, "pre_commit", upload);
       await beforeSend(pollFacebookVideo(init.video_id, tokens.accessToken, true));
       const finish = await fetch(`${edge}?upload_phase=finish&video_state=PUBLISHED&video_id=${encodeURIComponent(init.video_id)}&access_token=${encodeURIComponent(tokens.accessToken)}`, { method: "POST" });
-      const result = await finish.json().catch(() => ({})) as { success?: boolean; post_id?: unknown; error?: { code?: number; message?: string } };
+      const result = (await finish.json().catch(() => null) ?? {}) as { success?: boolean; post_id?: unknown; error?: { code?: number; message?: string } };
       if (!finish.ok || result.success !== true) throw commitError("Facebook", finish, result);
       return { providerHandle: asString(result.post_id) ?? init.video_id };
     }
@@ -610,7 +609,7 @@ export const metaProvider: Provider = {
         method: "POST",
         body: new URLSearchParams({ photo_id: photoId, access_token: tokens.accessToken }),
       });
-      const storyJson = (await storyRes.json().catch(() => ({}))) as {
+      const storyJson = (await storyRes.json().catch(() => null) ?? {}) as {
         success?: boolean;
         post_id?: unknown;
         id?: unknown;
@@ -643,7 +642,7 @@ export const metaProvider: Provider = {
       method: "POST",
       body: new URLSearchParams({ creation_id: containerId, access_token: igRawToken }),
     });
-    const pubj = (await pub.json().catch(() => ({}))) as {
+    const pubj = (await pub.json().catch(() => null) ?? {}) as {
       id?: unknown;
       error?: { code?: number; message?: string };
     };

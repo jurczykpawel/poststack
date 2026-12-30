@@ -185,6 +185,26 @@ describe("Instagram Story video over 60 s", () => {
     expect((await delivery(id))?.status).toBe("sent");
   });
 
+  it("a part of the old video is not counted as a part of the video that replaced it", async () => {
+    const id = (await publishStoryVideo("instagram", 125)).delivery.id;
+    const first = held<{ providerHandle: string }>();
+    const pub = vi.spyOn(metaProvider, "publishStory").mockImplementationOnce(first.call);
+    const old = processPublish({ postId: id }, helpers);
+    await first.entered;
+    await ageAttempt(id);
+    await (await import("./publish-worker")).stuckSendingSweep();
+    await (await import("./service")).retryPost(id, workspaceId, { status: "unknown", attempts: 1 });
+    const [file] = await db.insert(s.media).values({ workspace_id: workspaceId, checksum: "other", storage_key: "k2", url: "https://cdn.example/other", kind: "video", duration_sec: 125 }).returning();
+    const { payload } = (await delivery(id))!;
+    await db.update(s.deliveries).set({ payload: { ...(payload as object), media: [{ mediaId: file!.id }] } }).where(eq(s.deliveries.id, id));
+    first.answer({ providerHandle: "OLD" });
+    await old;
+    expect((await delivery(id))?.payload).not.toHaveProperty("_storyClipHandles");
+    pub.mockResolvedValueOnce({ providerHandle: "N1" }).mockResolvedValueOnce({ providerHandle: "N2" }).mockResolvedValueOnce({ providerHandle: "N3" });
+    await processPublish({ postId: id }, helpers);
+    expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["N1", "N2", "N3"] } });
+  });
+
   it("publishes a 60 s video as one Story without splitting", async () => {
     const result = await publishStoryVideo("instagram", 60);
     expect(result.storySegments).toBe(1);

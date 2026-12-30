@@ -203,6 +203,27 @@ describe("publish-story worker (STORY1)", () => {
     expect(sent).toMatchObject({ status: "sent", platform_message_id: "S1", payload: { storyClipHandles: ["S1", "S2", "S3"] } });
   });
 
+  it("keeps the published clips while the Story waits for the channel to be reconnected", async () => {
+    const { channelId, deliveryId } = await seed();
+    await db.update(schema.channels).set({ default_auto_story_mode: "media" }).where(eq(schema.channels.id, channelId));
+    const clips = [1, 2].map(i => `https://bucket.example/stories/${deliveryId}/clip-${i}.mp4`);
+    prepareStoryMedia.mockResolvedValue({ mediaUrls: clips, mediaKind: "video" });
+    const { TokenInvalidError } = await import("@/lib/providers/errors");
+    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockResolvedValueOnce({ providerHandle: "S1" })
+      .mockRejectedValueOnce(new TokenInvalidError("reconnect"))
+      .mockResolvedValueOnce({ providerHandle: "S2" });
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    const job = { ...helpers, job: { id: "story", attempts: 1, max_attempts: 3 } } as JobHelpers;
+    await processPublishStory(args, job);
+    const row = () => db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(await row()).toMatchObject({ status: "held", payload: { storyClipHandles: ["S1"] } });
+    await db.update(schema.channels).set({ status: "active" }).where(eq(schema.channels.id, channelId));
+    await processPublishStory(args, job);
+    expect(pub.mock.calls.map(call => call[0].mediaUrl)).toEqual([clips[0], clips[1], clips[1]]);
+    expect(await row()).toMatchObject({ status: "sent", payload: { storyClipHandles: ["S1", "S2"] } });
+  });
+
   it("publishes a Story once when its outcome is unclear", async () => {
     const { channelId, deliveryId } = await seed();
     fakeRenderer();

@@ -601,7 +601,7 @@ describe("meta.publish — IG-Login single-login routing (IGFU1)", () => {
 });
 
 // A success that names no result: the post may already be live.
-const UNREADABLE = [["an empty body", ""], ["cut-off JSON", '{"id":"17'], ["JSON without an id", "{}"]] as const;
+const UNREADABLE = [["an empty body", ""], ["cut-off JSON", '{"id":"17'], ["JSON without an id", "{}"], ["null", "null"]] as const;
 const FB = { subKind: "facebook_page" };
 const post = (format: string, mediaKind?: string, channelMetadata: Record<string, unknown> = FB) => () => metaProvider.publish({
   tokens, accountId: "ACCT", channelMetadata, mediaUrls: format === "text" ? [] : ["https://cdn/x"],
@@ -622,11 +622,11 @@ const STEPS: [string, "Facebook" | "Instagram", () => Promise<unknown>, string][
   ["Instagram Story", "Instagram", story("image", "instagram"), "/media_publish"],
 ];
 
-function answerLastStep(last: string, reply: string, status = 200) {
+function answerLastStep(last: string, reply: string, status = 200, headers?: Record<string, string>) {
   vi.stubEnv("META_PUBLISH_POLL_DELAY_MS", "0");
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes(last)) return new Response(reply, { status });
+    if (url.includes(last)) return new Response(reply, { status, headers });
     if (url.includes("upload_phase=start")) return Response.json(REC.fbReelStart);
     if (url === REC.fbReelStart.upload_url) return new Response(REC.fbReelUpload);
     if (url.includes("?fields=status_code")) return new Response(REC.igFinished);
@@ -644,6 +644,11 @@ describe("meta.publish — answer to the publishing step", () => {
       answerLastStep(last, reply);
       await expect(run()).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain", message: `${network} did not confirm the post (200).` });
     });
+
+  it.each(STEPS)("%s: a 503 asking to wait does not prove that nothing was published", async (_step, network, run, last) => {
+    answerLastStep(last, "", 503, { "retry-after": "60" });
+    await expect(run()).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain", message: `${network} did not confirm the post (503).` });
+  });
 
   it.each(STEPS.flatMap(([step, , run, last]) => ([[190, TokenInvalidError], [10, PermissionError], [100, PermanentError]] as const)
     .map(([code, kind]) => [step, code, run, last, kind] as const)))(
