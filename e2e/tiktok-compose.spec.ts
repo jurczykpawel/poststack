@@ -393,7 +393,7 @@ for (const width of [1440, 390]) {
       expect(delivered.status()).toBe(200);
       await expect(async () => {
         await page.goto("/inbox");
-        await page.getByText("TikTok user").first().click();
+        await page.getByText("TikTok user").first().click({ timeout: 2_000 }); // the comment may land after this load: try again
         await expect(page.getByText("The link is in our bio").first()).toBeVisible();
       }).toPass({ timeout: 20_000 });
       await page.screenshot({ path: testInfo.outputPath(`zernio-inbox-${width}.png`) });
