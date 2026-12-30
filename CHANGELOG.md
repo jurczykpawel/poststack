@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-30
+
 ### Changed
 
 - A post that was not sent can be corrected with Edit, in Content, in Queue or through the API, and then sent again with Retry. <!-- docs: src/lib/api/openapi.ts README.md -->
