@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -150,6 +150,31 @@ describe("publishPost", () => {
     });
     const deliveries = await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS));
     expect(deliveries.length).toBe(1);
+  });
+
+  it("refuses a post changed while its request was being prepared, and sends the new text next time", async () => {
+    const { channelId, postId } = await fixtures();
+    const { patchPost } = await import("./service");
+    const jobs = async () => (await db.execute(sql`select 1 from graphile_worker.jobs where task_identifier = 'publish'`)).rows.length;
+    const before = await jobs();
+    const edited: PublishPostDeps = { registerMedia: async (url, ws) => {
+      await patchPost(postId, ws, { description: "new text" });
+      return fakeRegister.registerMedia(url, ws);
+    } };
+    await expect(publishPost({ postId, channelId, when: "now" }, WS, edited)).rejects.toMatchObject({
+      status: 409, code: "conflict", message: "This post changed while it was being published. Check it and publish it again.",
+    });
+    expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(0);
+    expect(await jobs()).toBe(before);
+    expect(await db.query.posts.findFirst({ where: eq(schema.posts.id, postId) })).toMatchObject({ description: "new text", status: "planned", delivery_id: null });
+    const { delivery } = await publishPost({ postId, channelId, when: "now" }, WS, fakeRegister);
+    expect((delivery.payload as { caption: string }).caption).toBe("new text\n\n#a #b");
+  });
+
+  it("publishes an untouched post whose time of change was written with microseconds", async () => {
+    const { channelId, postId } = await fixtures();
+    await db.execute(sql`update posts set updated_at = '2026-01-01 10:00:00.123456' where id = ${postId}`);
+    await expect(publishPost({ postId, channelId, when: "now" }, WS, fakeRegister)).resolves.toBeDefined();
   });
 
   it("404 for an unknown post; 422 when the post has no media", async () => {

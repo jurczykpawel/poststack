@@ -19,6 +19,7 @@ import { listContent, getContent, getPost, patchPost, shownStatus, UPLOAD_STARTE
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
+import { POST_CHANGED_WHILE_PUBLISHING } from "@/lib/content/publish";
 import { renderPage } from "../layout";
 import { statusBadge, statusLabel, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
@@ -634,7 +635,8 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const results = await publishPosts(postIds, when, a.workspaceId);
     const ok = results.filter((res) => res.ok).length;
     const failed = results.length - ok;
-    const why = results.some((res) => !res.ok && res.reason === ARTICLE_URL_NEEDED) ? `: ${ARTICLE_URL_NEEDED}` : "";
+    const said = results.flatMap((res) => res.ok ? [] : [res.reason]).find((reason) => reason === ARTICLE_URL_NEEDED || reason === POST_CHANGED_WHILE_PUBLISHING);
+    const why = said ? `: ${said}` : "";
     const panel = await renderPublishPanel(a.workspaceId, id);
     if (!panel) return c.text("not found", 404);
     if (isHtmx(c)) {

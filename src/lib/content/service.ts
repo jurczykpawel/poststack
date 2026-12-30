@@ -275,9 +275,19 @@ function postFiles(post: PostRow): string {
 /** A failed delivery keeps the time it failed. */
 const editedAt = (delivery: DeliveryRow) => delivery.status === "failed" ? delivery.updated_at : new Date();
 
+/** Locks a post together with every post sharing its delivery, by id: the one order all writers use. */
+async function lockPost(id: string, workspaceId: string, tx: DbTx): Promise<PostRow | undefined> {
+  const [seen] = await tx.select({ deliveryId: posts.delivery_id }).from(posts)
+    .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId)));
+  if (!seen) return undefined;
+  const locked = await tx.select().from(posts)
+    .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
+    .orderBy(posts.id).for("update");
+  return locked.find((p) => p.id === id);
+}
+
 async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx): Promise<PostRow | undefined> {
-  const [existing] = await tx.select().from(posts)
-    .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).for("update");
+  const existing = await lockPost(id, workspaceId, tx);
   if (!existing) return undefined;
   await assertCollaboratorsLicensed(patch.instagramCollaborators);
   if (patch.scheduledDate !== undefined && existing.delivery_id) {
@@ -383,14 +393,8 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
 
 /** Locks the post and cancels its delivery, unless another post still uses that delivery. */
 async function stopPostDelivery(id: string, workspaceId: string, tx: DbTx): Promise<void> {
-  const own = and(eq(posts.id, id), eq(posts.workspace_id, workspaceId));
-  const [seen] = await tx.select({ deliveryId: posts.delivery_id }).from(posts).where(own);
-  if (!seen) return;
   // Same lock order as cancelDelivery: every post of the delivery by id, then the delivery.
-  const locked = await tx.select({ id: posts.id, deliveryId: posts.delivery_id }).from(posts)
-    .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
-    .orderBy(posts.id).for("update");
-  const deliveryId = locked.find((p) => p.id === id)?.deliveryId;
+  const deliveryId = (await lockPost(id, workspaceId, tx))?.delivery_id;
   if (!deliveryId) return;
   const linked = await tx.select({ id: posts.id }).from(posts)
     .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, deliveryId)));

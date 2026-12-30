@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -197,5 +197,27 @@ describe("editorial posts service (workspace-scoped)", () => {
     const r = await svc.listPosts({ workspaceId: WS, limit: 10, q: "hello" });
     expect(r.items.length).toBe(1);
     expect(r.items[0]!.description).toContain("hello");
+  });
+});
+
+describe("two edits of posts sharing one delivery", () => {
+  it("a new time for one post and a new text for the delivery both finish", async () => {
+    if (!TEST_DB) return;
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `shared-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [file] = await db.insert(schema.media).values({ workspace_id: WS, checksum: `shared-${Date.now()}`, storage_key: "k", url: "https://cdn/x.mp4", kind: "video" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [{ mediaId: file!.id }] }, scheduled_at: at, run_at: at }).returning();
+    const ids = (await db.insert(schema.posts).values([1, 2].map(() => ({ workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id, video_url: "https://cdn/x.mp4" }))).returning()).map(p => p.id).sort();
+    const waiting = async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n);
+    let edits!: Promise<PromiseSettledResult<unknown>[]>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.posts).where(eq(schema.posts.id, ids[0]!)).for("update");
+      const text = svc.editDeliveryText(delivery!.id, WS, "new text");
+      await expect.poll(waiting).toBe(1);
+      const time = svc.patchPost(ids[1]!, WS, { scheduledDate: new Date(at.getTime() + 60_000).toISOString() });
+      edits = Promise.allSettled([text, time]);
+      await expect.poll(waiting).toBe(2);
+    });
+    expect((await edits).map(r => r.status === "rejected" ? String(r.reason?.cause?.code ?? r.reason) : "ok")).toEqual(["ok", "ok"]);
   });
 });
