@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 let db: typeof import("@/lib/db").db;
@@ -197,5 +197,81 @@ describe("editorial posts service (workspace-scoped)", () => {
     const r = await svc.listPosts({ workspaceId: WS, limit: 10, q: "hello" });
     expect(r.items.length).toBe(1);
     expect(r.items[0]!.description).toContain("hello");
+  });
+});
+
+describe("two edits of posts sharing one delivery", () => {
+  it("a new time for one post and a new text for the delivery both finish", async () => {
+    if (!TEST_DB) return;
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `shared-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [file] = await db.insert(schema.media).values({ workspace_id: WS, checksum: `shared-${Date.now()}`, storage_key: "k", url: "https://cdn/x.mp4", kind: "video" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [{ mediaId: file!.id }] }, scheduled_at: at, run_at: at }).returning();
+    const ids = (await db.insert(schema.posts).values([1, 2].map(() => ({ workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id, video_url: "https://cdn/x.mp4" }))).returning()).map(p => p.id).sort();
+    const waiting = async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n);
+    let edits!: Promise<PromiseSettledResult<unknown>[]>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.posts).where(eq(schema.posts.id, ids[0]!)).for("update");
+      const text = svc.editDeliveryText(delivery!.id, WS, "new text");
+      await expect.poll(waiting).toBe(1);
+      const time = svc.patchPost(ids[1]!, WS, { scheduledDate: new Date(at.getTime() + 60_000).toISOString() });
+      edits = Promise.allSettled([text, time]);
+      await expect.poll(waiting).toBe(2);
+    });
+    expect((await edits).map(r => r.status === "rejected" ? String(r.reason?.cause?.code ?? r.reason) : "ok")).toEqual(["ok", "ok"]);
+  });
+
+  it("moving one plan and canceling the shared delivery both finish", async () => {
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `plan-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [] }, scheduled_at: at, run_at: at }).returning();
+    const plan = await svc.createContent({ title: "Plan" }, WS);
+    const ids = (await db.insert(schema.posts).values([1, 2].map(() => ({ workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id }))).returning()).map(p => p.id).sort();
+    await db.update(schema.posts).set({ content_id: plan.id }).where(eq(schema.posts.id, ids[1]!));
+    const { cancelDelivery } = await import("@/lib/deliveries/service");
+    const waiting = async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n);
+    let both!: Promise<PromiseSettledResult<unknown>[]>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.posts).where(eq(schema.posts.id, ids[1]!)).for("update");
+      const move = svc.rescheduleContent(plan.id, WS, new Date(at.getTime() + 60_000).toISOString());
+      await expect.poll(waiting).toBe(1);
+      const cancel = cancelDelivery(delivery!.id, WS);
+      both = Promise.allSettled([move, cancel]);
+      await expect.poll(waiting).toBe(2);
+    });
+    expect((await both).map(r => r.status === "rejected" ? String(r.reason?.cause?.code ?? r.reason) : "ok")).toEqual(["ok", "ok"]);
+  });
+});
+
+describe("moving a plan whose only post is being deleted", () => {
+  it("leaves the time of a post outside the plan alone", async () => {
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `gone-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [] }, scheduled_at: at, run_at: at }).returning();
+    const plan = await svc.createContent({ title: "Plan" }, WS);
+    const [own] = await db.insert(schema.posts).values([plan.id, null].map((content_id) => ({ workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id, content_id }))).returning();
+    let move!: Promise<PromiseSettledResult<void>[]>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.posts).where(eq(schema.posts.delivery_id, delivery!.id)).orderBy(schema.posts.id).for("update");
+      move = Promise.allSettled([svc.rescheduleContent(plan.id, WS, new Date(at.getTime() + 60_000).toISOString())]);
+      await expect.poll(async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n)).toBe(1);
+      await tx.delete(schema.posts).where(eq(schema.posts.id, own!.id));
+    });
+    expect((await move)[0]).toMatchObject({ status: "rejected", reason: { status: 409 } });
+    expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, delivery!.id) }))?.scheduled_at).toEqual(at);
+  });
+});
+
+describe("a post id written in capitals", () => {
+  it("is the same post for an edit and for a removal, which also stops its delivery", async () => {
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `caps-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [] }, scheduled_at: at, run_at: at }).returning();
+    // Letters in every id, so that upper case always differs.
+    const id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    await db.insert(schema.posts).values({ id, workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id });
+    expect(await svc.patchPost(id.toUpperCase(), WS, { notes: "n" })).toMatchObject({ id, notes: "n" });
+    expect(await svc.deletePost(id.toUpperCase(), WS)).toBe(true);
+    expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, delivery!.id) }))?.status).toBe("canceled");
   });
 });

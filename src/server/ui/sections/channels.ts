@@ -390,6 +390,7 @@ const CHANNEL_ERRORS: Record<string, string> = {
   youtube_not_configured: "YouTube isn’t configured on this instance. Ask the instance administrator to set it up.",
   gmail_not_configured: "Gmail isn’t configured on this instance. Ask the instance administrator to set it up.",
   yt_no_channel: "No YouTube channel was found for this Google account.",
+  yt_no_access: "Google did not give access to YouTube. Connect again and tick the YouTube permissions.",
   linkedin_limit: "LinkedIn can refresh at most 50 channels per connection, including existing channels. Pause, disable or remove some LinkedIn channels, then reconnect.",
   oauth_failed: "Connection failed. Please try again.",
   scope_unavailable: "The provider's app does not allow the requested permissions. For LinkedIn Company Pages, add the Community Management API product to the LinkedIn app, or connect your profile instead.",

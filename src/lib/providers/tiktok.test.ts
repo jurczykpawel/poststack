@@ -381,3 +381,26 @@ describe("TikTok Direct Post settings", () => {
     expect(calls.find(c => c.init?.method === "PUT")?.init?.body).toEqual(bytes);
   });
 });
+
+describe("TikTok video init", () => {
+  const publish = () => tiktokProvider.publish({ tokens, accountId: "tt1", mediaUrls: ["https://cdn/x.mp4"], request: { format: "video", media: [{ mediaId: "m" }] } });
+  const init = (text: string, status = 200) => vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, req?: RequestInit) =>
+    String(input).includes("/video/init/") ? new Response(text, { status }) : new Response(new Uint8Array(8), { status: req?.method === "HEAD" ? 200 : 206 })));
+
+  it.each([["", 200], ['{"data":{"publish_', 200], ["{}", 200], ["", 500]] as const)("PULL_FROM_URL: %j with %s is unconfirmed", async (reply, status) => {
+    vi.stubEnv("TIKTOK_PULL_URL_PREFIX", "https://cdn/");
+    init(reply, status);
+    await expect(publish()).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain" });
+  });
+
+  it("PULL_FROM_URL: a returned id is followed even when the answer has no error code", async () => {
+    vi.stubEnv("TIKTOK_PULL_URL_PREFIX", "https://cdn/");
+    init('{"data":{"publish_id":"p"}}');
+    await expect(publish()).resolves.toEqual({ providerHandle: "p", processing: true });
+  });
+
+  it("FILE_UPLOAD: nothing exists before the upload, so 500 is safe to run again", async () => {
+    init("", 500);
+    await expect(publish()).rejects.toMatchObject({ kind: "transient", phase: "pre_commit" });
+  });
+});

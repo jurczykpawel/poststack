@@ -9,6 +9,8 @@ import { randomBytes } from "crypto";
 import type { ConnectedAccount } from "@/lib/platforms/base";
 import { hasFeature, ProRequiredError } from "@/lib/license/gate";
 import { checkGrantedScopes } from "./granted-scopes";
+import { refreshGoogleAccessToken, YouTubeApiError } from "@/lib/youtube/client";
+import type { GoogleApp } from "@/lib/platforms/google-oauth";
 import { emitEventNow } from "@/lib/events";
 
 const META_PLATFORMS = new Set<Platform>(["facebook", "instagram"]);
@@ -43,9 +45,26 @@ type ChannelConnectionMode = (typeof connModeEnum.enumValues)[number];
 
 const MAX_ACCOUNTS_PER_OAUTH = 50;
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Every caller takes the channel first and the Google account second, so two of them cannot deadlock. */
+export async function lockChannelAccount(tx: Tx, platform: Platform, platformId: string, googleAccountId?: string | null) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`channel:${platform}:${platformId}`}))`);
+  if (googleAccountId) await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`google-account:${googleAccountId}`}))`);
+}
+
+/** Throws when Google says the access is gone; an unclear answer lets the channel be saved. */
+async function assertGoogleAccess(refreshToken: string, app: GoogleApp) {
+  try {
+    await refreshGoogleAccessToken({ refreshToken, ...app });
+  } catch (error) {
+    if (error instanceof YouTubeApiError && error.reconnectRequired) throw error;
+  }
+}
+
 // Under the account advisory lock, include disabled and removed rows in recovery
 // without changing live ownership, token merging or event classification.
-async function lockRecovery(tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+async function lockRecovery(tx: Tx,
   workspaceId: string, platform: Platform, platformId: string, preserveStatus: boolean, deferDrain?: boolean) {
   const [previous] = await tx.select({ status: channels.status, deleted: channels.deleted_at, token: channels.token_encrypted })
     .from(channels).where(and(eq(channels.workspace_id, workspaceId), eq(channels.platform, platform),
@@ -110,6 +129,8 @@ export async function upsertChannels(
      * If no live channel exists for the account, a minimal IG-Login-only channel is created.
      */
     augmentMessagingToken?: { token: string; expiresAt: Date };
+    /** The Google app that issued the refresh token: it is tried once under the locks, before saving. */
+    googleApp?: () => GoogleApp | Promise<GoogleApp>;
   } = {}
 ): Promise<{ recoveredChannelIds: string[]; savedPlatformIds: string[] }> {
   const connectionMode = opts.connectionMode ?? "oauth";
@@ -123,6 +144,8 @@ export async function upsertChannels(
   if (opts.augmentMessagingToken) {
     return augmentMessagingTokens(workspaceId, platform, accounts, opts.augmentMessagingToken, connectionMode, opts.deferDrain);
   }
+
+  const googleApp = await opts.googleApp?.();
 
   // One transaction for every account: either all channels are written or none is,
   // so a later account's rejection rolls back the earlier ones instead of leaving
@@ -160,7 +183,6 @@ export async function upsertChannels(
     );
     const out: { platformId: string; channelId: string; recovered: boolean; isNew: boolean; displayName: string }[] = [];
     for (const account of ordered) {
-      const lockKey = `channel:${platform}:${account.platformId}`;
       // Plaintext token-death clock for the badge + proactive expiry cron (no decrypt needed).
       // Page/System-User tokens carry no expires_at → NULL (permanent).
       const tokenExpiresAt =
@@ -170,7 +192,8 @@ export async function upsertChannels(
 
       // Serialize concurrent connects for this exact account; the lock releases on
       // commit, so the ownership check and the insert are one critical section.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+      await lockChannelAccount(tx, platform, account.platformId, account.googleAccountId);
+      if (googleApp && account.tokens.refresh_token) await assertGoogleAccess(account.tokens.refresh_token, googleApp);
 
       // Look at the LIVE (non-disabled) owner only. The partial unique index
       // guarantees at most one such row per account, so this is deterministic —
@@ -229,6 +252,7 @@ export async function upsertChannels(
           profile_picture: account.profilePicture ?? null,
           video_carousel: account.videoCarousel ?? "unknown",
           token_encrypted: encryptedTokens,
+          google_account_id: account.googleAccountId ?? null,
           webhook_secret: randomBytes(32).toString("hex"),
           status: "active",
           connection_mode: connectionMode,
@@ -248,6 +272,7 @@ export async function upsertChannels(
             profile_picture: account.profilePicture ?? null,
             video_carousel: account.videoCarousel ?? "unknown",
             token_encrypted: encryptedTokens,
+            google_account_id: account.googleAccountId ?? null,
             status: recovery.status,
             deleted_at: null,
             last_error: null,

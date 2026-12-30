@@ -19,6 +19,9 @@ import { assertFirstCommentFits } from "./first-comment";
 
 export type DeliveryRow = typeof deliveries.$inferSelect;
 
+/** States whose content can still be changed. A failed delivery is sent again only by Retry. */
+export const EDITABLE_STATUSES: readonly string[] = ["scheduled", "held", "failed"];
+
 export interface CreateDeliveryInput {
   channelId: string;
   scheduledAt: string; // ISO

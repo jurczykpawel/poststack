@@ -1,5 +1,5 @@
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, PublishRequest, TokenSet } from "./types";
-import { PermanentError, PermissionError, TransientError, type PublishPhase } from "./errors";
+import { PermanentError, PermissionError, TransientError, UnconfirmedPublishError, type PublishPhase } from "./errors";
 import { classifyHttp } from "./http";
 import { asString } from "./util";
 
@@ -35,6 +35,8 @@ async function call(token: string, method: string, payload: Record<string, unkno
   }
   const body = (await res.json().catch(() => ({}))) as TgBody;
   if (res.ok && body.ok) return body.result;
+  // A send answered 2xx without saying no may have been delivered.
+  if (res.ok && body.ok !== false && method.startsWith("send")) throw new UnconfirmedPublishError("Telegram", res.status);
   const description = body.description ?? String(res.status);
   if (PERMISSION_MARKERS.some((m) => description.toLowerCase().includes(m))) {
     throw new PermissionError(`${PERMISSION_HINT} (${description})`);

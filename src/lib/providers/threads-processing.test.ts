@@ -206,3 +206,41 @@ describe("Threads post link", () => {
     expect(fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish"))).toHaveLength(1);
   });
 });
+
+describe("Threads status answer without a status", () => {
+  it.each([["no status", {}], ["an unknown status", { status: "SOMETHING_NEW" }]])(
+    "after a lost publish answer, %s is checked again and publish is sent once", async (_what, answer) => {
+      fixture(); const handle = await start(); await poll(handle);
+      let status: Record<string, unknown> = { status: "FINISHED" };
+      const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).includes("threads_publish")) throw new Error("lost");
+        return init?.method ? Response.json({ id: "1" }) : Response.json(status);
+      });
+      vi.stubGlobal("fetch", fetcher);
+      await expect(poll(handle)).rejects.toThrow("lost");
+      status = answer;
+      expect(await poll(handle)).toMatchObject({ state: "accepted" });
+      status = { status: "PUBLISHED" };
+      expect(await poll(handle)).toMatchObject({ state: "published" });
+      expect(fetcher.mock.calls.filter(([url]) => String(url).includes("threads_publish"))).toHaveLength(1);
+    });
+
+  it("after a lost publish answer, a refused status check leaves the post unconfirmed", async () => {
+    fixture(); const handle = await start(); await poll(handle);
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("threads_publish")) throw new Error("lost");
+      return Response.json({ status: "FINISHED" });
+    }));
+    await expect(poll(handle)).rejects.toThrow("lost");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "no access" } }, { status: 403 })));
+    await expect(poll(handle)).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain" });
+  });
+
+  it("before publishing, a missing status is checked again", async () => {
+    fixture(); const handle = await start(); await poll(handle);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+    expect(await poll(handle)).toMatchObject({ state: "accepted" });
+    fixture();
+    expect(await poll(handle)).toMatchObject({ state: "published" });
+  });
+});

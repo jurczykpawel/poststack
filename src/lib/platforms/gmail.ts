@@ -94,7 +94,7 @@ export class GmailProvider extends EmailProvider {
 
   async authenticate(code: string, redirectUri: string): Promise<ConnectedAccount[]> {
     const app = await resolveGoogleApp("");
-    const tokens = await exchangeGoogleCode(code, redirectUri, app);
+    const { googleAccountId, ...tokens } = await exchangeGoogleCode(code, redirectUri, app);
     const res = await fetch(`${API}/profile`, {
       headers: { authorization: `Bearer ${tokens.access_token}` },
     });
@@ -109,6 +109,7 @@ export class GmailProvider extends EmailProvider {
         platformId: profile.emailAddress,
         displayName: profile.emailAddress,
         tokens,
+        googleAccountId,
       },
     ];
   }

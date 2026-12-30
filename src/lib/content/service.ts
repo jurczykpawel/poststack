@@ -1,12 +1,12 @@
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
-import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, type DbTx } from "@/lib/deliveries/service";
+import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, validateDeliveryRequest, EDITABLE_STATUSES, type DbTx, type DeliveryRow } from "@/lib/deliveries/service";
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
-import { preparePublishRequest } from "./publish";
+import { POST_OPTIONS, preparePublishRequest, postPublishOptions } from "./publish";
 import { validate } from "@/lib/providers/validate";
 import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
@@ -255,12 +255,39 @@ export async function getPost(id: string, workspaceId: string): Promise<PostRow 
   return db.query.posts.findFirst({ where: and(eq(posts.id, id), eq(posts.workspace_id, workspaceId)) });
 }
 
-const PENDING_STATUSES: readonly string[] = ["scheduled", "held"];
-const NOT_PENDING = "Delivery is already publishing or no longer pending; only scheduled or held deliveries can be edited";
+const NOT_PENDING = "Delivery is already publishing or finished; only scheduled, held or failed deliveries can be edited";
+export const UPLOAD_STARTED = "The upload to YouTube has already started, so this post cannot be changed. Check your YouTube channel. If the video is not there, cancel the post in Queue and publish it again.";
+const TIKTOK_CONSENT = "A TikTok Direct Post needs the creator's consent to a new file or new settings. Cancel the delivery, change the post and publish it again with tiktokConsent.";
+const STORY_PUBLISHED = "Part of this Story is already published, so its files cannot be changed.";
+
+function assertContentEditable(delivery: DeliveryRow | undefined): asserts delivery is DeliveryRow {
+  if (!delivery || !EDITABLE_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+  // The video may already exist on YouTube; a new upload could create a second one.
+  if ((delivery.payload as Record<string, unknown>)._youtubeUploadSession) throw new ApiError("conflict", UPLOAD_STARTED, 409);
+}
+
+/** The files a post publishes, whichever of its fields holds them. */
+function postFiles(post: PostRow): string {
+  const urls = Array.isArray(post.media_urls) ? post.media_urls as unknown[] : [];
+  return JSON.stringify([post.video_url || post.media_url || urls[0], urls.length > 1 ? urls : []]);
+}
+
+/** A failed delivery keeps the time it failed. */
+const editedAt = (delivery: DeliveryRow) => delivery.status === "failed" ? delivery.updated_at : new Date();
+
+/** Locks a post together with every post sharing its delivery, by id: the one order all writers use. */
+async function lockPost(id: string, workspaceId: string, tx: DbTx): Promise<PostRow | undefined> {
+  const [seen] = await tx.select({ deliveryId: posts.delivery_id }).from(posts)
+    .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId)));
+  if (!seen) return undefined;
+  const locked = await tx.select().from(posts)
+    .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
+    .orderBy(posts.id).for("update");
+  return locked.find((p) => p.id === id.toLowerCase()); // an id may arrive in capitals
+}
 
 async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx): Promise<PostRow | undefined> {
-  const [existing] = await tx.select().from(posts)
-    .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).for("update");
+  const existing = await lockPost(id, workspaceId, tx);
   if (!existing) return undefined;
   await assertCollaboratorsLicensed(patch.instagramCollaborators);
   if (patch.scheduledDate !== undefined && existing.delivery_id) {
@@ -274,19 +301,30 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const [delivery] = await tx.select().from(deliveries).where(and(
       eq(deliveries.id, existing.delivery_id), eq(deliveries.workspace_id, workspaceId),
     )).for("update");
-    if (!delivery || !PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    assertContentEditable(delivery);
     await assertDeliveryChannel(delivery.id, workspaceId, tx);
     const updated = { ...existing, ...values } as PostRow;
-    const mediaChanged = ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
-    const previous = delivery.payload as PublishRequest;
+    const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number };
+    const { _storyClipHandles, _retriedAtAttempt } = previous;
+    const publishedClips = !!_storyClipHandles?.length;
+    const newFiles = postFiles(updated) !== postFiles(existing);
+    if (publishedClips && newFiles) throw new ApiError("conflict", STORY_PUBLISHED, 409);
+    // Consent to a Direct Post covers its file and settings, and only publishing asks for it.
+    if (delivery.status === "failed" && updated.platform === "tiktok" && updated.tiktok_publish_mode === "direct"
+      && (newFiles || updated.ai_disclosure !== existing.ai_disclosure || JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing)))) {
+      throw new ApiError("conflict", TIKTOK_CONSENT, 409);
+    }
+    const mediaChanged = !publishedClips && ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     let next = 0; // unchanged files keep their own handle, so each one is still checked as its own kind
     const deps = !mediaChanged && previous.media?.[0]
       ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
-    const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, mediaChanged ? undefined : delivery.format);
+    const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, newFiles ? undefined : delivery.format);
     if (!mediaChanged) request.media = previous.media;
-    // These three come from the post alone, so a cleared one must not survive from the old payload.
-    const { collaborators: _c, altTexts: _a, trialReel: _t, ...kept } = previous.options ?? {};
-    const payload = { ...request, options: { ...kept, ...request.options } };
+    if (updated.platform === "youtube" && request.options?.localizations && !request.options.defaultLanguage) throw new ApiError("invalid_request", "YouTube translations need a default language", 422);
+    // What a post can choose comes from the post alone, so a cleared option must not survive.
+    const kept = { ...previous.options };
+    for (const name of POST_OPTIONS) delete kept[name];
+    const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;
     if (payload.format === "carousel") {
@@ -298,7 +336,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
       if ("firstComment" in patch) await assertFirstCommentFits(updated.platform, payload.firstComment);
     }
     await lockDeliveryMedia(tx, workspaceId, payload.media.map(m => m.mediaId), payload.options.coverUrl);
-    await tx.update(deliveries).set({ payload, format: payload.format, updated_at: new Date() })
+    await tx.update(deliveries).set({ payload, format: payload.format, updated_at: editedAt(delivery) })
       .where(and(eq(deliveries.id, delivery.id), eq(deliveries.workspace_id, workspaceId)));
   }
   const [row] = await tx.update(posts).set({ ...values, updated_at: new Date() })
@@ -311,7 +349,7 @@ export async function patchPost(id: string, workspaceId: string, patch: Partial<
   return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx));
 }
 
-/** Change what a pending delivery will publish. A linked editorial post stays the source of its caption. */
+/** Change what an unsent delivery will publish. A linked editorial post stays the source of its caption. */
 export async function editDeliveryText(id: string, workspaceId: string, text: string): Promise<void> {
   const value = text.trim();
   await db.transaction(async (tx) => {
@@ -321,7 +359,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId))).for("update");
     if (!delivery) throw new ApiError("not_found", "Delivery not found", 404);
     if (delivery.tiktok_confirmation === "required") throw new ApiError("conflict", "Review the TikTok settings to change this post", 409);
-    if (!PENDING_STATUSES.includes(delivery.status)) throw new ApiError("conflict", NOT_PENDING, 409);
+    assertContentEditable(delivery);
     await assertDeliveryChannel(id, workspaceId, tx);
     if (linked.length) {
       for (const post of linked) await patchPostTx(post.id, workspaceId, { description: value }, tx);
@@ -332,7 +370,7 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
     const payload = { ...(delivery.payload as PublishRequest), caption: value || undefined };
     const checked = validate(getProviderForPlatform(channel!.platform), payload, { platform: channel!.platform });
     if (!checked.ok) throw new ApiError("invalid_request", checked.errors.join("; "), 422);
-    await tx.update(deliveries).set({ payload, updated_at: new Date() })
+    await tx.update(deliveries).set({ payload, updated_at: editedAt(delivery) })
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId)));
   });
 }
@@ -345,9 +383,13 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
       // Posts updated elsewhere take a key-share lock on their content, so this one must allow it.
       .where(and(eq(contentTable.id, contentId), eq(contentTable.workspace_id, workspaceId))).for("no key update");
     if (!parent) throw new ApiError("not_found", "Content not found", 404);
+    // Posts outside this content that share a delivery move with it, so they are locked in the same order.
+    const own = and(eq(posts.content_id, contentId), eq(posts.workspace_id, workspaceId));
     const rows = await tx.select().from(posts)
-      .where(and(eq(posts.content_id, contentId), eq(posts.workspace_id, workspaceId))).orderBy(posts.id).for("update");
-    const linked = rows.filter((p) => p.delivery_id);
+      .where(and(eq(posts.workspace_id, workspaceId), or(own, inArray(posts.delivery_id, tx.select({ id: posts.delivery_id }).from(posts).where(own)))))
+      .orderBy(posts.id).for("update");
+    // While waiting for the locks an own post can be deleted, which leaves only the outside ones.
+    const linked = rows.filter((p) => p.delivery_id && p.content_id === parent.id);
     if (!linked.length) throw new ApiError("conflict", "Content has no scheduled deliveries", 409);
     for (const post of linked) await patchPostTx(post.id, workspaceId, { scheduledDate: scheduledAt }, tx);
   });
@@ -355,14 +397,8 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
 
 /** Locks the post and cancels its delivery, unless another post still uses that delivery. */
 async function stopPostDelivery(id: string, workspaceId: string, tx: DbTx): Promise<void> {
-  const own = and(eq(posts.id, id), eq(posts.workspace_id, workspaceId));
-  const [seen] = await tx.select({ deliveryId: posts.delivery_id }).from(posts).where(own);
-  if (!seen) return;
   // Same lock order as cancelDelivery: every post of the delivery by id, then the delivery.
-  const locked = await tx.select({ id: posts.id, deliveryId: posts.delivery_id }).from(posts)
-    .where(and(eq(posts.workspace_id, workspaceId), or(eq(posts.id, id), seen.deliveryId ? eq(posts.delivery_id, seen.deliveryId) : undefined)))
-    .orderBy(posts.id).for("update");
-  const deliveryId = locked.find((p) => p.id === id)?.deliveryId;
+  const deliveryId = (await lockPost(id, workspaceId, tx))?.delivery_id;
   if (!deliveryId) return;
   const linked = await tx.select({ id: posts.id }).from(posts)
     .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, deliveryId)));

@@ -145,6 +145,28 @@ test("the panel edits text and the menu cancels, without leaving the list", asyn
   expect(errors).toEqual([]);
 });
 
+test("a refused text keeps the list, the panel and the typed text", async ({ page, context }, testInfo) => {
+  await zoneCookie(context, testInfo.project.use.baseURL!);
+  const id = await seed("failed", `${PREFIX} too long later`, "now() - interval '1 minutes'", "Refused by the platform");
+  await db.query("UPDATE deliveries SET format='feed_post', payload = payload || '{\"format\":\"feed_post\"}' WHERE id=$1", [id]);
+  await gotoOk(page, `/queue?status=attention&open=${id}`);
+  await wired(page);
+  const panel = page.locator(".dl-detail");
+  const row = page.locator(`#data-list tr[data-row="${id}"]`);
+  await expect(row).toBeVisible();
+  const typed = "x".repeat(70_000);
+  await panel.getByLabel("Text").fill(typed);
+  const answer = page.waitForResponse((r) => r.url().endsWith(`/queue/${id}/text`));
+  await panel.getByRole("button", { name: "Save text" }).click();
+  expect((await answer).status()).toBe(422);
+  await expect(page.locator(".toasts")).toContainText("caption exceeds");
+  await expect(row).toBeVisible();
+  await expect(panel.getByLabel("Text")).toHaveValue(typed);
+  await expect(panel.getByRole("button", { name: "Save text" })).toBeEnabled();
+  expect(await captionOf(id)).toBe(`${PREFIX} too long later`);
+  await db.query("DELETE FROM deliveries WHERE id=$1", [id]);
+});
+
 test("full list pages and phone layout stay usable", async ({ page, context }, testInfo) => {
   await zoneCookie(context, testInfo.project.use.baseURL!);
   await page.setViewportSize({ width: 390, height: 844 });

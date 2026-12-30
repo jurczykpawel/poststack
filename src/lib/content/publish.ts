@@ -1,6 +1,6 @@
 import { parseScheduledAt } from "@/lib/deliveries/schedule";
 import { IMAGE_TYPES, VIDEO_TYPES } from "./schemas";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { posts, content as contentTable, channels, deliveries, brands, media } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
@@ -106,6 +106,14 @@ export function resolveFormat(
   const format = kind === "document" ? "document" : contentType === "story" && ["facebook", "instagram"].includes(platform) ? "story" : map ? map[kind] : kind === "video" ? "reel" : "image";
   return { format, kind };
 }
+
+/** Every option a post can set through `postPublishOptions` and `disclosureOptions`. */
+export const POST_OPTIONS = [
+  "collaborators", "altTexts", "trialReel", "aiDisclosed", "aiDisclosure",
+  "publishMode", "privacyLevel", "disableComment", "disableDuet", "disableStitch", "brandContentToggle", "brandOrganicToggle", "coverTimestampMs",
+  "privacyStatus", "tags", "categoryId", "madeForKids", "license", "embeddable", "publicStatsViewable", "notifySubscribers",
+  "defaultLanguage", "recordingDate", "localizations",
+];
 
 /**
  * Saved YouTube and TikTok choices contributed to a publish request. Every field is
@@ -220,6 +228,8 @@ function publishConflict(status: string): ApiError {
   return new ApiError("conflict", message, 409);
 }
 
+export const POST_CHANGED_WHILE_PUBLISHING = "This post changed while it was being published. Check it and publish it again.";
+
 /**
  * Publish (or schedule) an editorial post through the delivery engine, scoped to a workspace. Atomic:
  * locks the editorial post row, guards against double-publish, creates the delivery on the same
@@ -246,14 +256,14 @@ export async function publishPost(
 
 
   const delivery = await db.transaction(async (tx) => {
-    const locked = await tx.execute(
-      sql`SELECT delivery_id, status FROM posts WHERE id = ${input.postId} AND workspace_id = ${workspaceId} FOR UPDATE`,
-    );
-    const row = locked.rows[0] as { delivery_id: string | null; status: string } | undefined;
+    const [row] = await tx.select({ delivery_id: posts.delivery_id, status: posts.status, updated_at: posts.updated_at }).from(posts)
+      .where(and(eq(posts.id, input.postId), eq(posts.workspace_id, workspaceId))).for("update");
     if (!row) throw new ApiError("not_found", "Post not found", 404);
     if (row.delivery_id || row.status === "published") {
       throw publishConflict(row.status);
     }
+    // The request above was built from the first read.
+    if (row.updated_at.getTime() !== post.updated_at.getTime()) throw new ApiError("conflict", POST_CHANGED_WHILE_PUBLISHING, 409);
     const d = await createDelivery({ channelId: input.channelId, scheduledAt, request, waitForMedia: true }, workspaceId, tx);
     await tx
       .update(posts)

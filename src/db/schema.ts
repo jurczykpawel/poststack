@@ -300,6 +300,8 @@ export const channels = pgTable("channels", {
 	deleted_at: timestamp("deleted_at", { precision: 3, mode: 'date' }),
 	// Hidden: stays connected but filtered out of the default list (e.g. sandbox/old test accounts).
 	hidden_at: timestamp("hidden_at", { precision: 3, mode: 'date' }),
+	// Google account (`sub` of the ID token) behind a YouTube or Gmail channel. NULL = unknown.
+	google_account_id: text("google_account_id"),
 	gmail_query: text("gmail_query"),
 	gmail_sync_cursor: text("gmail_sync_cursor"),
 	// Gmail message ids already handled that the lookback window still lists, so a re-listed id is not
@@ -327,6 +329,7 @@ export const channels = pgTable("channels", {
 	index("channels_workspace_id_idx").using("btree", table.workspace_id.asc().nullsLast()),
 	index("channels_source_id_idx").using("btree", table.source_id.asc().nullsLast()),
 	index("channels_brand_idx").using("btree", table.workspace_id.asc().nullsLast(), table.brand_key.asc().nullsLast()),
+	index("channels_google_account_id_idx").on(table.google_account_id).where(sql`${table.google_account_id} IS NOT NULL`),
 	// Unique per (workspace, platform, platform_id) — FULL (not partial) so it can serve as the
 	// upsert ON CONFLICT arbiter. Reconnecting an account that was soft-deleted in this workspace
 	// hits this conflict and REVIVES the existing row (onConflictDoUpdate clears deleted_at) instead

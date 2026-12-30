@@ -11,13 +11,15 @@ import { documentName } from "@/lib/media/service";
 import { documentChip } from "../components/document-chip";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { isPending, shownError } from "./queue-data";
+import { CHANNEL_REMOVED, getDelivery } from "@/lib/deliveries/service";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { instagramFields, instagramPatch } from "../components/instagram-fields";
-import { listContent, getContent, getPost, patchPost, shownStatus, type PostRow } from "@/lib/content/service";
+import { listContent, getContent, getPost, patchPost, shownStatus, UPLOAD_STARTED, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, publishPosts } from "@/lib/content/publish-batch";
+import { POST_CHANGED_WHILE_PUBLISHING } from "@/lib/content/publish";
 import { renderPage } from "../layout";
 import { statusBadge, statusLabel, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
@@ -271,8 +273,9 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
       ${collaboratorStates(v.invites)}
+      ${post.waitingReason ? warning(post.waitingReason) : ""}
       ${post.delivery_id && isPending(post.status)
-        ? html`${post.waitingReason ? warning(post.waitingReason) : ""}${post.channelRemoved ? "" : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")}`
+        ? html`${post.channelRemoved ? "" : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")}`
         : ""}
     </div>`;
   }
@@ -571,15 +574,16 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       toastHeader(c, "warn", message);
       return c.html(html`<div class="notice notice-err" role="alert">${message.replace(/\.$/, "")}.</div>${frag}`);
     }
+    let saved: PostRow | undefined;
     try {
-      await patchPost(postId, a.workspaceId, parsed.data);
+      saved = await patchPost(postId, a.workspaceId, parsed.data);
     } catch (err) {
       // A pending article delivery cannot lose its URL.
       if (err instanceof ApiError && err.status === 422 && parsed.data.articleUrl === null) return articleUrlFailure(ARTICLE_URL_NEEDED);
       if (!(err instanceof ApiError)) throw err;
       // 409: publishing has started, so the card has no form left to hold the typed text.
       const started = err.status === 409;
-      const message = started ? NOT_EDITABLE : err.message;
+      const message = started && ![UPLOAD_STARTED, CHANNEL_REMOVED].includes(err.message) ? NOT_EDITABLE : err.message;
       const explained = started ? `${message} Your text is below in case you want to copy it.` : message;
       if (!isHtmx(c)) return c.text(`${explained}\n\n${typed.description}`, err.status as 400);
       const notice = html`<div class="notice notice-err" role="alert">${explained}${started
@@ -592,10 +596,13 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       toastHeader(c, "warn", message);
       return c.html(frag);
     }
-    const frag = await cardFragment(a.workspaceId, id, postId, false);
+    const delivery = saved?.delivery_id ? await getDelivery(saved.delivery_id, a.workspaceId) : undefined;
+    const unsent = delivery?.status === "failed"
+      ? html`<div class="notice notice-warn" role="status">Saved, not sent yet. Use Retry in Queue to send it.</div>` : undefined;
+    const frag = await cardFragment(a.workspaceId, id, postId, false, unsent);
     if (!frag) return c.text("not found", 404);
     if (isHtmx(c)) {
-      toastHeader(c, "ok", "Description saved");
+      if (!unsent) toastHeader(c, "ok", "Description saved");
       return c.html(frag);
     }
     return c.redirect(`/content/${id}`, 303);
@@ -629,7 +636,8 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     const results = await publishPosts(postIds, when, a.workspaceId);
     const ok = results.filter((res) => res.ok).length;
     const failed = results.length - ok;
-    const why = results.some((res) => !res.ok && res.reason === ARTICLE_URL_NEEDED) ? `: ${ARTICLE_URL_NEEDED}` : "";
+    const said = [ARTICLE_URL_NEEDED, POST_CHANGED_WHILE_PUBLISHING].filter((reason) => results.some((res) => !res.ok && res.reason === reason));
+    const why = said.length ? `: ${said.join(". ")}` : "";
     const panel = await renderPublishPanel(a.workspaceId, id);
     if (!panel) return c.text("not found", 404);
     if (isHtmx(c)) {

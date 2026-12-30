@@ -7,12 +7,12 @@ import type { PublishRequest } from "@/lib/providers/types";
 import { decryptTokens } from "@/lib/crypto";
 import { toTokenSet } from "@/lib/providers/token-codec";
 import { getProviderForPlatform, subKindForPlatform } from "@/lib/providers";
-import { PermanentError } from "@/lib/providers/errors";
+import { PermanentError, TransientError } from "@/lib/providers/errors";
 import { prepareStoryMedia, resolveAutoStoryMode } from "@/lib/stories/media";
 import { publishClips } from "@/lib/stories/segments";
 import { getStorage } from "@/lib/storage";
 import { getStoryRenderer } from "@/lib/stories";
-import { beforeSend } from "@/lib/platforms/errors";
+import { beforeSend, UnclearSendError } from "@/lib/platforms/errors";
 import { runDelivery, type DeliveryChannel } from "./delivery";
 
 export async function processPublishStory(payload: PublishStoryJob, helpers: JobHelpers): Promise<void> {
@@ -93,8 +93,13 @@ export async function processPublishStory(payload: PublishStoryJob, helpers: Job
       };
       const tokens = toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id]));
       const handles = await publishClips(mediaUrls, publishedClips,
-        async mediaUrl => (await publishStory({ tokens, accountId: channel.platform_id, mediaUrl, mediaKind: selected.mediaKind ?? "image", channelMetadata })).providerHandle,
-        async storyClipHandles => { if (mediaUrls.length > 1) await db.update(outboundDeliveries).set({ payload: mergePayload({ storyClipHandles }) }).where(ledgerWhere); });
+        async mediaUrl => (await publishStory({ tokens, accountId: channel.platform_id, mediaUrl, mediaKind: selected.mediaKind ?? "image", channelMetadata })
+          .catch((error: unknown) => { throw error instanceof TransientError && error.phase === "commit_uncertain" && !("beforeSend" in error) ? new UnclearSendError(error.message) : error; })).providerHandle,
+        async storyClipHandles => {
+          if (mediaUrls.length <= 1) return;
+          ledgerPayload.storyClipHandles = storyClipHandles; // parking the Story rewrites the ledger from this object
+          await db.update(outboundDeliveries).set({ payload: mergePayload({ storyClipHandles }) }).where(ledgerWhere);
+        });
       return { platformMessageId: handles[0] ?? null };
     },
     // No local table to mirror: the delivery ledger row IS the record of the published Story.

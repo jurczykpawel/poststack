@@ -45,7 +45,7 @@
 - **Drip sequences** -- timed message series with configurable delays between steps
 
 ### Publishing
-- **Compose once, publish or schedule everywhere** -- one caption with per-channel overrides, grouped by brand; the Queue shows, moves, retries and cancels every planned post
+- **Compose once, publish or schedule everywhere** -- one caption with per-channel overrides, grouped by brand; the Queue shows, moves, retries and cancels every planned post; a post that was not sent can be corrected with Edit and sent again with Retry
 
 | Channel | What you can publish |
 |---|---|
@@ -556,7 +556,9 @@ To enable Gmail mailbox support, create a Google Cloud OAuth app:
 
 **Optional:** each Gmail channel can use an ingest filter (e.g. `label:support`, `is:unread`, `-category:promotions`) to narrow the messages PostStack polls. Set it in the dashboard or via the API when connecting the channel.
 
-The same Google app can also serve **YouTube** (`youtube` platform) — just add the YouTube channel to the app and use the same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`.
+The same Google app can also serve **YouTube** (`youtube` platform) — just add the YouTube channel to the app and use the same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`. Connecting a YouTube channel in Channels requests `openid` and `https://www.googleapis.com/auth/youtube.force-ssl`; the publishing connection requests `openid`, `https://www.googleapis.com/auth/youtube.upload` and `https://www.googleapis.com/auth/youtube.readonly`. Tick the YouTube permissions on Google's consent screen, otherwise no channel is connected.
+
+Removing a YouTube channel revokes PostStack's access at Google, which applies to the whole Google account. The access is kept while the same YouTube channel or the same Google account is still connected on the instance. It is also kept while the workspace has a Gmail channel and either of the two accounts is not known yet. PostStack learns the Google account when a channel is connected: a channel connected before this was saved gets that protection after you reconnect it.
 
 ---
 

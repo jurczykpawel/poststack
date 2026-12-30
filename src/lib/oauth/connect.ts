@@ -100,7 +100,7 @@ export async function softDeleteReauthOrphans(
     )
     .map((s) => s.id);
   if (ids.length === 0) return 0;
-  await db.update(channels).set({ deleted_at: new Date(), updated_at: new Date() }).where(inArray(channels.id, ids));
+  await db.update(channels).set({ deleted_at: new Date(), updated_at: new Date(), token_encrypted: "", google_account_id: null }).where(inArray(channels.id, ids));
   return ids.length;
 }
 
@@ -113,6 +113,9 @@ type CallbackArgs = {
   auth: SessionAuthContext;
 };
 
+/** The user left a required permission unticked on the consent screen (YouTube). */
+export class MissingPermissionError extends Error {}
+
 /** Callback leg shared by both variants: verify CSRF state (+ PKCE), exchange the code. */
 async function exchangeVerified(args: CallbackArgs) {
   const { provider, config } = await configFor(args.platform);
@@ -124,7 +127,7 @@ async function exchangeVerified(args: CallbackArgs) {
   }
   let tokens = await exchangeCodeForToken(config, { code: args.code, redirectUri: args.redirectUri, codeVerifier });
   if (provider.exchangeLongLived) tokens = await provider.exchangeLongLived(tokens);
-  return { provider, tokens, subAccounts: purpose.kind === "connect" && purpose.subAccounts === true };
+  return { provider, config, tokens, subAccounts: purpose.kind === "connect" && purpose.subAccounts === true };
 }
 
 /** Finish the "connect pages" variant: park the token for the picker (`/channels/pick/:platform`). */
@@ -141,8 +144,11 @@ export async function beginSubAccountPick(args: CallbackArgs): Promise<{ cookies
  */
 export async function completePublishOAuth(args: CallbackArgs): Promise<{ channelId: string; accountId: string; clearCookies: string[] }> {
   const { workspaceId } = args.auth;
-  const { provider, tokens, subAccounts } = await exchangeVerified(args);
+  const { provider, config, tokens, subAccounts } = await exchangeVerified(args);
   if (subAccounts) throw new Error("Invalid OAuth state");
+  if (tokens.grantedScopes && config.requiredScopes?.some((scope) => !tokens.grantedScopes!.includes(scope))) {
+    throw new MissingPermissionError();
+  }
   const info = await provider.healthCheck(tokens); // resolves accountId + display/handle/avatar
 
   const account: ConnectedAccount = {
@@ -151,6 +157,7 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
     username: info.handle,
     profilePicture: info.avatarUrl,
     tokens: fromTokenSet(tokens),
+    googleAccountId: tokens.googleAccountId,
   };
   // The connect URL is keyed by provider id (/connect/x); the channel's platform column is the RS
   // value (twitter). Map so /connect/x stores platform "twitter", not the invalid enum "x".
@@ -162,6 +169,7 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
     onSaved: (platformId, token) => { if (platformId === info.accountId) savedToken = token; },
     connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? info.accountId : undefined,
     grantedScopes: tokens.grantedScopes,
+    googleApp: config.googleIdentity ? () => config : undefined,
   });
 
   const ch = await db.query.channels.findFirst({

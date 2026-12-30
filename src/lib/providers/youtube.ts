@@ -46,13 +46,16 @@ export const youtubeProvider: Provider = {
   async oauthConfig() {
     const { clientId, clientSecret } = await oauthCredentials("youtube");
     if (!clientId || !clientSecret) return undefined;
+    const scopes = [
+      "https://www.googleapis.com/auth/youtube.upload",
+      "https://www.googleapis.com/auth/youtube.readonly",
+    ];
     return {
       authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
       tokenUrl: "https://oauth2.googleapis.com/token",
-      scopes: [
-        "https://www.googleapis.com/auth/youtube.upload",
-        "https://www.googleapis.com/auth/youtube.readonly",
-      ],
+      scopes: ["openid", ...scopes],
+      requiredScopes: scopes,
+      googleIdentity: true,
       clientId,
       clientSecret,
       // access_type=offline → durable refresh_token; prompt=consent forces it; select_account shows the

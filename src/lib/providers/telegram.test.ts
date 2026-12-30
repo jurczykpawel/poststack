@@ -179,3 +179,29 @@ describe("resolvePublishTarget", () => {
     await expect(resolvePublishTarget("123:SECRET", "@nope_channel")).rejects.toBeInstanceOf(PermissionError);
   });
 });
+
+describe("telegram answer to a send", () => {
+  const SENDS = [
+    ["sendMessage", "text", []], ["sendPhoto", "image", ["https://x/a.jpg"]],
+    ["sendVideo", "video", ["https://x/a.mp4"]], ["sendMediaGroup", "carousel", ["https://x/a.jpg", "https://x/b.jpg"]],
+  ] as const;
+  const send = (format: string, urls: readonly string[]) => pub({ format, media: urls.map(() => ({ mediaId: "m" })), caption: "hi" }, [...urls]);
+  const answer = (text: string, status = 200) => vi.stubGlobal("fetch", vi.fn(async () => new Response(text, { status })));
+
+  it.each(SENDS.flatMap(([method, format, urls]) => [["an empty body", ""], ["cut-off JSON", '{"ok":true,"res'], ["JSON without an id", "{}"]]
+    .map(([what, reply]) => [method, what, format, urls, reply!] as const)))(
+    "%s: a 200 with %s is unconfirmed", async (_method, _what, format, urls, reply) => {
+      answer(reply);
+      await expect(send(format, urls)).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain", message: "Telegram did not confirm the post (200)." });
+    });
+
+  it.each(SENDS)("%s: a 200 saying ok false stays a refusal", async (_method, format, urls) => {
+    answer(JSON.stringify({ ok: false, description: "Bad Request: wrong file identifier" }));
+    await expect(send(format, urls)).rejects.toBeInstanceOf(PermanentError);
+  });
+
+  it("a read call with an unreadable 200 is not a send", async () => {
+    answer("");
+    await expect(telegramProvider.healthCheck(tokens)).rejects.toBeInstanceOf(PermanentError);
+  });
+});

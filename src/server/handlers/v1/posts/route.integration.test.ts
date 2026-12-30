@@ -1,5 +1,5 @@
 import { describeIdempotencyKeyReuse } from "@/lib/api/__fixtures__/idempotency-key-cases";
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { createHash } from "crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Hono } from "hono";
@@ -606,6 +606,259 @@ describe.skipIf(!TEST_DB)("unknown request fields", () => {
     for (const field of ["id", "createdAt", "status"]) {
       expect(details).toContainEqual({ path: field, message: expect.stringContaining(`"${field}". Remove it`) });
     }
+  });
+});
+
+describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
+  const helpers = { logger: { info() {}, error() {} } } as unknown as import("graphile-worker").JobHelpers;
+  const videoUrl = "https://cdn.example/clip.mp4";
+  let services: {
+    processPublish: typeof import("@/lib/deliveries/publish-worker").processPublish;
+    retryPost: typeof import("@/lib/deliveries/service").retryPost;
+    editDeliveryText: typeof import("@/lib/content/service").editDeliveryText;
+    patchPost: typeof import("@/lib/content/service").patchPost;
+    PermanentError: typeof import("@/lib/providers/errors").PermanentError;
+    TransientError: typeof import("@/lib/providers/errors").TransientError;
+  };
+  beforeAll(async () => {
+    services = {
+      ...await import("@/lib/deliveries/publish-worker"), ...await import("@/lib/deliveries/service"),
+      ...await import("@/lib/content/service"), ...await import("@/lib/providers/errors"),
+    };
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function queued(platform: "facebook" | "instagram" | "youtube" | "threads" | "tiktok" = "facebook", fields: Record<string, unknown> = {}, format?: string) {
+    const { encryptTokens } = await import("@/lib/crypto");
+    const [channel] = await db.insert(s.channels).values({
+      workspace_id: WS, platform, platform_id: `acct-${Math.random()}`, status: "active", connection_mode: "manual_token",
+      token_encrypted: encryptTokens({ access_token: "T" }), webhook_secret: "wh",
+    }).returning();
+    const film = platform === "youtube" || platform === "tiktok";
+    if (film) await db.insert(s.media).values({ workspace_id: WS, checksum: `v${Math.random()}`, storage_key: "v", url: videoUrl, kind: "video" });
+    const { json } = await createOne({ platform, description: "old text", ...(film ? { title: "Old title", mediaUrls: [videoUrl] } : {}), ...fields });
+    const postId = json.data.id as string;
+    const published = await call("POST", `/posts/${postId}/publish`, { channelId: channel!.id, ...(format ? { format } : {}) });
+    expect(published.status).toBe(200);
+    return { postId, id: (await published.json()).data.delivery.id as string, channelId: channel!.id };
+  }
+  const row = async (id: string) => (await db.query.deliveries.findFirst({ where: eq(s.deliveries.id, id) }))!;
+  const description = async (id: string) => (await db.query.posts.findFirst({ where: eq(s.posts.id, id) }))!.description;
+  const caption = async (id: string) => ((await row(id)).payload as { caption?: string }).caption;
+  const jobs = async (id: string) => (await db.execute(sql`select 1 from graphile_worker.jobs where key = ${`publish:${id}`}`)).rows.length;
+  const run = (id: string) => services.processPublish({ postId: id }, helpers);
+  async function refused(platform?: "facebook" | "youtube" | "threads") {
+    const provider = platform === "youtube" ? (await import("@/lib/providers/youtube")).youtubeProvider
+      : (await import("@/lib/providers/meta")).metaProvider;
+    const publish = vi.spyOn(provider, "publish").mockRejectedValueOnce(new services.PermanentError("description too long")).mockResolvedValue({ providerHandle: "sent-1" });
+    const f = await queued(platform);
+    await run(f.id);
+    expect((await row(f.id)).status).toBe("failed");
+    await db.execute(sql`select graphile_worker.remove_job(${`publish:${f.id}`})`);
+    return { ...f, publish };
+  }
+  const edits = {
+    api: async (f: { postId: string }, text: string) => { expect((await call("PATCH", `/posts/${f.postId}`, { description: text })).status).toBe(200); },
+    queue: async (f: { id: string }, text: string) => services.editDeliveryText(f.id, WS, text),
+    card: async (f: { postId: string }, text: string) => { await services.patchPost(f.postId, WS, { description: text, language: "en" }); },
+  };
+
+  it.each(["FREE", "PRO"].flatMap((plan) => (["api", "queue", "card"] as const).map((path) => [plan, path] as const)))("%s: saves through %s without sending, then Retry sends the new text once", async (plan, path) => {
+    licensed.value = plan === "PRO";
+    const f = await refused();
+    const before = await row(f.id);
+    await edits[path](f, "new text");
+    expect(await row(f.id)).toMatchObject({ status: "failed", last_error: before.last_error, attempts: before.attempts, updated_at: before.updated_at });
+    expect(await jobs(f.id)).toBe(0);
+    await services.retryPost(f.id, WS);
+    await run(f.id);
+    await run(f.id);
+    expect(f.publish).toHaveBeenCalledTimes(2);
+    expect(f.publish.mock.calls[1]![0].request.caption).toBe("new text");
+    expect((await row(f.id)).status).toBe("sent");
+  });
+
+  it.each(["edit", "retry"] as const)("Edit and Retry at once, %s first: one send with the new text", async (first) => {
+    const f = await refused();
+    const waiting = (n: number) => vi.waitFor(async () => {
+      const r = await db.execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      expect(Number(r.rows[0]!.n)).toBeGreaterThanOrEqual(n);
+    }, { timeout: 5000 });
+    const ops = { edit: () => services.editDeliveryText(f.id, WS, "new text"), retry: () => services.retryPost(f.id, WS) };
+    const running: Promise<unknown>[] = [];
+    await db.transaction(async (tx) => {
+      await tx.select().from(s.deliveries).where(eq(s.deliveries.id, f.id)).for("update");
+      running.push(ops[first]());
+      await waiting(1);
+      running.push(ops[first === "edit" ? "retry" : "edit"]());
+      await waiting(2);
+    });
+    await Promise.all(running);
+    await run(f.id);
+    expect(f.publish).toHaveBeenCalledTimes(2);
+    expect(f.publish.mock.calls[1]![0].request.caption).toBe("new text");
+    expect([await description(f.postId), await caption(f.id)]).toEqual(["new text", "new text"]);
+  });
+
+  it("two Retry clicks after an edit send once, and an edit during the send is refused", async () => {
+    const f = await refused();
+    await edits.api(f, "new text");
+    const seen = { status: "failed", attempts: (await row(f.id)).attempts };
+    const clicks = await Promise.allSettled([services.retryPost(f.id, WS, seen), services.retryPost(f.id, WS, seen)]);
+    expect(clicks.map((c) => c.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await jobs(f.id)).toBe(1);
+    f.publish.mockImplementation(async () => {
+      expect((await call("PATCH", `/posts/${f.postId}`, { description: "late" })).status).toBe(409);
+      return { providerHandle: "sent-1" };
+    });
+    await run(f.id);
+    await run(f.id);
+    expect(f.publish).toHaveBeenCalledTimes(2);
+    expect([await description(f.postId), await caption(f.id)]).toEqual(["new text", "new text"]);
+  });
+
+  it("stays locked when sent or unconfirmed, after the channel is removed, and for another workspace", async () => {
+    const f = await refused();
+    const patch = (key?: string) => call("PATCH", `/posts/${f.postId}`, { description: "new text" }, key);
+    for (const status of ["unknown", "sending", "processing", "sent"] as const) {
+      await db.update(s.deliveries).set({ status }).where(eq(s.deliveries.id, f.id));
+      expect((await patch()).status).toBe(409);
+      await expect(services.editDeliveryText(f.id, WS, "new text")).rejects.toMatchObject({ status: 409 });
+    }
+    await db.update(s.deliveries).set({ status: "failed" }).where(eq(s.deliveries.id, f.id));
+    expect((await patch(OTHER_KEY)).status).toBe(404);
+    await expect(services.editDeliveryText(f.id, OTHER_WS, "new text")).rejects.toMatchObject({ status: 404 });
+    expect((await call("PATCH", `/posts/${f.postId}`, { scheduledDate: new Date(Date.now() + 86_400_000).toISOString() })).status).toBe(409);
+    await db.update(s.channels).set({ deleted_at: new Date() }).where(eq(s.channels.id, f.channelId));
+    expect((await patch()).status).toBe(409);
+    expect([await description(f.postId), await caption(f.id)]).toEqual(["old text", "old text"]);
+  });
+
+  it("refuses a correction the platform would not accept and keeps the stored text", async () => {
+    const f = await queued("threads");
+    await db.update(s.deliveries).set({ status: "failed" }).where(eq(s.deliveries.id, f.id));
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "x".repeat(501) })).status).toBe(422);
+    await expect(services.editDeliveryText(f.id, WS, "x".repeat(501))).rejects.toMatchObject({ status: 422 });
+    expect([await description(f.postId), await caption(f.id)]).toEqual(["old text", "old text"]);
+  });
+
+  it.each(["scheduled", "held", "failed"] as const)("a %s post whose YouTube upload already started keeps its content", async (status) => {
+    const f = await refused("youtube");
+    const { encryptString } = await import("@/lib/crypto");
+    const url = "https://upload.googleapis.com/sess1";
+    const payload = { ...(await row(f.id)).payload as object, _youtubeUploadSession: encryptString(url) };
+    await db.update(s.deliveries).set({ status, payload }).where(eq(s.deliveries.id, f.id));
+    const before = await row(f.id);
+    const res = await call("PATCH", `/posts/${f.postId}`, { title: "New title" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("upload to YouTube has already started");
+    await expect(services.editDeliveryText(f.id, WS, "new text")).rejects.toThrow("upload to YouTube has already started");
+    expect(await row(f.id)).toEqual(before);
+    expect(await description(f.postId)).toBe("old text");
+    expect((await call("PATCH", `/posts/${f.postId}`, { notes: "checked" })).status).toBe(200);
+    if (status !== "failed") {
+      expect((await call("PATCH", `/posts/${f.postId}`, { scheduledDate: new Date(Date.now() + 86_400_000).toISOString() })).status).toBe(200);
+      return;
+    }
+    await services.retryPost(f.id, WS);
+    await run(f.id);
+    expect(f.publish.mock.calls[1]![0]).toMatchObject({ uploadSession: url, request: { title: "Old title" } });
+  });
+
+  it("a failed YouTube post with a started upload can be canceled and published again with new content", async () => {
+    const f = await refused("youtube");
+    await db.update(s.deliveries).set({ payload: { ...(await row(f.id)).payload as object, _youtubeUploadSession: "stored" } }).where(eq(s.deliveries.id, f.id));
+    expect((await call("POST", `/deliveries/${f.id}/cancel`)).status).toBe(204);
+    expect((await call("PATCH", `/posts/${f.postId}`, { title: "New title" })).status).toBe(200);
+    const again = await call("POST", `/posts/${f.postId}/publish`, { channelId: f.channelId });
+    expect(again.status).toBe(200);
+    await run((await again.json()).data.delivery.id);
+    expect(f.publish.mock.calls[1]![0].request.title).toBe("New title");
+    expect(f.publish.mock.calls[1]![0].uploadSession).toBeUndefined();
+  });
+
+  it.each([
+    ["youtube", { youtubeTags: ["old"], youtubeDefaultLanguage: "en", youtubePrivacy: "unlisted", aiDisclosure: "ai_generated" },
+      { youtubeTags: null, youtubeDefaultLanguage: null, aiDisclosure: null }, ["tags", "defaultLanguage", "aiDisclosed", "aiDisclosure"], { privacyStatus: "unlisted", youtubeFormatMode: "auto" }],
+    ["tiktok", { tiktokPublishMode: "inbox", tiktokPrivacyLevel: "SELF_ONLY", tiktokDisableDuet: true },
+      { tiktokPrivacyLevel: null }, ["privacyLevel"], { publishMode: "inbox", disableDuet: true }],
+  ] as const)("a cleared %s option leaves the planned post, the others stay", async (platform, fields, cleared, gone, kept) => {
+    const f = await queued(platform, fields);
+    const options = async () => ((await row(f.id)).payload as { options: Record<string, unknown> }).options;
+    const before = await options();
+    for (const name of gone) expect(before).toHaveProperty(name);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text" })).status).toBe(200);
+    expect(await options()).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, cleared)).status).toBe(200);
+    const after = await options();
+    for (const name of gone) expect(after).not.toHaveProperty(name);
+    expect(after).toMatchObject(kept);
+  });
+
+  const failedNow = (id: string) => db.update(s.deliveries).set({ status: "failed" }).where(eq(s.deliveries.id, id));
+
+  it.each(["mediaUrls", "mediaUrl"])("a photo sent as a Story from %s stays a Story when the same file comes with the new text", async (field) => {
+    const mediaUrls = [`https://cdn.example/${field}.jpg`];
+    await db.insert(s.media).values({ workspace_id: WS, checksum: `i${Math.random()}`, storage_key: "i", url: mediaUrls[0]!, kind: "image" });
+    const f = await queued("instagram", field === "mediaUrl" ? { mediaUrl: mediaUrls[0] } : { mediaUrls }, "story");
+    await failedNow(f.id);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls })).status).toBe(200);
+    expect(await row(f.id)).toMatchObject({ format: "story", payload: { format: "story", caption: "new text" } });
+  });
+
+  it("an option the post no longer has does not come back from an older payload", async () => {
+    const f = await queued("youtube");
+    const payload = (await row(f.id)).payload as { options: Record<string, unknown> };
+    await db.update(s.deliveries).set({ payload: { ...payload, options: { ...payload.options, privacyStatus: "public" } } }).where(eq(s.deliveries.id, f.id));
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubePrivacy: null })).status).toBe(200);
+    expect(((await row(f.id)).payload as typeof payload).options).toEqual(payload.options);
+  });
+
+  it("new TikTok Direct Post settings need a new publish, other corrections do not", async () => {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox" });
+    await failedNow(f.id);
+    const before = await row(f.id);
+    const res = await call("PATCH", `/posts/${f.postId}`, { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("tiktokConsent");
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text" })).status).toBe(200);
+    expect(await caption(f.id)).toBe("new text");
+  });
+
+  it("a refused TikTok Direct Post keeps the video and the AI label the creator agreed to", async () => {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox", aiDisclosure: "ai_generated" });
+    await db.update(s.posts).set({ tiktok_publish_mode: "direct", tiktok_privacy_level: "PUBLIC_TO_EVERYONE" }).where(eq(s.posts.id, f.postId));
+    await failedNow(f.id);
+    const before = await row(f.id);
+    for (const change of [{ mediaUrls: ["https://cdn.example/other.mp4"] }, { aiDisclosure: null }]) {
+      expect((await call("PATCH", `/posts/${f.postId}`, change)).status).toBe(409);
+    }
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls: [videoUrl], aiDisclosure: "ai_generated" })).status).toBe(200);
+  });
+
+  it("YouTube translations saved on a post for another platform do not block its text", async () => {
+    const f = await queued("facebook", { youtubeLocalizations: { pl: { title: "Tytuł", description: "Opis" } } });
+    await edits.api(f, "new text");
+    expect(await caption(f.id)).toBe("new text");
+  });
+
+  it("YouTube translations keep their default language", async () => {
+    const f = await queued("youtube", { youtubeDefaultLanguage: "en", youtubeLocalizations: { pl: { title: "Tytuł", description: "Opis" } } });
+    const before = await row(f.id);
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubeDefaultLanguage: null })).status).toBe(422);
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubeDefaultLanguage: null, youtubeLocalizations: null })).status).toBe(200);
+  });
+
+  it("without a saved YouTube upload, Retry starts it with the corrected title", async () => {
+    const f = await refused("youtube");
+    expect((await call("PATCH", `/posts/${f.postId}`, { title: "New title" })).status).toBe(200);
+    await services.retryPost(f.id, WS);
+    await run(f.id);
+    expect(f.publish.mock.calls[1]![0].request.title).toBe("New title");
+    expect(f.publish.mock.calls[1]![0].uploadSession).toBeUndefined();
   });
 });
 

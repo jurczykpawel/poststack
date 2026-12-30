@@ -9,6 +9,8 @@ import type { MediaKind } from "@/lib/media/kinds";
 
 /** Publish-side token shape. The engine decrypts the channel token into this before calling publish. */
 export interface TokenSet {
+  /** Set by the code exchange of a `googleIdentity` config; never stored with the token. */
+  googleAccountId?: string;
   grantedScopes?: string[];
   accessToken: string;
   refreshToken?: string;
@@ -85,6 +87,10 @@ export interface OAuthConfig {
   /** Extra scopes for the opt-in "connect pages" flow (connect → pick sub-accounts). Requires
    *  `enumerateSubAccounts`. Kept out of `scopes` so the default connect works for apps without them. */
   subAccountScopes?: string[];
+  /** Google only: read the account id from the ID token of the code exchange. */
+  googleIdentity?: boolean;
+  /** Scopes without which the connection is refused, when the token response lists the granted ones. */
+  requiredScopes?: string[];
 }
 
 /** A sub-account enumerated from a master token, with its own minted token. */

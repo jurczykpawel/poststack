@@ -198,3 +198,27 @@ it.each(["processing", "error"])("cleans the video and photo on processing state
   expect(calls.filter(c => c.method === "DELETE")).toHaveLength(2);
   expect(calls.some(c => c.url.endsWith("/feed"))).toBe(false);
 });
+
+it.each([false, true].flatMap(facebook => ["", '{"id":"17', "{}"].map(reply => [facebook, reply] as const)))(
+  "a carousel publish answered 200 without a result is unconfirmed (Facebook=%s, %j)", async (facebook, reply) => {
+    vi.stubEnv("META_PUBLISH_POLL_DELAY_MS", "0");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/media_publish") || url.endsWith("/feed")) return new Response(reply);
+      return Response.json(init?.method === "POST" ? { id: "1" } : { status_code: "FINISHED" });
+    }));
+    const input = args(facebook); input.mediaKinds![1] = "image";
+    await expect(metaProvider.publish(input)).rejects.toMatchObject({
+      kind: "transient", phase: "commit_uncertain", message: `${facebook ? "Facebook" : "Instagram"} did not confirm the post (200).`,
+    });
+  });
+
+it.each([false, true].flatMap(facebook => ([[{ error: { code: 190, message: "expired" } }, "token_invalid"], [{ success: false }, "permanent"]] as const).map(([reply, kind]) => [facebook, reply, kind] as const)))(
+  "a carousel publish refused in a 200 keeps its reason (Facebook=%s, %j)", async (facebook, reply, kind) => {
+    vi.stubEnv("META_PUBLISH_POLL_DELAY_MS", "0");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/media_publish") || url.endsWith("/feed")) return Response.json(reply);
+      return Response.json(init?.method === "POST" ? { id: "1" } : { status_code: "FINISHED" });
+    }));
+    const input = args(facebook); input.mediaKinds![1] = "image";
+    await expect(metaProvider.publish(input)).rejects.toMatchObject({ kind });
+  });

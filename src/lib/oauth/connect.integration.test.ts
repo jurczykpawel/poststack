@@ -297,9 +297,12 @@ describe("completePublishOAuth (real Postgres)", () => {
     if (!TEST_DB) return;
     const orphan = await seedChannel("youtube", "@tipstack-ai", "needs_reauth");
     const keep = await seedChannel("youtube", "UCrealchannelid00000000", "active");
+    await db.update(s.channels).set({ google_account_id: "account-1" }).where(eq(s.channels.id, orphan));
     const n = await connect.softDeleteReauthOrphans(WS, "youtube" as never, "@tipstack-ai", keep);
     expect(n).toBe(1);
-    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, orphan) }))!.deleted_at).not.toBeNull();
+    const swept = await db.query.channels.findFirst({ where: eq(s.channels.id, orphan) });
+    expect(swept).toMatchObject({ token_encrypted: "", google_account_id: null });
+    expect(swept!.deleted_at).not.toBeNull();
     expect((await db.query.channels.findFirst({ where: eq(s.channels.id, keep) }))!.deleted_at).toBeNull();
   });
 
@@ -454,5 +457,260 @@ describe("Threads permissions", () => {
   it("connects without a record when the read fails the first time", async () => {
     scopes = null;
     expect((await connectThreads()).metadata?.granted_scopes).toBeUndefined();
+  });
+});
+
+describe("Google account on connect (real handlers)", () => {
+  const UPLOAD = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+  const PATHS = [
+    { name: "YouTube in Channels", platform: "youtube", start: "/api/oauth/youtube", scopes: ["https://www.googleapis.com/auth/youtube.force-ssl"] },
+    { name: "YouTube publishing", platform: "youtube", start: "/api/oauth/connect/youtube", scopes: UPLOAD.split(" ") },
+    { name: "Gmail", platform: "gmail", start: "/api/oauth/gmail", scopes: ["https://www.googleapis.com/auth/gmail.send"] },
+  ] as const;
+  type Path = (typeof PATHS)[number];
+  let app: ReturnType<typeof import("@/server/app").buildApp>;
+  let session: string;
+
+  // ID token payload as in Google's "OpenID Connect" reference; the signature is not read.
+  const idToken = (sub: string) => ["header", Buffer.from(JSON.stringify({
+    iss: "https://accounts.google.com", azp: "g-id", aud: "g-id", sub, iat: 1353601026, exp: 1353604926,
+  })).toString("base64url"), "signature"].join(".");
+
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    Object.assign(process.env, { GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret", YOUTUBE_CLIENT_ID: "yt-id", YOUTUBE_CLIENT_SECRET: "yt-secret" });
+    app = (await import("@/server/app")).buildApp();
+    await db.insert(s.users).values({ id: AUTH.userId, email: `${AUTH.userId}@test.local` }).onConflictDoNothing();
+    session = `session=${await (await import("@/lib/auth")).signSession(AUTH.userId, WS)}`;
+  });
+
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: AUTH.userId, role: "owner" });
+    await licenseInstance("pro");
+  });
+
+  afterAll(async () => {
+    if (!TEST_DB) return;
+    await (await import("@/lib/queue/client")).closeQueue();
+  });
+
+  type Google = {
+    /** Held requests: the stub answers only after the test releases them. */
+    holdRevoke?: Promise<void>; holdRefresh?: Promise<void>;
+    refresh?: () => Response; revoke?: () => Response;
+  };
+  let calls: string[] = [];
+  let revoked = false;
+
+  function stubGoogle(token: { id_token?: string; scope?: string }, google: Google = {}) {
+    calls = [];
+    revoked = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://oauth2.googleapis.com/revoke") {
+        calls.push("revoke");
+        await google.holdRevoke;
+        if (google.revoke) return google.revoke();
+        revoked = true;
+        return new Response("");
+      }
+      if (url.startsWith("https://oauth2.googleapis.com/token")) {
+        if (new URLSearchParams(String(init?.body)).get("grant_type") !== "refresh_token") {
+          return Response.json({ access_token: "AT", refresh_token: "RT", expires_in: 3599, token_type: "Bearer", ...token });
+        }
+        calls.push("refresh");
+        await google.holdRefresh;
+        if (revoked) return Response.json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, { status: 400 });
+        return google.refresh?.() ?? Response.json({ access_token: "AT2", expires_in: 3599, token_type: "Bearer" });
+      }
+      if (url.includes("/youtube/v3/channels")) return Response.json({ items: [{ id: "UCaccount", snippet: { title: "Channel" } }] });
+      if (url.endsWith("/users/me/profile")) return Response.json({ emailAddress: "box@gmail.com" });
+      throw new Error(`unexpected request ${url}`);
+    }) as typeof fetch;
+  }
+
+  /** Runs the whole consent round trip; `token` is what Google adds to its token response. */
+  async function connectVia(path: Path, token: { id_token?: string; scope?: string } = {}, google?: Google) {
+    stubGoogle(token, google);
+    const result = await consentRoundTrip(path);
+    globalThis.fetch = realFetch;
+    return result;
+  }
+
+  /** The consent round trip against the stub already in place. */
+  async function consentRoundTrip(path: Path) {
+    const start = await app.request(path.start, { headers: { cookie: session } });
+    const consent = new URL(start.headers.get("location")!);
+    const state = consent.searchParams.get("state")!;
+    const cookies = start.headers.getSetCookie().map((c) => c.split(";")[0]);
+    const res = await app.request(`${path.start}/callback?code=c&state=${encodeURIComponent(state)}`, { headers: { cookie: [session, ...cookies].join("; ") } });
+    return { consent, location: res.headers.get("location")! };
+  }
+
+  const rows = () => db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS) });
+
+  it.each(PATHS)("$name saves the account id and refreshes it on every connection", async (path) => {
+    if (!TEST_DB) return;
+    const connected = `/channels?connected=${path.platform}&count=1`;
+    const step = async (id_token: string | undefined, expected: string | null) => {
+      const { consent, location } = await connectVia(path, { id_token });
+      expect(location).toContain(connected);
+      expect(consent.searchParams.get("scope")!.split(" ")).toEqual(expect.arrayContaining(["openid", ...path.scopes]));
+      const [row, ...rest] = await rows();
+      expect(rest).toEqual([]);
+      expect(row!.google_account_id).toBe(expected);
+      expect(decryptTokens(row!.token_encrypted)).not.toHaveProperty("id_token");
+      expect(decryptTokens(row!.token_encrypted)).not.toHaveProperty("googleAccountId");
+    };
+    await step(undefined, null); // connected before the id was saved
+    await step(idToken("10769150350006150715113082367"), "10769150350006150715113082367");
+    await step(undefined, null);
+    await step(idToken("account-2"), "account-2");
+    await step("not-a-token", null);
+  });
+
+  it.each(PATHS.filter((p) => p.platform === "youtube"))("$name without the YouTube permission changes nothing and says why", async (path) => {
+    if (!TEST_DB) return;
+    const denied = { scope: "openid", id_token: idToken("account-2") };
+    expect((await connectVia(path, denied)).location).toContain("/channels?error=yt_no_access");
+    expect(await rows()).toEqual([]);
+
+    await connectVia(path, { scope: ["openid", ...path.scopes].join(" "), id_token: idToken("account-1") });
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.workspace_id, WS));
+    const before = await rows();
+    expect(before).toHaveLength(1);
+    expect((await connectVia(path, denied)).location).toContain("/channels?error=yt_no_access");
+    expect(await rows()).toEqual(before);
+
+    const page = await (await app.request("/channels?error=yt_no_access", { headers: { cookie: session } })).text();
+    expect(page).toContain("Google did not give access to YouTube. Connect again and tick the YouTube permissions.");
+  });
+
+  describe("while a YouTube channel of the same account is removed", () => {
+    const OTHER = "eeee0000-0000-0000-0000-00000000ee03";
+    const account = idToken("account-1");
+    const failed = "/channels?error=oauth_failed";
+
+    beforeEach(async () => {
+      if (!TEST_DB) return;
+      await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER));
+      await db.insert(s.workspaces).values({ id: OTHER, name: "Other", slug: `oa-${OTHER}` });
+    });
+    afterAll(async () => {
+      if (!TEST_DB) return;
+      await db.delete(s.workspaces).where(eq(s.workspaces.id, OTHER));
+    });
+
+    async function youtubeElsewhere(sub = "account-1") {
+      const { encryptTokens } = await import("@/lib/crypto");
+      const [row] = await db.insert(s.channels).values({
+        workspace_id: OTHER, platform: "youtube", platform_id: "UCremoved", webhook_secret: "x", google_account_id: sub,
+        token_encrypted: encryptTokens({ access_token: "old", refresh_token: "1//old" }),
+      }).returning();
+      return row!.id;
+    }
+    const remove = async (id: string) => (await import("@/lib/channels/service")).deleteChannel(OTHER, id);
+    function gate() {
+      let open!: () => void;
+      const held = new Promise<void>((resolve) => { open = resolve; });
+      return { held, open };
+    }
+    /** Resolves once a transaction of this database is queued behind an advisory lock. */
+    const queued = () => vi.waitFor(async () => {
+      const { rows: [row] } = await db.$client.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+      expect(row.n).toBe(1);
+    }, { timeout: 5000 });
+    const called = (name: string) => vi.waitFor(() => expect(calls).toContain(name), { timeout: 5000 });
+
+    it.each(PATHS)("$name waits for the revocation and then connects nothing", async (path) => {
+      if (!TEST_DB) return;
+      const id = await youtubeElsewhere();
+      const revocation = gate();
+      stubGoogle({ id_token: account }, { holdRevoke: revocation.held });
+      const removal = remove(id);
+      await called("revoke");
+      const connecting = consentRoundTrip(path);
+      await queued();
+      expect(await rows()).toEqual([]);
+      revocation.open();
+      await removal;
+      expect((await connecting).location).toContain(failed);
+      expect(await rows()).toEqual([]);
+    });
+
+    it.each(PATHS)("$name saved first keeps the access", async (path) => {
+      if (!TEST_DB) return;
+      const id = await youtubeElsewhere();
+      const refresh = gate();
+      stubGoogle({ id_token: account }, { holdRefresh: refresh.held });
+      const connecting = consentRoundTrip(path);
+      await called("refresh");
+      const removal = remove(id);
+      await queued();
+      refresh.open();
+      await removal;
+      expect((await connecting).location).toContain(`connected=${path.platform}`);
+      expect(calls).not.toContain("revoke");
+      expect(await rows()).toEqual([expect.objectContaining({ status: "active" })]);
+    });
+
+    it.each(PATHS)("$name with access withdrawn before the save keeps the channel as it was", async (path) => {
+      if (!TEST_DB) return;
+      const gone = { refresh: () => Response.json({ error: "invalid_grant" }, { status: 400 }) };
+      expect((await connectVia(path, { id_token: account }, gone)).location).toContain(failed);
+      expect(await rows()).toEqual([]);
+      await connectVia(path, { id_token: account });
+      await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.workspace_id, WS));
+      const before = await rows();
+      expect(before).toHaveLength(1);
+      expect((await connectVia(path, { id_token: account }, gone)).location).toContain(failed);
+      expect(await rows()).toEqual(before);
+    });
+
+    it.each(PATHS)("$name saves the channel when the check gets no clear answer", async (path) => {
+      if (!TEST_DB) return;
+      for (const refresh of [() => new Response("", { status: 503 }), () => { throw new TypeError("fetch failed"); }]) {
+        await db.delete(s.channels).where(eq(s.channels.workspace_id, WS));
+        const { location } = await connectVia(path, { id_token: account }, { refresh });
+        expect(calls).toContain("refresh");
+        expect(location).toContain(`connected=${path.platform}`);
+        const [row] = await rows();
+        expect(row!.status).toBe("active");
+        expect(decryptTokens(row!.token_encrypted)).toMatchObject({ access_token: "AT", refresh_token: "RT" });
+      }
+    });
+
+    it.each([
+      ["refuses", () => new Response("", { status: 400 })],
+      ["does not answer", () => { throw new DOMException("timed out", "TimeoutError"); }],
+    ] as const)("removes the channel and lets the next connection through when Google %s", async (_, revoke) => {
+      if (!TEST_DB) return;
+      const id = await youtubeElsewhere();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      stubGoogle({}, { revoke });
+      await remove(id);
+      expect((await db.query.channels.findFirst({ where: eq(s.channels.id, id) }))!.deleted_at).not.toBeNull();
+      expect((await connectVia(PATHS[2], { id_token: account })).location).toContain("connected=gmail");
+    });
+
+    it("does not hold up a connection of another Google account", async () => {
+      if (!TEST_DB) return;
+      const id = await youtubeElsewhere("account-2");
+      const revocation = gate();
+      stubGoogle({ id_token: account }, { holdRevoke: revocation.held });
+      const removal = remove(id);
+      await called("revoke");
+      expect((await consentRoundTrip(PATHS[2])).location).toContain("connected=gmail");
+      revocation.open();
+      await removal;
+    });
+  });
+
+  it("YouTube in Channels treats an empty scope answer as no permission", async () => {
+    if (!TEST_DB) return;
+    expect((await connectVia(PATHS[0], { scope: "" })).location).toContain("/channels?error=yt_no_access");
+    expect(await rows()).toEqual([]);
   });
 });

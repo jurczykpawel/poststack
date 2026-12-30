@@ -5,8 +5,8 @@ describe("googleAuthUrl — YouTube-only consent", () => {
   const url = googleAuthUrl({ clientId: "cid", redirectUri: "https://app/cb", state: "st" });
   const params = new URL(url).searchParams;
 
-  it("requests exactly the YouTube scope — never Gmail/Drive/Photos", () => {
-    expect(params.get("scope")).toBe(YOUTUBE_OAUTH_SCOPE);
+  it("requests the account id and the YouTube scope — never Gmail/Drive/Photos", () => {
+    expect(params.get("scope")).toBe(`openid ${YOUTUBE_OAUTH_SCOPE}`);
     expect(url).not.toContain("gmail");
     expect(url).not.toContain("drive");
     expect(url).not.toContain("photoslibrary");
