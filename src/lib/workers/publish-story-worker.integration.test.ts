@@ -215,6 +215,20 @@ describe("publish-story worker (STORY1)", () => {
     expect(row?.status).toBe("unknown");
   });
 
+  it("publishes a Story once when the platform does not confirm it", async () => {
+    const { channelId, deliveryId } = await seed();
+    fakeRenderer();
+    const { UnconfirmedPublishError } = await import("@/lib/providers/errors");
+    const pub = vi.spyOn((await import("@/lib/providers/meta")).metaProvider, "publishStory")
+      .mockRejectedValue(new UnconfirmedPublishError("Instagram", 200));
+    const args = { channelId, deliveryId, idempotencyKey: `auto-story:${deliveryId}` };
+    await processPublishStory(args, helpers);
+    await processPublishStory(args, helpers);
+    expect(pub).toHaveBeenCalledTimes(1);
+    const row = await db.query.outboundDeliveries.findFirst({ where: eq(schema.outboundDeliveries.delivery_key, args.idempotencyKey) });
+    expect(row?.status).toBe("unknown");
+  });
+
   it("tries again when preparing the Story media times out", async () => {
     const { channelId, deliveryId } = await seed();
     prepareStoryMedia.mockRejectedValueOnce(Object.assign(new Error("download timed out"), { name: "TimeoutError" }));

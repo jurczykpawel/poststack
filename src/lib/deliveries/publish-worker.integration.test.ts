@@ -584,6 +584,21 @@ describe("publish worker (AUD27)", () => {
     expect(ev!.payload).toMatchObject({ workspaceId: WS, deliveryId: postId, platform: "tiktok", status: "unknown", reason: expect.any(String) });
   });
 
+  it("a Facebook answer cut off after 200 leaves the delivery unknown, with one publish request sent", async () => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await scenario();
+    await linkEditorial(postId);
+    await db.update(schema.channels).set({ platform: "facebook" }).where(eq(schema.channels.id, channelId));
+    await db.update(schema.deliveries).set({ format: "text", payload: { format: "text", media: [], caption: "hi" } }).where(eq(schema.deliveries.id, postId));
+    const request = vi.fn(async (_url: string) => new Response('{"id":"17', { status: 200 }));
+    vi.stubGlobal("fetch", request);
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow("did not confirm");
+    await processPublish({ postId }, helpers);
+    expect(await status(postId)).toBe("unknown");
+    expect(await editorialStatus(postId)).toBe("needs_attention");
+    expect(request.mock.calls.map(([url]) => url.split("/").pop())).toEqual(["feed"]);
+  });
+
   it("post.published is keyed to the editorial post id, with the delivery id in the payload [APIFIX1]", async () => {
     if (!TEST_DB) return;
     const { postId, channelId } = await scenario();

@@ -124,3 +124,28 @@ describe("TikTok photo posts", () => {
     await expect(tiktokProvider.publishStatus!({ accessToken: "AT" }, { providerHandle: "p_pub_url~v2.1" })).resolves.toEqual({ state: "failed", error: "TikTok: photo_pull_failed (code: ok)" });
   });
 });
+
+describe("TikTok photo init, after which the post can exist", () => {
+  const answer = (text: string, status = 200, headers?: Record<string, string>) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(text, { status, headers })));
+  const uncertain = (status: number) => ({ kind: "transient", phase: "commit_uncertain", message: `TikTok did not confirm the post (${status}).` });
+
+  it.each([["an empty body", ""], ["cut-off JSON", '{"data":{"publish_'], ["JSON without an id", '{"data":{},"error":{"code":"ok"}}']])(
+    "a 200 with %s is unconfirmed", async (_what, reply) => {
+      answer(reply);
+      await expect(publish()).rejects.toMatchObject(uncertain(200));
+    });
+
+  it.each([[500, {}], [503, { "retry-after": "60" }]] as [number, Record<string, string>][])(
+    "%s is unconfirmed and not repeated on its own", async (status, headers) => {
+      answer("", status, headers);
+      await expect(publish()).rejects.toMatchObject(uncertain(status));
+    });
+
+  it("keeps a coded refusal and a rate limit as they are", async () => {
+    answer(JSON.stringify({ error: { code: "spam_risk_too_many_posts" } }));
+    await expect(publish()).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    answer("", 429, { "retry-after": "60" });
+    await expect(publish()).rejects.toMatchObject({ kind: "rate_limited", phase: "pre_commit" });
+  });
+});

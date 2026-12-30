@@ -24,7 +24,7 @@ import videoRec from "./__fixtures__/recorded/facebook-video-post-handle.json";
 import storyRec from "./__fixtures__/recorded/facebook-story.json";
 import igRec from "./__fixtures__/recorded/instagram-containers.json";
 import prodRec from "./__fixtures__/recorded/prod-stored-handles.json";
-import { PermanentError } from "./errors";
+import { PermanentError, PermissionError, TokenInvalidError } from "./errors";
 import { GRAPH_API_BASE, IG_GRAPH_BASE } from "@/lib/platforms/constants";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -420,9 +420,9 @@ describe("meta.publish — Facebook text post", () => {
     await expect(publishText("Hello")).rejects.toThrow(/Invalid parameter/);
   });
 
-  it("does not retry an answer without a post id, like a photo post", async () => {
+  it("sends once and reports an answer without a post id as unconfirmed", async () => {
     const calls = stubFeed({});
-    await expect(publishText("Hello")).rejects.toBeInstanceOf(PermanentError);
+    await expect(publishText("Hello")).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain" });
     expect(calls).toHaveLength(1);
   });
 });
@@ -598,4 +598,74 @@ describe("meta.publish — IG-Login single-login routing (IGFU1)", () => {
     const create = calls.find((c) => c.url === `${GRAPH_API_BASE}/IGID/media`)!;
     expect(decodeURIComponent(create.body)).toContain("access_token=FBPAGE");
   });
+});
+
+// A success that names no result: the post may already be live.
+const UNREADABLE = [["an empty body", ""], ["cut-off JSON", '{"id":"17'], ["JSON without an id", "{}"]] as const;
+const FB = { subKind: "facebook_page" };
+const post = (format: string, mediaKind?: string, channelMetadata: Record<string, unknown> = FB) => () => metaProvider.publish({
+  tokens, accountId: "ACCT", channelMetadata, mediaUrls: format === "text" ? [] : ["https://cdn/x"],
+  request: { format, media: format === "text" ? [] : [{ mediaId: "m" }], caption: "hi", options: mediaKind ? { mediaKind } : {} },
+});
+const story = (mediaKind: "image" | "video", subKind: string) => () => metaProvider.publishStory!({
+  tokens, accountId: "ACCT", mediaUrl: "https://cdn/x", mediaKind, channelMetadata: { subKind },
+});
+/** Publishing step: its name, the run, and the address of the request after which the post can be visible. */
+const STEPS: [string, "Facebook" | "Instagram", () => Promise<unknown>, string][] = [
+  ["Page text post", "Facebook", post("text"), "/feed"],
+  ["Page photo", "Facebook", post("feed_post", "image"), "/photos"],
+  ["Page video", "Facebook", post("feed_post", "video"), "/videos"],
+  ["Page video Story finish", "Facebook", story("video", "facebook_page"), "upload_phase=finish"],
+  ["Page photo Story", "Facebook", story("image", "facebook_page"), "/photo_stories"],
+  ["Instagram feed", "Instagram", post("feed_post", undefined, { subKind: "instagram" }), "/media_publish"],
+  ["Instagram reel", "Instagram", post("reel", undefined, { subKind: "instagram" }), "/media_publish"],
+  ["Instagram Story", "Instagram", story("image", "instagram"), "/media_publish"],
+];
+
+function answerLastStep(last: string, reply: string, status = 200) {
+  vi.stubEnv("META_PUBLISH_POLL_DELAY_MS", "0");
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes(last)) return new Response(reply, { status });
+    if (url.includes("upload_phase=start")) return Response.json(REC.fbReelStart);
+    if (url === REC.fbReelStart.upload_url) return new Response(REC.fbReelUpload);
+    if (url.includes("?fields=status_code")) return new Response(REC.igFinished);
+    if (url.includes("?fields=status")) return Response.json({ status: { uploading_phase: { status: "complete" } } });
+    if (url.endsWith("/photos")) return new Response(REC.fbStoryPhoto);
+    return new Response(REC.igContainer);
+  }));
+}
+
+describe("meta.publish — answer to the publishing step", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(STEPS.flatMap(([step, network, run, last]) => UNREADABLE.map(([what, reply]) => [step, what, network, run, last, reply] as const)))(
+    "%s: a 200 with %s is unconfirmed", async (_step, _what, network, run, last, reply) => {
+      answerLastStep(last, reply);
+      await expect(run()).rejects.toMatchObject({ kind: "transient", phase: "commit_uncertain", message: `${network} did not confirm the post (200).` });
+    });
+
+  it.each(STEPS.flatMap(([step, , run, last]) => ([[190, TokenInvalidError], [10, PermissionError], [100, PermanentError]] as const)
+    .map(([code, kind]) => [step, code, run, last, kind] as const)))(
+    "%s: a 200 refusing with code %s keeps its class", async (_step, code, run, last, kind) => {
+      answerLastStep(last, body({ error: { code, message: "refused" } }));
+      await expect(run()).rejects.toBeInstanceOf(kind);
+    });
+
+  it.each(STEPS.filter(([, , , last]) => last === "/photo_stories" || last === "upload_phase=finish"))(
+    "%s: success false is a refusal", async (_step, _network, run, last) => {
+      answerLastStep(last, body({ success: false }));
+      await expect(run()).rejects.toBeInstanceOf(PermanentError);
+    });
+
+  it("Page reel finish with an unreadable 200 stays published under the video id", async () => {
+    answerLastStep("upload_phase=finish", "");
+    await expect(post("reel")()).resolves.toEqual({ providerHandle: REC.fbReelStart.video_id });
+  });
+
+  it.each([["Page reel start", post("reel"), "upload_phase=start"], ["Instagram container", post("feed_post", undefined, {}), "/media"]] as const)(
+    "%s: nothing is visible yet, so an unreadable 200 is a plain failure", async (_step, run, last) => {
+      answerLastStep(last, "");
+      await expect(run()).rejects.toBeInstanceOf(PermanentError);
+    });
 });

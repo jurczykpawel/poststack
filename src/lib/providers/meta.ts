@@ -11,7 +11,7 @@ import type {
   SourceInfo,
   SubAccount,
 } from "./types";
-import { PermanentError, TokenInvalidError, TransientError, type PublishPhase } from "./errors";
+import { PermanentError, TokenInvalidError, TransientError, UnconfirmedPublishError, type PublishPhase } from "./errors";
 import { GRAPH_API_BASE, IG_GRAPH_BASE } from "@/lib/platforms/constants";
 import { getConfig } from "@/lib/settings/config";
 import { safeFetch } from "@/lib/media/ssrf";
@@ -47,6 +47,13 @@ export function classifyMetaError(
   // code 10 here is about the account's size, not a missing permission.
   if (error?.error_user_msg && [2207018, 2207081].includes(error.error_subcode!)) return new PermanentError(`Instagram: ${error.error_user_msg}`);
   return classifyHttp(status, error?.message, phase, { provider: "meta", body: { error }, headers: response?.headers });
+}
+
+/** A publishing step's failure. A 2xx that neither names a result nor says no may still be live. */
+function commitError(network: "Facebook" | "Instagram", res: Response, body: { success?: boolean; error?: { code?: number; message?: string } }) {
+  return res.ok && body.success !== false && !body.error?.code && !body.error?.message
+    ? new UnconfirmedPublishError(network, res.status)
+    : classifyMetaError(res.status, body.error, "commit_uncertain", res);
 }
 
 // Single source of truth for the Graph API version (constants.ts). The publishing layer MUST stay in
@@ -218,7 +225,9 @@ async function publishCarousel(args: Parameters<Provider["publish"]>[0], faceboo
     const data = (await res.json().catch(() => ({}))) as { id?: unknown; error?: { code?: number; message?: string } };
     if (!res.ok) throw classifyMetaError(res.status, data.error, phase, res);
     const id = asString(data.id);
-    if (!id) throw new TransientError("Meta carousel returned no id", phase);
+    if (!id) throw phase === "commit_uncertain"
+      ? new UnconfirmedPublishError(facebook ? "Facebook" : "Instagram", res.status)
+      : new TransientError("Meta carousel returned no id", phase);
     return id;
   };
   let parent: string | undefined;
@@ -412,7 +421,7 @@ export const metaProvider: Provider = {
         const res = await fetch(`${GRAPH}/${accountId}/feed`, { method: "POST", body });
         const j = (await res.json().catch(() => ({}))) as { id?: unknown; error?: { code?: number; message?: string } };
         const handle = asString(j.id);
-        if (!res.ok || !handle) throw classifyMetaError(res.status, j.error, "commit_uncertain", res);
+        if (!res.ok || !handle) throw commitError("Facebook", res, j);
         return { providerHandle: handle };
       }
 
@@ -467,7 +476,7 @@ export const metaProvider: Provider = {
           error?: { code?: number; message?: string };
         };
         const handle = asString(j.post_id) ?? asString(j.id); // PSA51
-        if (!res.ok || !handle) throw classifyMetaError(res.status, j.error, "commit_uncertain", res);
+        if (!res.ok || !handle) throw commitError("Facebook", res, j);
         return { providerHandle: handle };
       }
 
@@ -484,7 +493,7 @@ export const metaProvider: Provider = {
         error?: { code?: number; message?: string };
       };
       const videoId = asString(j.id); // PSA51
-      if (!res.ok || !videoId) throw classifyMetaError(res.status, j.error, "commit_uncertain", res);
+      if (!res.ok || !videoId) throw commitError("Facebook", res, j);
       await setFacebookThumbnail(videoId, coverUrl, tokens.accessToken); // best-effort cover
       return { providerHandle: await facebookVideoPostHandle(accountId, videoId, token) };
     }
@@ -553,7 +562,7 @@ export const metaProvider: Provider = {
         error?: { code?: number; message?: string };
       };
       const handle = asString(pubj.id); // PSA51
-      if (!pub.ok || !handle) throw classifyMetaError(pub.status, pubj.error, "commit_uncertain", pub);
+      if (!pub.ok || !handle) throw commitError("Instagram", pub, pubj);
       return { providerHandle: handle };
     }
 
@@ -579,7 +588,7 @@ export const metaProvider: Provider = {
       await beforeSend(pollFacebookVideo(init.video_id, tokens.accessToken, true));
       const finish = await fetch(`${edge}?upload_phase=finish&video_state=PUBLISHED&video_id=${encodeURIComponent(init.video_id)}&access_token=${encodeURIComponent(tokens.accessToken)}`, { method: "POST" });
       const result = await finish.json().catch(() => ({})) as { success?: boolean; post_id?: unknown; error?: { code?: number; message?: string } };
-      if (!finish.ok || result.success !== true) throw classifyMetaError(finish.status, result.error, "commit_uncertain", finish);
+      if (!finish.ok || result.success !== true) throw commitError("Facebook", finish, result);
       return { providerHandle: asString(result.post_id) ?? init.video_id };
     }
     if (isFacebook) {
@@ -608,7 +617,7 @@ export const metaProvider: Provider = {
         error?: { code?: number; message?: string };
       };
       const handle = asString(storyJson.post_id) ?? asString(storyJson.id);
-      if (!storyRes.ok || storyJson.success === false || !handle) throw classifyMetaError(storyRes.status, storyJson.error, "commit_uncertain", storyRes);
+      if (!storyRes.ok || storyJson.success === false || !handle) throw commitError("Facebook", storyRes, storyJson);
       return { providerHandle: handle };
     }
 
@@ -639,7 +648,7 @@ export const metaProvider: Provider = {
       error?: { code?: number; message?: string };
     };
     const handle = asString(pubj.id);
-    if (!pub.ok || !handle) throw classifyMetaError(pub.status, pubj.error, "commit_uncertain", pub);
+    if (!pub.ok || !handle) throw commitError("Instagram", pub, pubj);
     return { providerHandle: handle };
   },
 };

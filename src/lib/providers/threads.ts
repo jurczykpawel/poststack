@@ -153,10 +153,11 @@ async function threadsRequest(tokens: TokenSet, path: string, body?: Record<stri
   return { res, json, ok: res.ok && !json.error, failure };
 }
 
-function containerStatus(json: ThreadsJson): string {
+/** Once publishing has started, an answer without a known status says nothing: keep checking. */
+function containerStatus(json: ThreadsJson, publishing = false): string | undefined {
   if (json.status === "ERROR" || json.status === "EXPIRED") throw new PermanentError(`Threads container ${json.status}: ${json.error_message || "media processing failed"}`);
-  if (!["FINISHED", "IN_PROGRESS", "PUBLISHED"].includes(json.status ?? "")) throw new PermanentError("Threads container returned an unknown status");
-  return json.status!;
+  if (!publishing && json.status && !["FINISHED", "IN_PROGRESS", "PUBLISHED"].includes(json.status)) throw new PermanentError("Threads container returned an unknown status");
+  return json.status;
 }
 
 /** A ready reply container. It is invisible until published, so any failure here may start over. */
@@ -237,7 +238,7 @@ async function pollThreads(tokens: TokenSet, handle: PublishHandle, saveHandle?:
     state.stage = "ready";
     return id;
   };
-  const status = async (id: string) => containerStatus(await call(`${encodeURIComponent(id)}?fields=status,error_message`));
+  const status = async (id: string) => containerStatus(await call(`${encodeURIComponent(id)}?fields=status,error_message`), state.stage === "publishing");
   try {
     if (!state.container) {
       if (state.format === "carousel") {

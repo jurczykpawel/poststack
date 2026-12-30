@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { TokenSet } from "./types";
 import type { AccountInfo, FormatCapability, Provider, PublishHandle, PublishRequest } from "./types";
 import { queryCreatorInfo, type CreatorInfoResult } from "./tiktok-creator-info";
-import { PermanentError, ConfirmationRequiredError, TransientError, TokenInvalidError, ProviderError } from "./errors";
+import { PermanentError, ConfirmationRequiredError, TransientError, TokenInvalidError, ProviderError, UnconfirmedPublishError } from "./errors";
 import { classifyHttp, oauth2Refresh } from "./http";
 import { sourceSize, sourceRange, UPLOAD_CHUNK } from "./range-source";
 import { asString } from "./util";
@@ -302,6 +302,9 @@ async function initPost(endpoint: string, headers: Record<string, string>, body:
   const publishId = asString(initJson.data?.publish_id); // PSA51
   if (!init.ok || !publishId || initJson.error?.code !== "ok") {
     const code = initJson.error?.code ?? "";
+    // When TikTok pulls the file itself, this init alone can create the post.
+    const pulls = (body.source_info as { source?: string }).source === "PULL_FROM_URL";
+    if (pulls && (init.status >= 500 || (init.ok && !publishId && (!code || code === "ok")))) throw new UnconfirmedPublishError("TikTok", init.status);
     if (["spam_risk_too_many_posts", "spam_risk_user_banned_from_posting", "reached_active_user_cap", "privacy_level_option_mismatch"].includes(code)) {
       throw new ConfirmationRequiredError(`TikTok: ${initJson.error?.message || "Cannot accept posts right now. Try again later and confirm again."} (code: ${code})`);
     }
