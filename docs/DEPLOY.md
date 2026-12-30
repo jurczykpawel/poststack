@@ -407,6 +407,9 @@ client IDs/keys and secrets in **Settings → Integrations**. Google also shows 
 uses `YOUTUBE_CLIENT_*`. A YouTube access token is renewed with `GOOGLE_CLIENT_*` first; if
 Google refuses that pair or it is not set, the `YOUTUBE_CLIENT_*` pair is tried. A pair with an
 empty value is skipped, so a channel connected in the dashboard needs only `GOOGLE_CLIENT_*`.
+Both YouTube connections also request `openid`, to keep the Google access on channel removal while
+the same Google account is connected elsewhere on the instance. A channel connected earlier gets
+this protection after it is connected again.
 
 Settings are stored encrypted in the existing instance settings table and override the
 matching environment variables. Blank form fields keep their current values; **Use environment

@@ -334,7 +334,7 @@ describe("YouTube channel removal", () => {
 
   async function add(platform: "youtube" | "gmail" | "linkedin", opts: {
     workspaceId?: string; platformId?: string; tokens?: { access_token: string; refresh_token?: string };
-  } & Partial<Pick<typeof s.channels.$inferInsert, "status" | "deleted_at">> = {}) {
+  } & Partial<Pick<typeof s.channels.$inferInsert, "status" | "deleted_at" | "google_account_id">> = {}) {
     const { workspaceId = ws, platformId = randomUUID(), tokens = { access_token: "access", refresh_token: "1//refresh+/=token" }, ...state } = opts;
     const [row] = await db.insert(s.channels).values({
       workspace_id: workspaceId, platform, platform_id: platformId,
@@ -418,6 +418,64 @@ describe("YouTube channel removal", () => {
     await remove(own.id);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(own.id));
     expect(warn.mock.calls.flat().join(" ")).not.toContain("1//refresh");
+  });
+
+  it.each([
+    ["a Gmail channel", "gmail", "active"],
+    ["a Gmail channel that needs a new sign-in", "gmail", "needs_reauth"],
+    ["another YouTube channel", "youtube", "disabled"],
+  ] as const)("keeps the Google access while %s of the same Google account is in another workspace", async (_, platform, status) => {
+    const other = await add(platform, { workspaceId: otherWs, status, google_account_id: "account-1" });
+    const own = await add("youtube", { google_account_id: "account-1" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain(`Kept the Google access of removed channel ${own.id}: the same Google account is still connected`);
+    for (const secret of [otherWs, other.id, other.platform_id, "Removal", "account-1"]) expect(logged).not.toContain(secret);
+  });
+
+  it("revokes when another workspace has only other Google accounts, and clears the account id", async () => {
+    await add("gmail", { workspaceId: otherWs, google_account_id: "account-2" });
+    await add("youtube", { workspaceId: otherWs, google_account_id: "account-2" });
+    await add("gmail", { workspaceId: otherWs });
+    const own = await add("youtube", { google_account_id: "account-1" });
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect((await db.query.channels.findFirst({ where: eq(s.channels.id, own.id) }))!.google_account_id).toBeNull();
+  });
+
+  it.each([
+    ["the removed channel's account is unknown", null, "account-2", 0],
+    ["the Gmail account is unknown", "account-1", null, 0],
+    ["both accounts are known and differ", "account-1", "account-2", 1],
+  ] as const)("with a Gmail channel in the workspace, when %s", async (_, mine, gmail, requests) => {
+    await add("gmail", { google_account_id: gmail });
+    const own = await add("youtube", { google_account_id: mine });
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).toHaveBeenCalledTimes(requests);
+  });
+
+  it("revokes when the only other channel of the Google account was removed", async () => {
+    await add("youtube", { workspaceId: otherWs, google_account_id: "account-1", status: "disabled", deleted_at: new Date() });
+    const own = await add("youtube", { google_account_id: "account-1" });
+    const fetchSpy = google();
+    await remove(own.id);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("never returns the Google account id from the API", async () => {
+    const own = await add("youtube", { google_account_id: "account-secret-1" });
+    for (const url of ["/api/v1/channels", `/api/v1/channels/${own.id}`]) {
+      const res = await app.request(url, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain(own.id);
+      expect(body).not.toMatch(/google_account_id|account-secret-1/);
+    }
   });
 
   it("sends nothing to Google for another platform", async () => {

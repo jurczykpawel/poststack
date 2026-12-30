@@ -19,6 +19,8 @@ export interface ConnectedAccount {
   username?: string;
   profilePicture?: string;
   tokens: TokenData;
+  /** YouTube and Gmail: the Google account behind the connection. */
+  googleAccountId?: string;
   /** Provider identity hints merged into `channels.metadata` (e.g. LinkedIn `{ subKind: "organization" }`). */
   metadata?: Record<string, unknown>;
 }

@@ -8,7 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { ProRequiredError } from "@/lib/license/gate";
 import { env } from "@/lib/env";
 import { getConfig } from "@/lib/settings/config";
-import { exchangeGoogleCode, getMyChannel } from "@/lib/youtube/client";
+import { exchangeGoogleCode, getMyChannel, YOUTUBE_OAUTH_SCOPE } from "@/lib/youtube/client";
 
 export const runtime = "nodejs";
 
@@ -36,12 +36,14 @@ export async function GET(request: Request) {
 
   try {
     const redirectUri = `${env.APP_URL}/api/oauth/youtube/callback`;
-    const { accessToken, refreshToken, expiresAt } = await exchangeGoogleCode({
+    const { accessToken, refreshToken, expiresAt, scope, googleAccountId } = await exchangeGoogleCode({
       code,
       clientId: await getConfig("GOOGLE_CLIENT_ID"),
       clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
       redirectUri,
     });
+    // Google lets the user untick a permission and still returns a code.
+    if (scope && !scope.split(" ").includes(YOUTUBE_OAUTH_SCOPE)) return redirect("/channels?error=yt_no_access");
     // Without a refresh token we can't keep polling past the ~1h access-token life — force a re-consent.
     if (!refreshToken) return redirect("/channels?error=yt_no_refresh");
 
@@ -53,6 +55,7 @@ export async function GET(request: Request) {
       displayName: ch.title,
       username: ch.handle ?? undefined,
       profilePicture: ch.thumbnail ?? undefined,
+      googleAccountId,
       tokens: { access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt },
     };
     await assertChannelsAllowed(auth.workspaceId, "youtube", [account]);

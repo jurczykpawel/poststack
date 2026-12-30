@@ -1,4 +1,5 @@
 import type { OAuthConfig, TokenSet } from "@/lib/providers/types";
+import { googleAccountId } from "@/lib/platforms/google-account";
 
 interface TokenResponse {
   access_token?: string;
@@ -50,6 +51,7 @@ export async function exchangeCodeForToken(
     accessToken: json.access_token,
     grantedScopes: typeof json.scope === "string" ? json.scope.split(/[,\s]+/).filter(Boolean) : undefined,
     refreshToken: json.refresh_token,
+    ...(config.googleIdentity ? { googleAccountId: googleAccountId(json.id_token) } : {}),
     expiresAt:
       typeof json.expires_in === "number"
         ? new Date(Date.now() + json.expires_in * 1000).toISOString()

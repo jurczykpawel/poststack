@@ -456,3 +456,98 @@ describe("Threads permissions", () => {
     expect((await connectThreads()).metadata?.granted_scopes).toBeUndefined();
   });
 });
+
+describe("Google account on connect (real handlers)", () => {
+  const UPLOAD = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+  const PATHS = [
+    { name: "YouTube in Channels", platform: "youtube", start: "/api/oauth/youtube", scopes: ["https://www.googleapis.com/auth/youtube.force-ssl"] },
+    { name: "YouTube publishing", platform: "youtube", start: "/api/oauth/connect/youtube", scopes: UPLOAD.split(" ") },
+    { name: "Gmail", platform: "gmail", start: "/api/oauth/gmail", scopes: ["https://www.googleapis.com/auth/gmail.send"] },
+  ] as const;
+  type Path = (typeof PATHS)[number];
+  let app: ReturnType<typeof import("@/server/app").buildApp>;
+  let session: string;
+
+  // ID token payload as in Google's "OpenID Connect" reference; the signature is not read.
+  const idToken = (sub: string) => ["header", Buffer.from(JSON.stringify({
+    iss: "https://accounts.google.com", azp: "g-id", aud: "g-id", sub, iat: 1353601026, exp: 1353604926,
+  })).toString("base64url"), "signature"].join(".");
+
+  beforeAll(async () => {
+    if (!TEST_DB) return;
+    Object.assign(process.env, { GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret", YOUTUBE_CLIENT_ID: "yt-id", YOUTUBE_CLIENT_SECRET: "yt-secret" });
+    app = (await import("@/server/app")).buildApp();
+    await db.insert(s.users).values({ id: AUTH.userId, email: `${AUTH.userId}@test.local` }).onConflictDoNothing();
+    session = `session=${await (await import("@/lib/auth")).signSession(AUTH.userId, WS)}`;
+  });
+
+  beforeEach(async () => {
+    if (!TEST_DB) return;
+    await db.insert(s.workspaceMembers).values({ workspace_id: WS, user_id: AUTH.userId, role: "owner" });
+    await licenseInstance("pro");
+  });
+
+  afterAll(async () => {
+    if (!TEST_DB) return;
+    await (await import("@/lib/queue/client")).closeQueue();
+  });
+
+  /** Runs the whole consent round trip; `token` is what Google adds to its token response. */
+  async function connectVia(path: Path, token: { id_token?: string; scope?: string } = {}) {
+    const start = await app.request(path.start, { headers: { cookie: session } });
+    const consent = new URL(start.headers.get("location")!);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://oauth2.googleapis.com/token")) {
+        return Response.json({ access_token: "AT", refresh_token: "RT", expires_in: 3599, token_type: "Bearer", ...token });
+      }
+      if (url.includes("/youtube/v3/channels")) return Response.json({ items: [{ id: "UCaccount", snippet: { title: "Channel" } }] });
+      if (url.endsWith("/users/me/profile")) return Response.json({ emailAddress: "box@gmail.com" });
+      throw new Error(`unexpected request ${url}`);
+    }) as typeof fetch;
+    const state = consent.searchParams.get("state")!;
+    const cookies = start.headers.getSetCookie().map((c) => c.split(";")[0]);
+    const res = await app.request(`${path.start}/callback?code=c&state=${encodeURIComponent(state)}`, { headers: { cookie: [session, ...cookies].join("; ") } });
+    globalThis.fetch = realFetch;
+    return { consent, location: res.headers.get("location")! };
+  }
+
+  const rows = () => db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS) });
+
+  it.each(PATHS)("$name saves the account id and refreshes it on every connection", async (path) => {
+    if (!TEST_DB) return;
+    const connected = `/channels?connected=${path.platform}&count=1`;
+    const step = async (id_token: string | undefined, expected: string | null) => {
+      const { consent, location } = await connectVia(path, { id_token });
+      expect(location).toContain(connected);
+      expect(consent.searchParams.get("scope")!.split(" ")).toEqual(expect.arrayContaining(["openid", ...path.scopes]));
+      const [row, ...rest] = await rows();
+      expect(rest).toEqual([]);
+      expect(row!.google_account_id).toBe(expected);
+      expect(decryptTokens(row!.token_encrypted)).not.toHaveProperty("id_token");
+      expect(decryptTokens(row!.token_encrypted)).not.toHaveProperty("googleAccountId");
+    };
+    await step(undefined, null); // connected before the id was saved
+    await step(idToken("10769150350006150715113082367"), "10769150350006150715113082367");
+    await step(undefined, null);
+    await step(idToken("account-2"), "account-2");
+    await step("not-a-token", null);
+  });
+
+  it.each(PATHS.filter((p) => p.platform === "youtube"))("$name without the YouTube permission changes nothing and says why", async (path) => {
+    if (!TEST_DB) return;
+    const denied = { scope: "openid", id_token: idToken("account-2") };
+    expect((await connectVia(path, denied)).location).toContain("/channels?error=yt_no_access");
+    expect(await rows()).toEqual([]);
+
+    await connectVia(path, { scope: ["openid", ...path.scopes].join(" "), id_token: idToken("account-1") });
+    await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.workspace_id, WS));
+    const before = await rows();
+    expect(before).toHaveLength(1);
+    expect((await connectVia(path, denied)).location).toContain("/channels?error=yt_no_access");
+    expect(await rows()).toEqual(before);
+
+    const page = await (await app.request("/channels?error=yt_no_access", { headers: { cookie: session } })).text();
+    expect(page).toContain("Google did not give access to YouTube. Connect again and tick the YouTube permissions.");
+  });
+});

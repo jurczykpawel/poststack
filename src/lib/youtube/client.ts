@@ -5,6 +5,8 @@
 //  - pagination is capped so a huge first backlog can't burn the daily quota in one poll.
 // comments.insert (reply) costs ~50 units, so replies are driven by rules, never bulk.
 
+import { googleAccountId } from "@/lib/platforms/google-account";
+
 const YT_API = "https://www.googleapis.com/youtube/v3";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -17,13 +19,14 @@ export const YOUTUBE_DATA_DAYS = 30;
 /** Build the Google consent URL. access_type=offline + prompt=consent guarantee a refresh_token.
  *  We deliberately omit include_granted_scopes: this Google client may be shared with other tools
  *  (Gmail/Drive/Photos), and unioning their previously-granted scopes would both scare the user with a
- *  huge consent screen and over-grant the issued token. Connecting a channel needs YouTube only. */
+ *  huge consent screen and over-grant the issued token. Connecting a channel needs YouTube, plus `openid`
+ *  to learn which Google account it belongs to. */
 export function googleAuthUrl(opts: { clientId: string; redirectUri: string; state: string }): string {
   const params = new URLSearchParams({
     client_id: opts.clientId,
     redirect_uri: opts.redirectUri,
     response_type: "code",
-    scope: YOUTUBE_OAUTH_SCOPE,
+    scope: `openid ${YOUTUBE_OAUTH_SCOPE}`,
     access_type: "offline",
     prompt: "consent",
     state: opts.state,
@@ -38,7 +41,7 @@ export async function exchangeGoogleCode(opts: {
   clientSecret: string;
   redirectUri: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ accessToken: string; refreshToken: string | null; expiresAt: number }> {
+}): Promise<{ accessToken: string; refreshToken: string | null; expiresAt: number; scope?: string; googleAccountId?: string }> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const res = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: "POST",
@@ -57,12 +60,14 @@ export async function exchangeGoogleCode(opts: {
     const body = await res.text().catch(() => "");
     throw new YouTubeApiError(res.status, `Google code exchange ${res.status}: ${body.slice(0, 200)}`);
   }
-  const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string };
   if (!data.access_token) throw new YouTubeApiError(500, "Google code exchange returned no access_token");
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? null,
     expiresAt: Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600),
+    scope: data.scope,
+    googleAccountId: googleAccountId(data.id_token),
   };
 }
 
