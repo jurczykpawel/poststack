@@ -8,7 +8,7 @@ test("Compose says a long Instagram Story video will be published as several Sto
   const directory = mkdtempSync(join(tmpdir(), "story-split-e2e-"));
   try {
     const file = join(directory, "long.webm");
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=green:s=90x160:r=24", "-t", "125", "-c:v", "libvpx", "-b:v", "50k", "-deadline", "realtime", "-cpu-used", "8", file]);
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=green:s=90x160:r=2", "-t", "125", "-c:v", "libvpx", "-b:v", "50k", "-deadline", "realtime", "-cpu-used", "8", file]);
     const video = readFileSync(file);
     await page.route("https://cdn.example.test/**", route => route.fulfill({ status: 200, contentType: "video/webm", body: video }));
 
