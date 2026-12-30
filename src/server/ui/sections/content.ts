@@ -5,13 +5,12 @@ import { postPatch } from "@/lib/content/schemas";
 import { LIMITS } from "@/lib/api/limits";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
-import { inArray, and, eq, sql, isNotNull } from "drizzle-orm";
+import { inArray, and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { documentName } from "@/lib/media/service";
 import { documentChip } from "../components/document-chip";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
-import { CHANNEL_REMOVED } from "@/lib/deliveries/service";
-import { isPending } from "./queue-data";
+import { isPending, shownError } from "./queue-data";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { instagramFields, instagramPatch } from "../components/instagram-fields";
@@ -206,8 +205,10 @@ async function shownStatuses(ws: string, ids: string[]): Promise<Map<string, str
 const cardId = (id: string) => `post-card-${id}`;
 const hxCard = (postId: string) => raw(`hx-target="#${cardId(postId)}" hx-swap="outerHTML"`);
 
+interface DeliveryState { channelRemoved?: boolean; waitingReason?: string | null }
+
 interface PostView {
-  post: PostRow & { channelRemoved?: boolean };
+  post: PostRow & DeliveryState;
   channelLabel?: string;
   reason?: string;
   card?: PostCardData;
@@ -215,16 +216,18 @@ interface PostView {
   invites?: Parameters<typeof collaboratorStates>[0];
 }
 
-async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & { channelRemoved?: boolean })[]> {
+async function withDeliveryStatus<T extends { status: string; delivery_id: string | null }>(ws: string, posts: T[]): Promise<(T & DeliveryState)[]> {
   const ids = posts.flatMap((p) => p.delivery_id ? [p.delivery_id] : []);
   if (!ids.length) return posts;
-  const rows = await db.select({ id: deliveries.id, status: deliveries.status, channelRemoved: isNotNull(channels.deleted_at) }).from(deliveries)
+  const rows = await db.select({ id: deliveries.id, status: deliveries.status, lastError: deliveries.last_error, channelRemoved: sql<boolean>`${channels.deleted_at} is not null` }).from(deliveries)
     .innerJoin(channels, eq(deliveries.channel_id, channels.id))
     .where(and(eq(deliveries.workspace_id, ws), inArray(deliveries.id, ids)));
   const byId = new Map(rows.map((d) => [d.id, d]));
   return posts.map((p) => {
     const d = p.delivery_id ? byId.get(p.delivery_id) : undefined;
-    return { ...p, status: d?.status || p.status, channelRemoved: !!d?.channelRemoved };
+    if (!d) return p;
+    // A scheduled post may still store the reason of an earlier hold.
+    return { ...p, status: d.status, channelRemoved: d.channelRemoved, waitingReason: shownError(d.status, d.status === "held" ? d.lastError : null, d.channelRemoved) };
   });
 }
 
@@ -269,7 +272,7 @@ function publishControl(contentId: string, v: PostView): Html {
       ${urlLink(post.published_url, "open ↗")}
       ${collaboratorStates(v.invites)}
       ${post.delivery_id && isPending(post.status)
-        ? post.channelRemoved ? warning(CHANNEL_REMOVED) : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")
+        ? html`${post.waitingReason ? warning(post.waitingReason) : ""}${post.channelRemoved ? "" : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")}`
         : ""}
     </div>`;
   }
@@ -290,7 +293,7 @@ function publishControl(contentId: string, v: PostView): Html {
   </div>`;
 }
 
-function postCard(contentId: string, v: PostView, notice?: Html): Html {
+function postCard(contentId: string, v: PostView, notice?: Html, focusEdit = false): Html {
   const { post } = v;
   const editHref = `/content/${contentId}/posts/${post.id}/edit`;
   const description = post.description ?? "";
@@ -298,7 +301,7 @@ function postCard(contentId: string, v: PostView, notice?: Html): Html {
   return html`<article class="post-card" id="${cardId(post.id)}">
     <header class="post-card-head">
       ${platformCell(post.platform)} ${statusBadge(post.status)}
-      <button class="btn btn-ghost btn-sm card-edit" hx-get="${editHref}" ${hxCard(post.id)} type="button">Edit</button>
+      <button class="btn btn-ghost btn-sm card-edit" hx-get="${editHref}" ${hxCard(post.id)} type="button"${focusEdit ? " autofocus" : ""}>Edit</button>
     </header>
     ${notice ?? ""}
     <div class="post-card-desc">
@@ -479,7 +482,8 @@ async function cardFragment(ws: string, contentId: string, postId: string, edit:
   if (!post) return null;
   const content = post.content_id ? await getContent(post.content_id, ws) : null;
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
-  if (!edit) return postCard(contentId, view!, notice);
+  // The card replaces the form that had the keyboard focus.
+  if (!edit) return postCard(contentId, view!, notice, true);
   return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type, await hasFeature("instagram_collaborators"), edit);
 }
 

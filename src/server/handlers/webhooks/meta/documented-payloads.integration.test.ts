@@ -75,6 +75,23 @@ describe("Meta webhook payloads as documented", () => {
     expect(await queued("incoming-comment")).toEqual([expect.objectContaining({ platform: "instagram", pageId: ACCOUNT, commentId, postId, senderId: USER, senderName: "doc_user", text: "This is an example." })]);
   });
 
+  const feed = (time: number | undefined, created_time?: number) => ({
+    object: "page",
+    entry: [{ id: "PAGE-T", time, changes: [{ field: "feed", value: { item: "comment", verb: "add", comment_id: `c-${time}-${created_time}`, post_id: "p", from: { id: USER }, message: "hi", created_time } }] }],
+  });
+  it.each([
+    ["the notification time in milliseconds", docs.igCommentBusinessLogin, 1_569_262_486],
+    ["the notification time of a changes list", docs.igCommentUnifiedLogin, 1_569_262_486],
+    ["the notification time in seconds", feed(1_569_262_486), 1_569_262_486],
+    ["the comment's own time first", feed(1_569_262_486, 1_569_262_000), 1_569_262_000],
+    ["no time when the platform sends none", feed(undefined), undefined],
+  ])("gives a queued comment %s", async (_name, payload, timestamp) => {
+    if (!TEST_DB) return;
+    expect((await deliver(payload)).status).toBe(200);
+    const [job] = await queued("incoming-comment");
+    expect(job.timestamp).toBe(timestamp);
+  });
+
   it("accepts a comment whose optional text is absent", async () => {
     if (!TEST_DB) return;
     expect((await deliver(docs.igCommentWithoutText)).status).toBe(200);

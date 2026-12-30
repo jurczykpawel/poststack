@@ -284,7 +284,7 @@ describe("content cockpit", () => {
 
   });
 
-  async function seedDelivery(status: "scheduled" | "sending" | "sent" | "failed") {
+  async function seedDelivery(status: "scheduled" | "held" | "sending" | "sent" | "failed") {
     const ids = await seedMapped();
     const channel = (await db.query.channels.findFirst({ where: eq(channels.workspace_id, workspaceId) }))!;
     const at = new Date(Date.now() + 3600_000);
@@ -347,6 +347,18 @@ describe("content cockpit", () => {
     const res = await save(ids, { description: "still in time" });
     expect(toast(res)).toEqual({ tone: "ok", msg: "Description saved" });
     expect((await stored(ids.postId)).description).toBe("still in time");
+  });
+
+  it("says why a post is held next to its status", async () => {
+    if (!TEST_DB) return;
+    const reason = "The channel is paused. Resume it to publish this post.";
+    const ids = await seedDelivery("held");
+    const page = async () => (await app.request(`/content/${ids.contentId}`, { headers: { cookie } })).text();
+    await db.update(deliveries).set({ last_error: reason }).where(eq(deliveries.id, ids.deliveryId));
+    expect(await page()).toContain(reason);
+    // A waiting post that is no longer held does not repeat an old reason.
+    await db.update(deliveries).set({ status: "scheduled" }).where(eq(deliveries.id, ids.deliveryId));
+    expect(await page()).not.toContain(reason);
   });
 
   it("shows the brand-resolved publish control (checkbox + target), not a channel picker", async () => {

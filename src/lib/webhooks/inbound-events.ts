@@ -1,4 +1,4 @@
-import { emitEvent } from "@/lib/events";
+import { emitEvent, notifyRealtime } from "@/lib/events";
 import { hasFeature } from "@/lib/license/gate";
 
 type Tx = Parameters<typeof emitEvent>[0];
@@ -13,10 +13,11 @@ type InboundRef = {
   createdAt: Date;
 };
 
-/** Inbound (contact-authored) item events are part of outbound webhooks, a PRO capability. Call from
+/** Inbound (contact-authored) item events are part of outbound webhooks, a PRO capability; the live
+ *  Inbox gets its signal on every tier. Call from
  *  the same transaction as the insert; never for our own sends or echoes. */
 async function emitInbound(tx: Tx, type: string, subject: "message" | "comment", id: string, ref: InboundRef, extra: Record<string, unknown>): Promise<void> {
-  if (!(await hasFeature("outbound_webhooks"))) return;
+  if (!(await hasFeature("outbound_webhooks"))) return notifyRealtime(tx, ref.workspaceId, type, id);
   const { createdAt, ...ids } = ref;
   await emitEvent(tx, ref.workspaceId, type, { type: subject, id }, {
     ...ids, [`${subject}Id`]: id, ...extra, direction: "inbound", createdAt: createdAt.toISOString(),

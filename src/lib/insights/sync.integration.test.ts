@@ -99,6 +99,28 @@ it("limits each job, resumes durable history, and recovers an expired claim via 
   expect(fetcher.mock.calls[16][1].to).toBe(schedule.readSyncCursor(first.checkpoint).before);
   expect(fetcher).toHaveBeenCalledTimes(20);
 });
+const queuedChannels=async()=>(await db.execute(sql`select payload->>'channelId' as channel from graphile_worker._private_jobs where payload->>'workspaceId'=${ws} order by id`)).rows.map(r=>r.channel);
+const dueSince=(channelId:string,ms:number)=>db.update(s.insightConnections).set({next_due_at:new Date(ms)}).where(and(eq(s.insightConnections.workspace_id,ws),eq(s.insightConnections.channel_id,channelId)));
+async function clearQueue() {
+  await db.execute(sql`select graphile_worker.remove_job(key) from graphile_worker._private_jobs where payload->>'workspaceId' = ${ws}`);
+}
+it("queues the channels that have waited longest first",async()=>{
+  await clearQueue();
+  await dueSince(ids[0],3000);await dueSince(ids[1],2000);await dueSince(ids[2],1000);
+  await schedule.sweepInsights();
+  expect(await queuedChannels()).toEqual([ids[2],ids[1],ids[0]]);
+});
+it("logs a channel that cannot be queued and continues with the next one",async()=>{
+  await clearQueue();
+  await dueSince(ids[0],1000);await dueSince(ids[1],2000);await dueSince(ids[2],3000);
+  const {requireFeature}=await import("@/lib/license/gate");
+  vi.mocked(requireFeature).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("queue unavailable"));
+  const log=vi.spyOn(console,"error").mockImplementation(()=>{});
+  await schedule.sweepInsights();
+  expect(await queuedChannels()).toEqual([ids[1],ids[2]]);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining(ids[0]));
+  log.mockRestore();
+});
 it("usage eighty stops the next request and preserves at least a fifteen minute floor",async()=>{
   fetcher.mockResolvedValue({observations:[],usage:{percent:80,regainAfterSeconds:120}});
   const before=Date.now();await sync.processInsightsSync(ref);expect(fetcher).toHaveBeenCalledTimes(1);

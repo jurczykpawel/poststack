@@ -134,6 +134,8 @@ export async function resolveContactId(
  * or reopen a closed/snoozed conversation; identity is still resolved so
  * a retry can finish a previously-failed rule evaluation on the existing rows.
  *
+ * `at` is the event's sent time; a contact or conversation created here starts at it.
+ *
  * `reopenClosed` (default true) controls whether a fresh activity bump also flips a
  * closed/snoozed conversation back to `open`. Pass false for a LOW-signal event (a reaction):
  * it bumps activity but must not silently resurface a conversation the operator deliberately
@@ -149,7 +151,7 @@ export async function resolveContactConversation(
   senderId: string,
   senderName: string | null,
   preview: string | null,
-  opts: { mutateActivity?: boolean; reopenClosed?: boolean; thread?: ThreadKey } = {},
+  opts: { mutateActivity?: boolean; reopenClosed?: boolean; thread?: ThreadKey; at?: Date } = {},
 ): Promise<{ contactId: string; conversationId: string; isAutomationPaused: boolean }> {
   const mutateActivity = opts.mutateActivity ?? true;
   const reopenClosed = opts.reopenClosed ?? true;
@@ -158,7 +160,7 @@ export async function resolveContactConversation(
   // Find-or-create the contact via the shared, race-hardened helper.
   const { contactId, created } = await resolveContactId(channel, senderId, {
     displayName: senderName,
-    lastInteractionAt: new Date(),
+    lastInteractionAt: opts.at ?? new Date(),
   });
   // Bump activity for an EXISTING contact; a fresh create already stamped last_interaction_at, so
   // skip the redundant write for one this call just inserted.
@@ -167,7 +169,7 @@ export async function resolveContactConversation(
   }
 
   // Ensure the conversation exists WITHOUT touching activity/status.
-  const conversation = await ensureConversation(channel, contactId, { last_message_at: new Date(), last_message_preview: preview }, thread);
+  const conversation = await ensureConversation(channel, contactId, { last_message_at: opts.at ?? new Date(), last_message_preview: preview }, thread);
   if (mutateActivity) {
     const change = await db.transaction((tx) => updateConversation(tx, channel.workspace_id, conversation.id, {
       last_message_at: new Date(),

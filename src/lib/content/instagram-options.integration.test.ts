@@ -87,6 +87,7 @@ describe.skipIf(!TEST_DB)("Instagram post options", () => {
     { instagramCollaborators: ["@@twice"] },
     { instagramCollaborators: ["x".repeat(31)] },
     { instagramAltTexts: ["x".repeat(1001)] },
+    { instagramAltTexts: ["😀".repeat(1001)] },
     { instagramAltTexts: Array(11).fill("a") },
     { instagramTrialReel: "auto" },
   ])("refuses %o", (fields) => {

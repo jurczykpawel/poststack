@@ -535,6 +535,62 @@ describe("incoming-message worker (real Postgres)", () => {
 });
 
 describe("incoming-comment worker", () => {
+  const comment = (commentId: string, timestamp?: number) =>
+    ({ platform: "facebook" as const, pageId: PAGE, commentId, postId: "p-time", senderId: "TIME-C", senderName: "T", text: commentId, timestamp });
+  async function commentThread() {
+    const [conv] = await db.select().from(s.conversations).where(eq(s.conversations.thread_ref, "p-time"));
+    const [contact] = await db.select().from(s.contacts).where(eq(s.contacts.id, conv!.contact_id));
+    const logs = await db.select().from(s.commentLogs).where(eq(s.commentLogs.conversation_id, conv!.id)).orderBy(s.commentLogs.created_at);
+    return { conv: conv!, contact: contact!, logs };
+  }
+
+  it("records a comment processed late at the time it was sent; a redelivery changes nothing", async () => {
+    if (!TEST_DB) return;
+    const sent = ts() - 3600;
+    await w.processIncomingComment(comment("cmt-late", sent), helpers);
+    const first = await commentThread();
+    expect(first.logs.map((c) => c.created_at.getTime())).toEqual([sent * 1000]);
+    expect(first.conv.last_message_at?.getTime()).toBe(sent * 1000);
+    expect(first.contact.last_interaction_at?.getTime()).toBe(sent * 1000);
+    expect(first.conv.unread_count).toBe(1);
+    await w.processIncomingComment(comment("cmt-late", sent), helpers);
+    expect(await commentThread()).toEqual(first);
+  });
+
+  it("an older comment arriving after a newer one only adds to the unread count", async () => {
+    if (!TEST_DB) return;
+    await w.processIncomingComment(comment("cmt-newer", ts() - 60), helpers);
+    const { conv, contact } = await commentThread();
+    await db.update(s.conversations).set({ status: "closed" }).where(eq(s.conversations.id, conv.id));
+    await w.processIncomingComment(comment("cmt-older", ts() - 3600), helpers);
+    const after = await commentThread();
+    expect(after.logs.map((c) => c.comment_text)).toEqual(["cmt-older", "cmt-newer"]);
+    expect(after.conv).toMatchObject({ status: "closed", last_message_preview: "cmt-newer", last_message_at: conv.last_message_at, unread_count: 2 });
+    expect(after.contact.last_interaction_at).toEqual(contact.last_interaction_at);
+  });
+
+  it.each([["without a platform time", undefined], ["with an implausible time", 1]])(
+    "records a comment %s at the processing time and reopens the conversation", async (_name, timestamp) => {
+      if (!TEST_DB) return;
+      await w.processIncomingComment(comment("cmt-first"), helpers);
+      const { conv } = await commentThread();
+      const ahead = new Date(Date.now() + 3_600_000);
+      await db.update(s.conversations).set({ status: "closed", last_message_at: ahead }).where(eq(s.conversations.id, conv.id));
+      await w.processIncomingComment(comment("cmt-untimed", timestamp), helpers);
+      const after = await commentThread();
+      expect(Math.abs(after.logs.at(-1)!.created_at.getTime() - Date.now())).toBeLessThan(30_000);
+      expect(Math.abs(after.conv.last_message_at!.getTime() - Date.now())).toBeLessThan(30_000);
+      expect(after.conv).toMatchObject({ status: "open", last_message_preview: "cmt-untimed" });
+    });
+
+  it("gives late comments from the same second distinct, ascending times", async () => {
+    if (!TEST_DB) return;
+    const sent = ts() - 45;
+    for (const id of ["c-one", "c-two", "c-three"]) await w.processIncomingComment(comment(id, sent), helpers);
+    const { logs } = await commentThread();
+    expect(logs.map((c) => [c.comment_text, c.created_at.getTime() - sent * 1000])).toEqual([["c-one", 0], ["c-two", 1], ["c-three", 2]]);
+  });
+
   it("logs a comment and dedups by (channel, comment id)", async () => {
     if (!TEST_DB) return;
     const job = { platform: "facebook", pageId: PAGE, commentId: "cmt-w1", postId: "post-1", senderId: PSID, senderName: "A", text: "hello", timestamp: ts() };

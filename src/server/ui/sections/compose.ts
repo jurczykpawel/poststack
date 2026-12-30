@@ -19,7 +19,7 @@ import { composeContent } from "@/lib/content/compose";
 import { getContent } from "@/lib/content/service";
 import { publishPosts } from "@/lib/content/publish-batch";
 import { resolveFormat } from "@/lib/content/publish";
-import { MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, instagramPostSettings, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
+import { INSTAGRAM_ALT_TEXT_MAX, MEDIA_URL_MSG, VIDEO_TYPES, articleUrlInput, autoReplyInput, instagramPostSettings, mediaUrlInput, publishTimestamp, tiktokPostSettings, youtubePostSettings } from "@/lib/content/schemas";
 import { db } from "@/lib/db";
 import { mediaMaxBytes } from "@/lib/media/read-capped";
 import { DOCUMENT_LINKEDIN_ONLY, DOCUMENT_MAX_BYTES, DOCUMENT_ONE_FILE, UNNAMED_DOCUMENT } from "@/lib/media/kinds";
@@ -30,6 +30,7 @@ import { platformLabel, platformColor, platformGlyphString } from "../components
 import { formErrorText } from "../components/form-error";
 import { icon } from "../components/icons";
 import { tiktokPanel, tiktokPanelScript } from "../components/tiktok-panel";
+import { TRIAL_REEL_ALONE } from "../components/instagram-fields";
 import { youtubePanel, youtubePanelScript } from "../components/youtube-panel";
 import { getTikTokCreatorInfo } from "@/lib/channels/tiktok-creator-info";
 import type { CreatorInfoResult } from "@/lib/providers/tiktok-creator-info";
@@ -250,6 +251,7 @@ function composeScript(): Html {
           if (this.igReel() && s.trialReel) out.instagramTrialReel = s.trialReel;
           return out;
         },
+        igClash() { var o = this.igOptions(this.sel.instagram); return !!(o.instagramTrialReel && o.instagramCollaborators); },
         hasSequences() { return this.canSequence && this.sequences.length > 0; },
         videoCarouselHint: seqCfg.videoCarouselHint, carouselMinHint: seqCfg.carouselMinHint,
         extraMedia: [], addOpen: false, additionalUrl: "", library: [], libraryLoaded: false, mediaKinds: {}, mediaNames: {}, mediaNotice: "", mediaBusy: false, slideMenu: -1,
@@ -424,7 +426,10 @@ function composeScript(): Html {
           if (this.publishMode === "schedule" && !this.scheduleAt) b.push("Pick a date and time");
           if (sp.some(p => this.carouselNotice(p))) b.push("Fix the carousel for the selected channels");
           if (this.type === "carousel" && media.length && media.length < 2) b.push(seqCfg.carouselMinHint);
-          if (!draft && this.isOn("instagram")) { var ig = this.igOptions(this.sel.instagram); if (ig.instagramTrialReel && ig.instagramCollaborators) b.push("A trial reel cannot have collaborators"); }
+          if (this.isOn("instagram")) {
+            if (!draft && this.igClash()) b.push("A trial reel cannot have collaborators");
+            if ((this.igOptions(this.sel.instagram).instagramAltTexts || []).some(t => t && [...t].length > ${INSTAGRAM_ALT_TEXT_MAX})) b.push("Shorten the alt text to ${INSTAGRAM_ALT_TEXT_MAX} characters");
+          }
           if (this.type !== "text" && this.isOn("youtube") && !this.yt.valid(!draft)) b.push("Complete the YouTube settings");
           if (this.type !== "text" && this.isOn("tiktok")) {
             if (!["video", "image", "carousel"].includes(this.type) || this.over("tiktok") || (["image", "carousel"].includes(this.type) && this.title.trim().length > 90)) b.push("Adjust the post for TikTok");
@@ -726,12 +731,15 @@ async function composePage(
                 </template>
                 <template x-if="!licCollaborators">${lockChip("Collaborators")}</template>
                 <template x-for="(url, i) in allMedia()" :key="url + i">
-                  <template x-if="igAlt(url)"><label class="fld"><span x-text="'Alt text for image ' + (i + 1)"></span><textarea x-model="sel.instagram.alt[url]" rows="2" maxlength="1000"></textarea></label></template>
+                  <template x-if="igAlt(url)"><label class="fld"><span x-text="'Alt text for image ' + (i + 1)"></span><textarea x-model="sel.instagram.alt[url]" rows="2" maxlength="${2 * INSTAGRAM_ALT_TEXT_MAX}"></textarea></label></template>
                 </template>
                 <template x-if="igReel()">
                   <label class="fld"><span>Trial reel</span><select data-ps-raw x-model="sel.instagram.trialReel" aria-label="Trial reel">
                     <option value="">Off</option><option value="manual">Share to followers manually in the Instagram app</option><option value="performance">Share automatically if it performs well</option>
                   </select><small class="card-hint">Instagram requires a minimum number of followers for trial reels.</small></label>
+                </template>
+                <template x-if="igClash()">
+                  <p class="notice notice-warn" role="status">${TRIAL_REEL_ALONE}</p>
                 </template>
               </div>
             </section>

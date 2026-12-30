@@ -384,7 +384,7 @@ describe("posts of a removed channel", () => {
   it("the remove dialog counts the channel's waiting posts of this workspace", async () => {
     if (!TEST_DB) return;
     const dialog = async (id: string) => /hx-confirm="(Remove this channel[^"]*)"/.exec(await get(`/channels/${id}`))?.[1];
-    const plain = "Remove this channel? It stops publishing and leaves the list. We stop collecting statistics and keep past data.";
+    const plain = "Remove this channel? It stops publishing and leaves the list. Its conversations stay in the inbox, but you cannot reply until you connect it again. We stop collecting statistics and keep past data.";
     const { chId } = await seedDelivery("sent");
     expect(await dialog(chId)).toBe(plain);
 
@@ -407,9 +407,12 @@ describe("posts of a removed channel", () => {
     await db.delete(workspaces).where(eq(workspaces.id, other!.id));
 
     await db.update(channels).set({ platform: "youtube" }).where(eq(channels.id, chId));
-    expect(await dialog(chId)).toContain("Its statistics are deleted within 7 days.");
+    expect(await dialog(chId)).toContain("Its conversations and statistics are deleted within 7 days.");
     await db.update(channels).set({ platform: "facebook" }).where(eq(channels.id, chId));
     expect(await dialog(chId)).not.toContain("statistics");
+    expect(await dialog(chId)).toContain("Its conversations stay in the inbox");
+    await db.update(channels).set({ platform: "tiktok" }).where(eq(channels.id, chId));
+    expect(await dialog(chId)).not.toContain("conversations");
   });
 });
 
