@@ -252,11 +252,11 @@ describe("content cockpit", () => {
   });
 
   it("says both why an article and why a changed post were skipped", async () => {
-    const article = await seedArticle();
-    const { contentId, postId } = await seedMapped();
+    const { contentId, postId: article } = await seedArticle();
+    const [changed] = await db.insert(posts).values({ workspace_id: workspaceId, content_id: contentId, platform: "linkedin", description: "intro", article_url: "https://example.com/read", status: "planned" }).returning();
     const { ApiError } = await import("@/lib/api/response");
     (publishPost as Mock).mockRejectedValueOnce(new ApiError("conflict", "This post changed while it was being published. Check it and publish it again.", 409));
-    const form = new URLSearchParams([["postIds", article.postId], ["postIds", postId], ["mode", "now"]]);
+    const form = new URLSearchParams([["postIds", article], ["postIds", changed!.id], ["mode", "now"]]);
     const res = await app.request(`/content/${contentId}/publish-batch`, { method: "POST", headers: htmx, body: form });
     expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"].msg).toBe("Published 0 (2 skipped: Add the article URL before publishing. This post changed while it was being published. Check it and publish it again.)");
   });
