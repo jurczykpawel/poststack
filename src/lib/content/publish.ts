@@ -204,6 +204,8 @@ export function disclosureOptions(platform: string, resolved: ResolvedDisclosure
 export interface PublishPostInput {
   postId: string;
   tiktokConsent?: boolean;
+  /** `channelId:updatedAt` of what the creator saw when they confirmed. */
+  consentSeen?: string;
   actor?: AuditActor;
   channelId: string;
   when: "now" | string; // "now" or an ISO timestamp (future)
@@ -228,6 +230,10 @@ function publishConflict(status: string): ApiError {
   return new ApiError("conflict", message, 409);
 }
 
+export const TIKTOK_CONSENT_REQUIRED = "TikTok Direct Post requires tiktokConsent: true confirming the creator agreed to send this post and to TikTok Music Usage Confirmation / Branded Content Policy.";
+export const TIKTOK_CONSENT_STALE = "This post or its TikTok channel changed. Review the post and confirm again.";
+export const consentKey = (channelId: string, post: { updated_at: Date }) => `${channelId}:${post.updated_at.getTime()}`;
+
 export const POST_CHANGED_WHILE_PUBLISHING = "This post changed while it was being published. Check it and publish it again.";
 
 /**
@@ -249,7 +255,8 @@ export async function publishPost(
   }
 
   const directConsent = input.actor && post.platform === "tiktok" && post.tiktok_publish_mode === "direct";
-  if (directConsent && input.tiktokConsent !== true) throw new ApiError("invalid_request", "TikTok Direct Post requires tiktokConsent: true confirming the creator agreed to send this post and to TikTok Music Usage Confirmation / Branded Content Policy.", 422);
+  if (directConsent && input.tiktokConsent !== true) throw new ApiError("invalid_request", TIKTOK_CONSENT_REQUIRED, 422);
+  if (directConsent && input.consentSeen !== undefined && input.consentSeen !== consentKey(input.channelId, post)) throw new ApiError("conflict", TIKTOK_CONSENT_STALE, 409);
   const requestedTime = input.when === "now" ? undefined : parseScheduledAt(input.when);
   const request = await preparePublishRequest(post, input.channelId, workspaceId, deps, input.format);
   const scheduledAt = (requestedTime ?? new Date()).toISOString();

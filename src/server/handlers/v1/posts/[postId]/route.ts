@@ -4,6 +4,7 @@ import { camelizeKeys } from "@/lib/api/serialize";
 import { getPost, patchPost, deletePost } from "@/lib/content/service";
 import { withPostDeliveries } from "@/lib/content/post-delivery";
 import { postPatchBody } from "@/lib/content/schemas";
+import { actorFromAuth } from "@/lib/audit";
 import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
@@ -26,7 +27,8 @@ export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
   const body = await readJsonBody(request, {});
   const parsed = postPatchBody.safeParse(body);
   if (!parsed.success) return ApiErrors.validationError(strictBodyDetails(parsed.error, {}));
-  const row = await patchPost(postId, auth.workspaceId, parsed.data);
+  const { tiktokConsent, ...patch } = parsed.data;
+  const row = await patchPost(postId, auth.workspaceId, patch, { actor: actorFromAuth(auth), tiktokConsent });
   if (!row) return ApiErrors.notFound("Post");
   return ok(camelizeKeys(row));
 }

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { Client } from "pg";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { E2E_DATABASE_URL, serverEnv } from "./env";
-import { setPro } from "./helpers";
+import { setPro, watchConsole } from "./helpers";
 
 const video = readFileSync("e2e/fixtures/tiktok-preview.mp4");
 
@@ -330,5 +330,59 @@ for (const width of [390, 1440]) {
     await expect(image).toHaveJSProperty("complete", true);
     expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth >= img.getBoundingClientRect().width && img.naturalWidth === 658)).toBe(true);
     await context.close();
+  });
+}
+
+for (const { width, height, mode } of [
+  { width: 1440, height: 1000, mode: "Now" },
+  { width: 1440, height: 1000, mode: "Schedule" },
+  { width: 390, height: 844, mode: "Now" },
+  { width: 390, height: 844, mode: "Schedule" },
+]) {
+  test(`TikTok confirmation on the Content card, ${mode} at ${width}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const { errors } = watchConsole(page);
+    const brands = await (await page.request.get("/api/v1/brands")).json();
+    const brand = brands.data.find((b: { name: string }) => b.name === "E2E Brand").key;
+    const content = await (await page.request.post("/api/v1/content", { data: { title: `Card ${mode} ${width}`, contentType: "video", profile: brand } })).json();
+    const add = async (platform: string, extra = {}) => (await (await page.request.post("/api/v1/posts", {
+      data: { contentId: content.data.id, platform, description: "Card caption", videoUrl: "https://cdn.example.test/tt3.mp4", ...extra },
+    })).json()).data.id as string;
+    const tiktok = await add("tiktok", { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE", tiktokBrandContentToggle: true });
+    await add("facebook");
+    await page.goto(`/content/${content.data.id}`);
+    const card = page.locator(`#post-card-${tiktok}`);
+    const consent = card.getByLabel("I confirm this TikTok submission with these settings.");
+    const rowButton = card.locator(".card-publish button");
+    const bulk = page.locator(".publish-bulk");
+    const hint = page.getByText("To publish with TikTok, tick its confirmation on the card or unselect that post.");
+    if (mode === "Schedule") {
+      await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
+      await page.getByLabel("Schedule time").fill("2030-01-15T14:30");
+    }
+    await expect(card.getByText("Everyone", { exact: true })).toBeVisible();
+    await expect(card.getByText("Paid partnership", { exact: true })).toBeVisible();
+    await expect(card.getByRole("link", { name: "Music Usage Confirmation" })).toBeVisible();
+    await expect(card.getByRole("link", { name: "Branded Content Policy" })).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await expect(rowButton).toBeDisabled();
+    await expect(bulk).toBeDisabled();
+    await expect(hint).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`card-${mode}-${width}-unticked.png`), fullPage: true });
+    await card.locator(".pub-check").uncheck();
+    await expect(bulk).toBeEnabled();
+    await expect(hint).toBeHidden();
+    await card.locator(".pub-check").check();
+    await expect(bulk).toBeDisabled();
+    await consent.check();
+    await expect(rowButton).toBeEnabled();
+    await expect(bulk).toBeEnabled();
+    await expect(hint).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`card-${mode}-${width}-ticked.png`), fullPage: true, animations: "disabled" });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // One width sends the whole batch, the other the single card.
+    await (width === 1440 ? bulk : rowButton).click();
+    await expect(card.getByRole("link", { name: "view delivery →" })).toBeVisible();
+    expect(errors).toEqual([]);
   });
 }
