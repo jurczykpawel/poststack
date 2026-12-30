@@ -12,7 +12,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Changed
 
 - A post that was not sent can be corrected with Edit, in Content, in Queue or through the API, and then sent again with Retry. <!-- docs: src/lib/api/openapi.ts README.md -->
-
 ### Fixed
 
 - Removing a YouTube channel no longer revokes Google access while the same Google account is still connected elsewhere on the instance, for example as Gmail in another workspace. Channels connected earlier get this protection after you reconnect them. Connecting YouTube without granting the YouTube permissions now says what to tick. <!-- docs: README.md docs/DEPLOY.md -->
@@ -21,6 +20,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A long Instagram Story sent again after an interruption continues after the last part Instagram confirmed and keeps your corrected text, and an interrupted attempt no longer overwrites the result of a newer one. <!-- docs: none, how Retry works is unchanged -->
 - A post edited at the very moment it is being published is not sent in its old version: you are asked to check it and publish it again. <!-- docs: src/lib/api/openapi.ts -->
 - Clearing a YouTube or TikTok option, or the AI disclosure, on a planned post now also removes it from what is published. <!-- docs: none, the fields and the API are unchanged, only the stale value is gone -->
+
+## [0.33.1] - 2026-12-30
+
+### Fixed
+
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
 - A held post on the Content page shows why it is waiting, for example that its channel is paused. <!-- docs: none, the reason was already shown in Queue -->
 - The question before removing a channel says what happens to its conversations. <!-- docs: none, only the text of the question changed -->
