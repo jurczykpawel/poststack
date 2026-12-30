@@ -17,6 +17,7 @@ import type { EventType } from "./matcher";
 import { selectResponse, buildInteractiveContent, pickText } from "./response";
 import type { MessageContent } from "@/lib/platforms/base";
 import { getProvider } from "@/lib/platforms/registry";
+import { repliesPublicly } from "@/lib/platforms/tiktok";
 
 /** Whether a platform can receive a DM reply (FB/IG yes; YouTube polls comments, has no DM). Drives
  *  the no-DM fallback: a rule fired on such a platform replies as a public comment, never a DM. */
@@ -143,6 +144,7 @@ interface EvaluateRulesInput {
   eventType: EventType;
   /** Post/media ID for comment_keyword post scoping */
   postId?: string;
+  postAlias?: string;
   /** Comment ID for public comment reply */
   commentId?: string;
   quickReplyPayload?: string;
@@ -168,7 +170,7 @@ interface EvaluateRulesInput {
 export async function evaluateRules(
   input: EvaluateRulesInput
 ): Promise<EvaluateOutcome> {
-  const { workspaceId, channelId, platform, conversationId, contactId, recipientPlatformId, inboundMessageId, inboundCommentId, text, eventType, postId, commentId, quickReplyPayload, postbackPayload, isStoryReply, isStoryMention, isReaction, reactionType, eventKey } = input;
+  const { workspaceId, channelId, platform, conversationId, contactId, recipientPlatformId, inboundMessageId, inboundCommentId, text, eventType, postId, postAlias, commentId, quickReplyPayload, postbackPayload, isStoryReply, isStoryMention, isReaction, reactionType, eventKey } = input;
 
   // TIMING3: a comment lives in a comment thread; a DM / reaction in a dm thread (mirrors how the
   // workers resolve the conversation thread_type), so the metric's thread_type is derivable here
@@ -271,12 +273,14 @@ export async function evaluateRules(
     // DESC, would decapitate auto-reply for every message in the workspace. Log and skip to the next.
     let matched: boolean;
     try {
-      matched = matchRule(candidate, { text, eventType, postId, quickReplyPayload, postbackPayload, isStoryReply, isStoryMention, isReaction, reactionType });
+      matched = matchRule(candidate, { text, eventType, postId, postAlias, quickReplyPayload, postbackPayload, isStoryReply, isStoryMention, isReaction, reactionType });
     } catch (err) {
       console.error(`[executor] rule ${candidate.id} match threw — skipping: ${sanitizeForLog(errorText(err))}`);
       continue;
     }
     if (!matched) continue;
+    // Never turn a private reply into a public one.
+    if (platform === "tiktok" && !repliesPublicly(rule.response_type, candidate.response_config)) continue;
 
     // Eligibility precheck (non-mutating): skip planning the reply for a rule that is
     // cooling down or at its cap, so it neither calls the AI nor blocks fallthrough to a

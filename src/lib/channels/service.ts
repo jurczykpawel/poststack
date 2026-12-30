@@ -6,6 +6,8 @@
 // PublicChannel is the UI-facing projection of a channel row. It exposes `provider_account_id`
 // (= the row's `platform_id`) so the ported PostStack section markup reads naturally; capabilities
 // are computed (never stored) via channels/capabilities.
+import { viaZernio } from "./capabilities";
+import { repairZernioSubscription, unsubscribeZernio } from "./zernio-webhook";
 import { and, asc, desc, eq, isNull, isNotNull, ilike, ne, or } from "drizzle-orm";
 import { db, isUniqueViolation } from "@/lib/db";
 import { addJobTx } from "@/lib/queue/client";
@@ -21,7 +23,7 @@ import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegr
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
 import { upsertChannels, assertChannelsAllowed, lockChannelAccount } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
-import { checkProviderHealth } from "@/lib/channels/health-sweep";
+import { checkProviderHealth, isZernioChannel } from "@/lib/channels/health-sweep";
 import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/channels/subscription-status";
 import { messagingConnection, type MessagingConnection } from "@/lib/channels/ig-connection";
 import { recordGrantedScopes } from "./granted-scopes";
@@ -495,7 +497,7 @@ export async function setChannelGmailQuery(workspaceId: string, id: string, quer
 /** Disconnect a channel while retaining its history. */
 export async function deleteChannel(workspaceId: string, id: string): Promise<void> {
   const removed = await db.transaction(async (tx) => {
-    const [previous] = await tx.select({ platform: channels.platform, platform_id: channels.platform_id, token_encrypted: channels.token_encrypted, google_account_id: channels.google_account_id })
+    const [previous] = await tx.select({ platform: channels.platform, platform_id: channels.platform_id, token_encrypted: channels.token_encrypted, google_account_id: channels.google_account_id, metadata: channels.metadata })
       .from(channels).where(and(eq(channels.id, id), eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at))).for("update");
     const [removed] = await tx.update(channels).set({
       deleted_at: new Date(), status: "disabled", token_encrypted: "", google_account_id: null,
@@ -508,6 +510,7 @@ export async function deleteChannel(workspaceId: string, id: string): Promise<vo
     }).where(and(eq(insightConnections.channel_id, id), eq(insightConnections.workspace_id, workspaceId)));
     return previous;
   });
+  if (removed.platform === "tiktok" && viaZernio(removed.metadata)) await unsubscribeZernio(workspaceId, removed);
   if (removed.platform === "telegram") await removeTelegramWebhook(workspaceId, id, removed);
   if (removed.platform === "youtube") await revokeGoogleAccess(workspaceId, id, removed);
 }
@@ -589,7 +592,7 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
   const ch = await ownChannelOr404(workspaceId, id);
   const currentStatus = async () => (await ownChannelOr404(workspaceId, id)).status;
   if (ch.status === "paused" || ch.status === "disabled") return ch.status;
-  if (["threads", "linkedin", "discord"].includes(ch.platform)) {
+  if (["threads", "linkedin", "discord"].includes(ch.platform) || isZernioChannel(ch)) {
     const reason = await checkProviderHealth(ch);
     if (reason === null) return currentStatus();
     if (reason) {
@@ -601,6 +604,7 @@ export async function runHealthCheck(workspaceId: string, id: string): Promise<C
   }
   if (!META_HEALTH_PLATFORMS.has(ch.platform)) {
     if (await markChannelHealthy(id, undefined, undefined, ch.token_encrypted, ch.status) === false) return currentStatus();
+    if (isZernioChannel(ch)) await repairZernioSubscription(ch);
     return "active";
   }
   try {

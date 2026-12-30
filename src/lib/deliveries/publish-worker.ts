@@ -6,7 +6,7 @@ import { deliveries, channels, media as mediaTable, posts, type Platform } from 
 import { decryptString, encryptString, decryptTokens } from "@/lib/crypto";
 import { toTokenSet } from "@/lib/providers/token-codec";
 import { getProviderForPlatform, subKindForPlatform } from "@/lib/providers";
-import { can } from "@/lib/channels/capabilities";
+import { can, viaZernio } from "@/lib/channels/capabilities";
 import { provisionAutoReply } from "@/lib/autoreply/provision";
 import { hasFeature } from "@/lib/license/gate";
 import { ConfirmationRequiredError, TokenInvalidError, PermanentError, TransientError, RateLimitedError, UnconfirmedPublishError } from "@/lib/providers/errors";
@@ -20,7 +20,7 @@ import { trackCollaborators } from "./collaborators";
 import { wantsAutoStory } from "@/lib/content/publish";
 import { processTokenRefresh } from "@/lib/channels/token-refresh";
 import { emitPostEvent } from "./post-events";
-import type { PublishRequest } from "@/lib/providers/types";
+import type { PublishHandle, PublishRequest } from "@/lib/providers/types";
 import { MediaIngestingError, resolveMediaDetails } from "./resolve-media";
 import { documentProblem } from "@/lib/media/kinds";
 import { redactSecrets, loggable, errorText, publicErrorText } from "@/lib/redact";
@@ -153,13 +153,16 @@ async function alertFailed(deliveryId: string, workspaceId: string, detail: stri
 }
 
 /** Land a delivery in `unknown` (indeterminate), but OBSERVABLE (PSA3): event + editorial needs_attention. */
-async function markUnknown(post: DeliveryRow, reason: string, expected: "sending" | "processing" = "sending", guard?: SQL): Promise<boolean> {
+async function markUnknown(post: DeliveryRow, reason: string, expected: "sending" | "processing" = "sending", guard?: SQL, extra: Partial<DeliveryRow> = {}): Promise<boolean> {
   const { id: deliveryId, workspace_id: workspaceId } = post;
   reason = redactSecrets(reason); // PSA13
-  if (!await settle(post, "unknown", "needs_attention", {}, expected, guard)) return false;
+  if (!await settle(post, "unknown", "needs_attention", extra, expected, guard)) return false;
   await emitPostEvent(workspaceId, "post.unknown", deliveryId, { reason }).catch(() => {});
   return true;
 }
+
+/** How long a repeated publish key is safe to send: the platform forgets it after 24 hours. */
+const PUBLISH_KEY_MS = 23 * 3_600_000;
 
 /** Deliveries left in `sending` longer than this are surfaced by the recovery sweep (PSA3). */
 const STUCK_SENDING_MINUTES = 15;
@@ -273,6 +276,20 @@ async function completePublish(post: DeliveryRow, channel: typeof channels.$infe
   if (channel.platform === "instagram") await trackCollaborators(post.workspace_id, post.id, (request.options?.collaborators as string[] | undefined) ?? []).catch(() => {});
 }
 
+/** The platform has the post and is still working on it: keep its id and poll. */
+async function startPolling(post: DeliveryRow, channel: typeof channels.$inferSelect, handle: PublishHandle, expected: DeliveryRow["status"]): Promise<void> {
+  const { id: postId, workspace_id: ws } = post;
+  const changed = await db.transaction(async (tx) => {
+    const rows = await tx.update(deliveries).set({ status: "processing", provider_handle: handle.providerHandle, last_error: null, updated_at: new Date() })
+      .where(and(ownAttempt(post), eq(deliveries.status, expected))).returning({ id: deliveries.id });
+    if (!rows.length) return false;
+    await addJobTx(tx, "publish", { postId }, { runAt: new Date(Date.now() + 30_000), jobKey: `publish:${postId}` });
+    return true;
+  });
+  // A Zernio post can collect comments before its TikTok link is back: bind the auto-reply now.
+  if (changed && channel.platform === "tiktok") await provisionAutoReply(post.id, ws).catch(() => {});
+}
+
 export async function processPublish(payload: { postId: string }, helpers: JobHelpers): Promise<void> {
   const { postId } = payload;
   const post = await db.query.deliveries.findFirst({ where: eq(deliveries.id, postId) });
@@ -346,13 +363,14 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
         if (!changed.length) throw new Error("Publish checkpoint changed; waiting for the next poll");
         savedHandle = handle;
       };
-      const outcome = await provider.publishStatus(toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id])), { providerHandle: post.provider_handle }, saveHandle);
+      const outcome = await provider.publishStatus(toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id])), { providerHandle: post.provider_handle, sentAt: post.attempt_started_at?.getTime() }, saveHandle);
       if (outcome.state === "published") { await completePublish(post, channel, outcome.providerHandle ?? post.provider_handle, outcome.postId, outcome.url); return; }
       if (outcome.state === "failed" && await failDelivery(post, outcome.error || "Provider processing failed", "processing", unmoved())) return;
       await db.update(deliveries).set({ last_error: null, updated_at: new Date() })
         .where(and(ownAttempt(post), eq(deliveries.status, "processing")));
     } catch (err) {
-      if (err instanceof UnconfirmedPublishError && await markUnknown(post, err.message, "processing", unmoved())) return;
+      // Through Zernio the reason is also shown on the post.
+      if (err instanceof UnconfirmedPublishError && await markUnknown(post, err.message, "processing", unmoved(), viaZernio(channel.metadata) ? { last_error: err.message } : {})) return;
       helpers.logger.error(redactSecrets(`publish status check failed for post ${postId}: ${errorText(err)}`));
       await db.update(deliveries).set({ last_error: redactSecrets(publicErrorText(err)), updated_at: new Date() })
         .where(and(ownAttempt(post), eq(deliveries.status, "processing")));
@@ -414,8 +432,37 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
     channel.token_encrypted = fresh.token_encrypted; // use the refreshed token below
   }
 
-  // Crash recovery (AUD27): a retry that finds 'sending' may have sent without recording.
-  if (post.status === "sending" && !uploadSession) {
+  // Read from the payload of the moment: a Retry can change it between the first read and the claim.
+  const publishKey = () => [postId, (post.payload as { _publishRetry?: number })._publishRetry].filter((part) => part !== undefined).join(":");
+  /** Throws once the platform may have forgotten the key: another run may have sent under it meanwhile. */
+  const assertKeyRemembered = () => {
+    const firstSentAt = Date.parse(String((post.payload as { _firstSentAt?: string })._firstSentAt));
+    if (!(Date.now() - firstSentAt < PUBLISH_KEY_MS)) {
+      throw new PermanentError("This post could not be found where it was sent. Check TikTok: if it is not there, delete this post and create it again.");
+    }
+  };
+  // An earlier send may have landed: it is searched for first, where the connection can.
+  const lookup = !uploadSession && post.status === "sending"
+    ? provider.publishLookup?.(toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id])))
+    : undefined;
+  // Until that is settled the delivery stays `sending`, so it cannot be cancelled, edited or sent under a new key.
+  const stayUnconfirmed = async (err: unknown) => {
+    const settled = err instanceof PermanentError || helpers.job?.attempts >= helpers.job?.max_attempts;
+    const reason = settled ? publicErrorText(err).replace(RETRY_PROMISE, "") : publicErrorText(err);
+    if (!await setStatus(post, "sending", { last_error: reason })) return;
+    if (err instanceof TokenInvalidError) await markChannelNeedsReauth(channel.id, err.message, undefined, channel.token_encrypted).catch(() => {});
+    if (!settled) throw err;
+    await markUnknown(post, reason);
+  };
+  if (lookup) {
+    let found: PublishHandle | null;
+    try {
+      found = await lookup(publishKey(), post.provider_handle);
+      if (!found) assertKeyRemembered();
+    } catch (err) { return stayUnconfirmed(err); }
+    if (found) return startPolling(post, channel, found, "sending");
+  } else if (post.status === "sending" && !uploadSession) {
+    // Crash recovery (AUD27): a retry that finds 'sending' may have sent without recording.
     if (provider.reconcile) {
       const outcome = await provider.reconcile(toTokenSet(decryptTokens(channel.token_encrypted, [`ws:${channel.workspace_id}`, "channels.token_encrypted", channel.platform, channel.platform_id])), {
         providerHandle: post.provider_handle ?? "",
@@ -439,18 +486,24 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   const rl: { perMinute?: number; perDay?: number } = provider.rateLimit?.() ?? { perMinute: 30 };
 
   // Daily ceiling (PSA14): checked BEFORE the claim. Latent until a provider sets perDay.
-  if (rl.perDay && !(await withinDailyCap(channel.id, rl.perDay))) {
+  if (!lookup && rl.perDay && !(await withinDailyCap(channel.id, rl.perDay))) {
     await deferPublish(postId, post.attempts);
     return;
   }
 
-  // Atomically claim: scheduled -> sending (committed BEFORE the external call).
+  // Atomically claim: scheduled -> sending (committed BEFORE the external call). A delivery that was
+  // searched for and not found, or is resuming an upload, is claimed from where it is.
+  const resuming = lookup || (uploadSession && ["sending", "processing"].includes(post.status));
+  // A scheduled delivery has nothing out under its key, so the key's age starts here.
+  const firstSent = provider.publishLookup && !lookup
+    ? { payload: sql`${deliveries.payload} || ${JSON.stringify({ _firstSentAt: new Date().toISOString() })}::jsonb` } : {};
   const claimed = await db.transaction(async (tx) => {
     await lockLinkedPosts(tx, post);
     const rows = await tx
       .update(deliveries)
-      .set({ status: "sending", attempt_started_at: new Date(), attempts: sql`${deliveries.attempts} + 1`, last_error: null, updated_at: new Date() })
-      .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, uploadSession && ["sending", "processing"].includes(post.status) ? post.status : "scheduled"), lte(deliveries.scheduled_at, dueAt)))
+      .set({ status: "sending", attempt_started_at: new Date(), attempts: sql`${deliveries.attempts} + 1`, last_error: null, updated_at: new Date(), ...firstSent })
+      .where(and(eq(deliveries.id, postId), eq(deliveries.workspace_id, ws), eq(deliveries.status, resuming ? post.status : "scheduled"), lte(deliveries.scheduled_at, dueAt),
+        lookup ? eq(deliveries.attempts, post.attempts) : undefined)) // the search answered for this attempt only
       .returning({ id: deliveries.id, payload: deliveries.payload, tiktok_confirmation: deliveries.tiktok_confirmation, attempts: deliveries.attempts });
     // Mirror in-flight onto the editorial post.
     if (rows.length) await tx.update(posts).set({ status: "publishing", updated_at: new Date() }).where(and(eq(posts.delivery_id, postId), eq(posts.workspace_id, ws)));
@@ -464,7 +517,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
   let attemptStatus: DeliveryRow["status"] = "sending";
   // Proactive per-minute rate limit — consumed only now THIS worker owns the send (PSA14).
   const cap = rl.perMinute ?? 30;
-  if (!(await tryConsume(channel.id, { capacity: cap, refillPerMinute: cap }))) {
+  if (!lookup && !(await tryConsume(channel.id, { capacity: cap, refillPerMinute: cap }))) {
     if (!await setStatus(post, "scheduled")) return;
     await deferPublish(postId, post.attempts - 1);
     return;
@@ -490,6 +543,7 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
     mediaKinds = media.map(m => m.kind);
     mediaDurationsSec = media.map(m => m.durationSec);
   } catch (err) {
+    if (lookup) return stayUnconfirmed(err);
     if (err instanceof MediaIngestingError) {
       // A pending edit may have changed media between the preflight and the claim.
       if (!await setStatus(post, "scheduled", { attempts: post.attempts - 1, attempt_started_at: post.attempt_started_at })) return;
@@ -556,6 +610,8 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
       mediaDurationsSec,
       mediaKinds,
       channelMetadata,
+      publishKey: publishKey(),
+      beforeSend: assertKeyRemembered,
       uploadSession,
       saveUploadSession: channel.platform === "youtube" ? async (url) => {
         const saved = { ...(post.payload as Record<string, unknown>), _youtubeUploadSession: encryptString(url) };
@@ -564,17 +620,10 @@ async function publishDue(post: DeliveryRow, dueAt: Date, helpers: JobHelpers): 
         post.payload = saved;
       } : undefined,
     });
-    if (handle.processing) {
-      await db.transaction(async (tx) => {
-        const changed = await tx.update(deliveries).set({ status: "processing", provider_handle: handle.providerHandle, last_error: null, updated_at: new Date() })
-          .where(and(ownAttempt(post), eq(deliveries.status, attemptStatus))).returning({ id: deliveries.id });
-        if (!changed.length) return;
-        await addJobTx(tx, "publish", { postId }, { runAt: new Date(Date.now() + 30_000), jobKey: `publish:${postId}` });
-      });
-      return;
-    }
+    if (handle.processing) return await startPolling(post, channel, handle, attemptStatus);
     await completePublish(post, channel, handle.providerHandle, request.format === "carousel" && request.options?.published !== false ? handle.providerHandle : undefined, handle.url);
   } catch (err) {
+    if (lookup) return stayUnconfirmed(err);
     if (err instanceof ConfirmationRequiredError) {
       const reason = redactSecrets(err.message);
       if (!await settle(post, "held", "held", { tiktok_confirmation: "required", last_error: reason }, attemptStatus)) return;

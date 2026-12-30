@@ -80,6 +80,7 @@ export async function processIncomingComment(
       eq(channels.platform_id, pageId),
       eq(channels.platform, platform as typeof channels.platform.enumValues[number]),
       ne(channels.status, "disabled"),
+      payload.channelId ? eq(channels.id, payload.channelId) : undefined,
     ),
     columns: { id: true, workspace_id: true, platform: true, status: true, platform_id: true, token_encrypted: true },
   });
@@ -105,12 +106,13 @@ export async function processIncomingComment(
   }
 
   // 2. The comment-log row values, shared by the no-sender quick-log path and the atomic path below.
-  const postUrl = postId ? await resolvePostUrl(channel, postId, helpers) : null;
+  const postUrl = payload.postUrl ?? (postId ? await resolvePostUrl(channel, postId, helpers) : null);
   const logValues = {
     channel_id: channel.id,
     workspace_id: channel.workspace_id,
     post_id: postId ?? null,
     post_url: postUrl,
+    ...(payload.postTitle ? { post_title: truncateCodePoints(payload.postTitle, 255) } : {}),
     platform_comment_id: commentId,
     author_id: senderId ?? null,
     author_name: senderName ?? null,
@@ -222,6 +224,7 @@ export async function processIncomingComment(
         columns: { id: true },
       }))?.id,
       postId: postId ?? undefined,
+      postAlias: payload.postAlias,
       commentId,
       eventKey,
     }));

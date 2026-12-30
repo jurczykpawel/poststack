@@ -4,7 +4,7 @@ import { deliveries, channels, posts } from "@/db/schema";
 import { ApiError } from "@/lib/api/response";
 import { encodeCursor, decodeCursor, type Cursor } from "@/lib/api/pagination";
 import { getProviderForPlatform } from "@/lib/providers";
-import { can, missingPublishScopes } from "@/lib/channels/capabilities";
+import { can, missingPublishScopes, viaZernio } from "@/lib/channels/capabilities";
 import { validate } from "@/lib/providers/validate";
 import type { PublishRequest } from "@/lib/providers/types";
 import { getMedia, lockDeliveryMedia } from "@/lib/media/service";
@@ -34,7 +34,7 @@ export interface CreateDeliveryInput {
 export type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Validate registry media against the destination before a delivery is queued or edited. */
-export async function validateDeliveryRequest(request: PublishRequest, workspaceId: string, platform: string, waitForMedia = false, channel?: { video_carousel?: string }) {
+export async function validateDeliveryRequest(request: PublishRequest, workspaceId: string, platform: string, waitForMedia = false, channel?: { video_carousel?: string; metadata?: unknown }) {
   // Said first, so another platform gets this instead of "unsupported format".
   const misplaced = documentProblem(platform, request.format, []);
   if (misplaced) throw new ApiError("invalid_request", misplaced, 422);
@@ -57,7 +57,9 @@ export async function validateDeliveryRequest(request: PublishRequest, workspace
   if (platform === "tiktok" && isTikTokPhotoFormat(request.format)) {
     const ready = assets.filter(m => m.status === "ready"); // ingesting rows have no URL yet; the provider re-checks before init
     if (ready.some(m => m.kind !== "image")) throw new ApiError("invalid_request", "TikTok photo posts accept images only", 422);
-    if (ready.length) try { assertTikTokPhotoUrls(ready.map(m => m.url)); }
+    // Zernio fetches any public address; TikTok itself needs the verified prefix.
+    const zernio = viaZernio(channel?.metadata);
+    if (ready.length && !zernio) try { assertTikTokPhotoUrls(ready.map(m => m.url)); }
     catch (err) { throw new ApiError("invalid_request", err instanceof Error ? err.message : TIKTOK_PHOTO_DOMAIN_MSG, 422); }
   }
   if (["carousel", "article", "story"].includes(request.format) || request.media.length > 1) {
@@ -225,15 +227,22 @@ export async function retryPost(id: string, workspaceId: string, seen?: { status
   const now = new Date();
   return db.transaction(async (tx) => {
     await assertDeliveryChannel(id, workspaceId, tx);
+    const [channel] = await tx.select({ metadata: channels.metadata }).from(channels).where(and(eq(channels.id, existing.channel_id), eq(channels.workspace_id, workspaceId)));
+    // Zernio is first asked whether the post is already out, so until then it must not be cancelled or edited.
+    const searching = existing.status === "unknown" && (channel?.metadata as { via?: string } | null)?.via === "zernio";
+    // A search runs under a new number at once, so a late answer of the previous one no longer applies.
+    const attempts = existing.attempts + (searching ? 1 : 0);
     const [row] = await tx
       .update(deliveries)
       .set({
-        status: "scheduled",
+        attempts,
+        status: searching ? "sending" : "scheduled",
         tiktok_confirmation: "scheduled",
-        last_error: null,
-        attempt_started_at: null,
+        last_error: searching ? "Checking whether this post was already published" : null,
+        attempt_started_at: searching ? now : null,
         // `attempts` keeps growing (a drawn Retry button is matched by it); the new series counts from here.
-        payload: sql`${deliveries.payload} || ${JSON.stringify({ _retriedAtAttempt: existing.attempts })}::jsonb`,
+        // A confirmed failure is a new send; an unconfirmed one must stay recognisable to the platform.
+        payload: sql`${deliveries.payload} || ${JSON.stringify({ _retriedAtAttempt: attempts, ...(existing.status === "failed" ? { _publishRetry: existing.attempts } : {}) })}::jsonb`,
         run_at: now,
         scheduled_at: now,
         updated_at: now,

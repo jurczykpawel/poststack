@@ -1,3 +1,4 @@
+import { isZernioChannel } from "@/lib/channels/health-sweep";
 import { BRAND } from "@/lib/brand";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
@@ -938,6 +939,7 @@ function gmailFilterPanel(ch: PublicChannel, oob = false): Html {
 function manualReconnectForm(ch: PublicChannel): Html {
   if (ch.connection_mode !== "manual_token") return html``;
   if (ch.platform === "discord") return html`<section class="panel" id="reconnect-discord"><div class="panel-head"><h3>Reconnect Discord</h3></div><div class="set-body">${discordForm()}</div></section>`;
+  if (isZernioChannel(ch)) return html`<section class="panel"><div class="panel-head"><h3>Reconnect through the API</h3></div><div class="set-body"><p class="set-lead">This channel was connected through the API. To replace its key, connect it the same way again.</p></div></section>`;
   if (ch.platform === "tiktok") return html`<section class="panel"><div class="panel-head"><h3>Reconnect TikTok</h3></div><div class="set-body">${tiktokTokenForm()}</div></section>`;
   return html`<section class="panel">
     <div class="panel-head"><h3>Reconnect</h3></div>

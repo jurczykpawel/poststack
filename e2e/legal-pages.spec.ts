@@ -9,7 +9,7 @@ for (const width of [1440, 390]) {
       const response = await page.goto(path);
       expect(response?.status()).toBe(200);
       expect(await response!.text()).not.toContain("kontakt@techskills.academy");
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(path === "/" ? "PostStack: publishing workspace for creators" : title);
       await expect(page.locator("header").getByRole("link", { name: "Open the app" })).toHaveAttribute("href", "/login");
       await page.locator("header summary").click();
       const menu = page.locator("header").getByRole("navigation", { name: "Explore", exact: true });

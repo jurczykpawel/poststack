@@ -19,7 +19,7 @@ for (const width of [1440, 390]) {
     await expect(secret).toHaveAttribute("type", "password");
     await secret.fill("invalid-secret");
     await advanced.getByRole("button", { name: "Connect TikTok" }).click();
-    await expect(advanced.getByRole("alert")).toContainText("Token validation failed");
+    await expect(advanced.getByRole("alert").first()).toContainText("Token validation failed");
     await secret.fill("e2e-issuer-secret");
     await page.screenshot({ path: testInfo.outputPath(`token-form-${width}.png`) });
     await advanced.getByRole("button", { name: "Connect TikTok" }).click();
@@ -32,6 +32,39 @@ for (const width of [1440, 390]) {
     await page.getByText("Pasted TikTok Creator", { exact: true }).first().click();
     await expect(page.getByRole("heading", { name: "Reconnect TikTok" })).toBeVisible();
     await expect(page.getByLabel("Issuing app client secret")).toHaveValue("");
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`TikTok connection made only through the API at ${width}`, async ({ page, request }, testInfo) => {
+    await setPro(request);
+    await page.setViewportSize({ width, height: 1000 });
+    const connect = (zernio_api_key: string) => request.post("/api/v1/channels/connect-token", { data: { platform: "tiktok", zernio_api_key } });
+    const refused = await connect("wrong-key");
+    expect(refused.status()).toBe(400);
+    expect((await refused.json()).error.message).toContain("rejected the API key");
+    const connected = await connect("e2e-zernio-key");
+    expect(connected.status()).toBe(201);
+    expect(await connected.text()).not.toContain("e2e-zernio-key");
+    expect(await (await request.get("/api/v1/channels")).text()).not.toContain("e2e-zernio-key");
+
+    await page.goto("/channels?connect=1");
+    const sheet = page.getByRole("dialog");
+    const advanced = sheet.locator("details").filter({ hasText: "TikTok — Advanced: paste a token" });
+    await advanced.locator("summary").click();
+    await expect(advanced.locator("form")).toHaveCount(1);
+    await expect(sheet).not.toContainText("zernio", { ignoreCase: true });
+    await page.screenshot({ path: testInfo.outputPath(`api-only-sheet-${width}.png`) });
+    await sheet.getByRole("button", { name: "Close" }).click();
+    // The fixture account is named after the service, so the page is checked by its reconnect panel.
+    await page.getByText("Zernio Creator", { exact: true }).first().click();
+    const panel = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Reconnect through the API" }) });
+    await expect(panel).toContainText("connect it the same way again");
+    await expect(panel).not.toContainText("zernio", { ignoreCase: true });
+    await expect(page.locator('[name="zernio_api_key"]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`api-only-channel-${width}.png`) });
   });
 }
 

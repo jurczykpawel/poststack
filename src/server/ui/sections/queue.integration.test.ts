@@ -456,7 +456,7 @@ describe("posts of a removed channel", () => {
     await db.update(channels).set({ platform: "facebook" }).where(eq(channels.id, chId));
     expect(await dialog(chId)).not.toContain("statistics");
     expect(await dialog(chId)).toContain("Its conversations stay in the inbox");
-    await db.update(channels).set({ platform: "tiktok" }).where(eq(channels.id, chId));
+    await db.update(channels).set({ platform: "linkedin" }).where(eq(channels.id, chId));
     expect(await dialog(chId)).not.toContain("conversations");
   });
 });

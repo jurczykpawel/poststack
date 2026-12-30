@@ -224,7 +224,7 @@ it.each(["sent", "failed", "new inbound"])("keeps attention aligned with a publi
   const delivery = processOutgoingComment(job, { job: { id: "481", attempts: 1, max_attempts: 3 }, logger: { info() {}, error() {}, warn() {} } } as unknown as import("graphile-worker").JobHelpers);
   try {
     if (outcome === "failed") await expect(delivery).rejects.toThrow("Provider unavailable"); else await delivery;
-    expect(send).toHaveBeenCalledWith(expect.anything(), "delivery-parent", "thanks!");
+    expect(send).toHaveBeenCalledWith(expect.anything(), "delivery-parent", "thanks!", expect.any(String));
     expect(await flag()).toBe(outcome !== "sent");
     const sent = await db.query.messages.findMany({ where: eq(s.messages.conversation_id, CONV) });
     expect(sent.map((m) => m.status)).toEqual([outcome === "failed" ? "pending" : "sent"]);

@@ -185,7 +185,9 @@ export abstract class SocialProvider {
   sendComment?(
     tokens: TokenData,
     objectId: string,
-    message: string
+    message: string,
+    /** Same key on a repeated send, for platforms that deduplicate by it. */
+    idempotencyKey?: string,
   ): Promise<{ platformMessageId: string | null }>;
 
   /**

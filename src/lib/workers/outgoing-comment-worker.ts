@@ -53,7 +53,7 @@ export async function processOutgoingComment(
       if (!provider.sendComment) {
         throw new Error(`Platform ${channel.platform} does not support comments`);
       }
-      const sent = await provider.sendComment(tokens, commentId, text);
+      const sent = await provider.sendComment(tokens, commentId, text, deliveryKey);
       return { platformMessageId: sent.platformMessageId };
     },
     onSent: async (tx, platformMessageId) => {

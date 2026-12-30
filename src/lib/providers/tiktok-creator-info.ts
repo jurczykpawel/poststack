@@ -11,6 +11,7 @@ const creatorInfoSchema = z.object({
   duet_disabled: z.boolean(),
   stitch_disabled: z.boolean(),
   max_video_post_duration_sec: z.number().int().positive().optional(),
+  via_zernio: z.boolean().optional(),
 });
 
 export type CreatorInfo = z.infer<typeof creatorInfoSchema>;

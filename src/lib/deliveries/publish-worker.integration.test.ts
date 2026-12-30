@@ -9,6 +9,7 @@ import fbReelRec from "@/lib/providers/__fixtures__/recorded/facebook-reel-publi
 import fbVideoRec from "@/lib/providers/__fixtures__/recorded/facebook-video-post-handle.json";
 import fbPhotoRec from "@/lib/providers/__fixtures__/recorded/facebook-photo-published.json";
 import ytPrivateRec from "@/lib/providers/__fixtures__/recorded/youtube-upload-private.json";
+import zernioDocs from "../../../tests/fixtures/provider-docs/zernio.json";
 import { matchRule, type RuleCandidate } from "@/lib/rules/matcher";
 
 // Alerts leave through the pinned webhook connector, not globalThis.fetch.
@@ -1971,6 +1972,403 @@ describe("an old job for an unconfirmed publication", () => {
     expect(await status(postId)).toBe("unknown");
     expect(publish).not.toHaveBeenCalled();
     publish.mockRestore();
+  });
+});
+
+describe("TikTok through Zernio", () => {
+  async function zernioScenario() {
+    const ids = await scenario();
+    await db.update(schema.channels).set({
+      connection_mode: "manual_token", platform_id: zernioDocs.account.id, metadata: { via: "zernio" },
+      token_encrypted: encryptTokens({ access_token: "zk_worker_key", zernio_account_id: zernioDocs.account.id }),
+    }).where(eq(schema.channels.id, ids.channelId));
+    await db.update(schema.deliveries).set({ format: "video", payload: { format: "video", media: [], caption: "One", options: { publishMode: "inbox" } } }).where(eq(schema.deliveries.id, ids.postId));
+    return ids;
+  }
+  /** Lists accepted posts and remembers a key for 24 hours, like Zernio does. */
+  function zernio(state: () => unknown = () => zernioDocs.published) {
+    const posts: { id: string; externalId: string }[] = [], keys: string[] = [], bodies: string[] = [];
+    const known = new Map<string, { id: string; at: number }>();
+    const api = { posts, keys, bodies, later: 0,
+      /** How the next post request fails: before or after Zernio keeps the post. */
+      fail: undefined as "drop" | "5xx" | undefined,
+      list: 200,
+      /** Accepted posts missing from the list for now, rows listed besides them, and an answer for the account's limits. */
+      hidden: false, extra: [] as { id: string; accountId: string }[], limits: undefined as (() => Response) | undefined,
+      detail: undefined as object | undefined };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url.includes("/publishing-limits")) return api.limits ? api.limits() : Response.json(zernioDocs.limits);
+      const query = new URL(url).searchParams.get("externalId");
+      if (init.method !== "POST") {
+        if (query === null) return Response.json(api.detail ?? state());
+        const listed = [...api.extra.map((p) => ({ ...p, externalId: query })), ...(api.hidden ? [] : posts.filter((p) => p.externalId === query).map((p) => ({ ...p, accountId: zernioDocs.account.id })))]
+          .map(({ accountId, ...p }) => ({ ...p, platforms: [{ platform: "tiktok", accountId, status: "published" }] }));
+        return Response.json({ data: listed, pagination: { nextCursor: null, hasMore: false } }, { status: api.list });
+      }
+      const key = new Headers(init.headers).get("idempotency-key")!;
+      keys.push(key); bodies.push(String(init.body));
+      const fail = api.fail;
+      api.fail = undefined;
+      if (fail === "5xx") return Response.json({}, { status: 503 });
+      const now = Date.now() + api.later;
+      let hit = known.get(key);
+      if (!hit || now - hit.at > 86_400_000) {
+        hit = { id: `post-${posts.length + 1}`, at: now };
+        known.set(key, hit);
+        posts.push({ id: hit.id, externalId: JSON.parse(String(init.body)).externalId });
+      }
+      if (fail === "drop") throw new Error("socket hang up");
+      return Response.json({ ...zernioDocs.created, id: hit.id }, { status: 202 });
+    }));
+    return api;
+  }
+  const row = async (id: string) => (await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, id) }))!;
+
+  it("binds the post's auto-reply while TikTok is still processing, so early comments reach it", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "scheduled", delivery_id: postId,
+      auto_reply: { keywords: [{ value: "link", matchType: "contains" }], dmText: "Here", commentReplyText: "Here", replyMode: "comment" } });
+    zernio(() => zernioDocs.deferred);
+    await processPublish({ postId }, helpers);
+    const rules = () => db.query.autoReplyRules.findMany({ where: eq(schema.autoReplyRules.workspace_id, WS) });
+    expect((await rules()).map((r) => (r.trigger_config as { post_id: string }).post_id)).toEqual(["post-1"]);
+    await db.update(schema.autoReplyRules).set({ is_active: false }).where(eq(schema.autoReplyRules.workspace_id, WS));
+    zernio(() => zernioDocs.published);
+    await processPublish({ postId }, helpers);
+    expect((await rules()).map((r) => r.is_active)).toEqual([false]); // switched off meanwhile: stays off
+  });
+
+  async function refusesChanges(postId: string) {
+    const { cancelDelivery, rescheduleDelivery } = await import("./service");
+    const { patchPost } = await import("@/lib/content/service");
+    await expect(cancelDelivery(postId, WS)).rejects.toThrow(/not cancelable/);
+    await expect(rescheduleDelivery(postId, WS, new Date(Date.now() + 3_600_000).toISOString())).rejects.toThrow(/already publishing/);
+    const linked = (await db.query.posts.findFirst({ where: eq(schema.posts.delivery_id, postId) }))!;
+    await expect(patchPost(linked.id, WS, { description: "Two" })).rejects.toThrow(/already publishing/);
+  }
+  const lastAttempt = { ...helpers, job: { attempts: 10, max_attempts: 10 } } as unknown as JobHelpers;
+
+  it("finds the post it already sent after a dropped answer, and refuses changes meanwhile", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "scheduled", delivery_id: postId });
+    const api = zernio();
+    api.fail = "drop";
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow(/did not confirm/);
+    expect((await row(postId)).status).toBe("sending");
+    await refusesChanges(postId);
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "processing", provider_handle: "post-1" });
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "sent", payload: expect.objectContaining({ _publishedUrl: zernioDocs.published.platforms[0]!.platformPostUrl }) });
+    expect(api.keys).toHaveLength(1);
+  });
+  it("sends again with the same key and body when a 5xx left nothing behind", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    const api = zernio();
+    api.fail = "5xx";
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow(/did not confirm/);
+    expect((await row(postId)).status).toBe("sending");
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "processing", provider_handle: "post-1" });
+    expect(api.posts).toHaveLength(1);
+    expect(api.keys).toEqual([postId, postId]);
+    expect(api.bodies[0]).toBe(api.bodies[1]);
+  });
+  it("sends a refused post edited after Retry as a new one", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    const [linked] = await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "failed", delivery_id: postId, description: "One",
+      video_url: "https://cdn.example.com/v.mp4", tiktok_publish_mode: "inbox" }).returning();
+    const api = zernio();
+    const [video] = await db.insert(schema.media).values({ workspace_id: WS, url: "https://cdn.example.com/v.mp4", kind: "video", mime: "video/mp4", status: "ready", checksum: "y".repeat(64), size: 1, storage_key: "y" }).returning();
+    await db.update(schema.deliveries).set({ status: "failed", attempts: 1, payload: { format: "video", media: [{ mediaId: video!.id }], caption: "One", options: { publishMode: "inbox" } } }).where(eq(schema.deliveries.id, postId));
+    const { retryPost, rescheduleDelivery } = await import("./service");
+    const { patchPost } = await import("@/lib/content/service");
+    await retryPost(postId, WS);
+    await rescheduleDelivery(postId, WS, new Date(Date.now() + 3_600_000).toISOString());
+    await patchPost(linked!.id, WS, { description: "Two" });
+    await db.update(schema.deliveries).set({ scheduled_at: new Date(Date.now() - 1000) }).where(eq(schema.deliveries.id, postId));
+    await processPublish({ postId }, helpers);
+    expect(api.keys).toEqual([`${postId}:1`]);
+    expect(api.bodies[0]).toContain("Two");
+  });
+  it("sends nothing while the post list does not answer, and ends unconfirmed", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "scheduled", delivery_id: postId });
+    const api = zernio();
+    api.fail = "drop";
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow();
+    api.list = 503;
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow(/unavailable/);
+    expect((await row(postId)).status).toBe("sending");
+    await refusesChanges(postId);
+    await processPublish({ postId }, lastAttempt);
+    expect((await row(postId)).status).toBe("unknown");
+    expect(api.keys).toHaveLength(1);
+  });
+  it("Retry of an unconfirmed post a day later finds it instead of posting again", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "scheduled", delivery_id: postId });
+    const api = zernio();
+    api.fail = "drop";
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow();
+    api.list = 503;
+    await processPublish({ postId }, lastAttempt);
+    api.later = 25 * 3_600_000;
+    const { retryPost } = await import("./service");
+    await retryPost(postId, WS, { status: "unknown", attempts: (await row(postId)).attempts });
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow(/unavailable/);
+    expect((await row(postId)).status).toBe("sending");
+    await refusesChanges(postId);
+    api.list = 200;
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "processing", provider_handle: "post-1" });
+    expect(api.posts).toHaveLength(1);
+    expect(api.keys).toHaveLength(1);
+  });
+  it("flags the channel when the key is rejected while looking for the post", async () => {
+    if (!TEST_DB) return;
+    const { postId, channelId } = await zernioScenario();
+    const api = zernio();
+    api.fail = "drop";
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow();
+    api.list = 401;
+    await expect(processPublish({ postId }, helpers)).rejects.toThrow(/API key/);
+    expect((await db.query.channels.findFirst({ where: eq(schema.channels.id, channelId) }))!.status).toBe("needs_reauth");
+    await processPublish({ postId }, helpers);
+    expect((await row(postId)).status).toBe("unknown");
+    expect(api.keys).toHaveLength(1);
+  });
+  it("keeps a post held back by the daily cap in progress, then records its link", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    let state: unknown = zernioDocs.deferred;
+    zernio(() => state);
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect((await row(postId)).status).toBe("processing");
+    state = zernioDocs.published;
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "sent", payload: expect.objectContaining({ _publishedUrl: zernioDocs.published.platforms[0]!.platformPostUrl }) });
+  });
+  it("Retry after a confirmed failure uses a new key", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    const state: unknown = zernioDocs.failed;
+    const api = zernio(() => state);
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect((await row(postId))).toMatchObject({ status: "failed", last_error: "TikTok: Video is too short" });
+    const { retryPost } = await import("./service");
+    await retryPost(postId, WS);
+    await processPublish({ postId }, helpers);
+    expect(api.keys).toHaveLength(2);
+    expect(new Set(api.keys).size).toBe(2);
+    expect(api.posts).toHaveLength(2);
+  });
+  it("Retry of an unconfirmed post keeps the key", async () => {
+    if (!TEST_DB) return;
+    const { postId } = await zernioScenario();
+    const api = zernio();
+    await processPublish({ postId }, helpers);
+    await db.update(schema.deliveries).set({ status: "unknown" }).where(eq(schema.deliveries.id, postId));
+    const { retryPost } = await import("./service");
+    await retryPost(postId, WS, { status: "unknown", attempts: (await row(postId)).attempts });
+    await processPublish({ postId }, helpers);
+    expect(new Set(api.keys).size).toBe(1);
+    expect(api.posts).toHaveLength(1);
+  });
+  /** A direct video whose first request Zernio accepted, but whose answer was lost. */
+  async function directVideo() {
+    const ids = await zernioScenario();
+    const [video] = await db.insert(schema.media).values({ workspace_id: WS, url: "https://elsewhere.example/a.mp4", kind: "video", mime: "video/mp4", status: "ready", checksum: "v".repeat(64), size: 1, duration_sec: 10, storage_key: "v" }).returning();
+    await db.update(schema.deliveries).set({ payload: { format: "video", media: [{ mediaId: video!.id }], caption: "One", options: {
+      publishMode: "direct", privacyLevel: "PUBLIC_TO_EVERYONE", disableComment: false, disableDuet: true, disableStitch: true, brandContentToggle: false, brandOrganicToggle: false, consent: true } } }).where(eq(schema.deliveries.id, ids.postId));
+    await db.insert(schema.posts).values({ workspace_id: WS, platform: "tiktok", status: "scheduled", delivery_id: ids.postId });
+    return { ...ids, api: zernio() };
+  }
+  async function lostAnswer() {
+    const { api, ...ids } = await directVideo();
+    api.fail = "drop";
+    await expect(processPublish({ postId: ids.postId }, helpers)).rejects.toThrow(/did not confirm/);
+    expect(api.posts).toHaveLength(1);
+    api.hidden = true;
+    return { ...ids, api };
+  }
+  it("Retry a day later does not post again while the list misses the post", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await lostAnswer();
+    api.later = 25 * 3_600_000;
+    await db.update(schema.deliveries).set({ status: "unknown", payload: sql`payload || ${JSON.stringify({ _firstSentAt: new Date(Date.now() - api.later).toISOString() })}::jsonb` }).where(eq(schema.deliveries.id, postId));
+    const { retryPost } = await import("./service");
+    const retry = async () => { await retryPost(postId, WS, { status: "unknown", attempts: (await row(postId)).attempts }); await refusesChanges(postId); };
+    await retry();
+    await processPublish({ postId }, helpers);
+    expect(api.posts).toHaveLength(1);
+    expect(await row(postId)).toMatchObject({ status: "unknown", last_error: expect.stringContaining("Check TikTok") });
+    api.hidden = false;
+    await retry();
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: "processing", provider_handle: "post-1" });
+  });
+  it.each([
+    ["503", () => Response.json({}, { status: 503 }), "sending"],
+    ["429", () => Response.json({ error: { code: "rate_limited", message: "Slow down" } }, { status: 429 }), "unknown"],
+    ["401", () => Response.json({ error: { code: "invalid_credentials", message: "Bad key" } }, { status: 401 }), "sending"],
+  ])("a %s before sending again does not free a post that may be out", async (_code, limits, expected) => {
+    if (!TEST_DB) return;
+    const { postId, api } = await lostAnswer();
+    api.limits = limits;
+    await processPublish({ postId }, helpers).catch(() => {});
+    expect((await row(postId)).status).toBe(expected);
+    const { cancelDelivery } = await import("./service");
+    await expect(cancelDelivery(postId, WS)).rejects.toMatchObject({ status: 409 });
+    if (expected === "sending") await processPublish({ postId }, lastAttempt);
+    expect((await row(postId)).status).toBe("unknown");
+    expect(api.keys).toHaveLength(1);
+  });
+  it("skips a listed post of another account and does not choose between two of its own", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await lostAnswer();
+    api.hidden = false;
+    api.extra = [{ id: "draft-copy", accountId: zernioDocs.account.id }];
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: "unknown", provider_handle: null });
+    api.extra = [{ id: "other-account", accountId: "someone-else" }];
+    const { retryPost } = await import("./service");
+    await retryPost(postId, WS, { status: "unknown", attempts: (await row(postId)).attempts });
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: "processing", provider_handle: "post-1" });
+    expect(api.keys).toHaveLength(1);
+  });
+  it("sends under the key stored on the delivery when a Retry happened after this run read it", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await directVideo();
+    const { retryPost } = await import("./service");
+    const find = db.query.deliveries.findFirst.bind(db.query.deliveries);
+    const gate = held<void>();
+    const spy = vi.spyOn(db.query.deliveries, "findFirst").mockImplementationOnce((...args) => {
+      const query = find(...args);
+      const execute = query.execute.bind(query);
+      query.execute = async () => { const read = await execute(); await gate.call(); return read; };
+      return query;
+    });
+    const slow = processPublish({ postId }, helpers);
+    await gate.entered;
+    spy.mockRestore();
+    api.limits = () => Response.json(zernioDocs.restricted, { status: 422 });
+    await processPublish({ postId }, helpers);
+    const retried = await retryPost(postId, WS);
+    api.limits = undefined;
+    api.fail = "drop";
+    gate.answer();
+    await expect(slow).rejects.toThrow(/did not confirm/);
+    expect(api.keys).toEqual([`${postId}:${(retried.payload as { _publishRetry: number })._publishRetry}`]);
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect(api.posts).toHaveLength(1);
+    expect((await row(postId)).status).toBe("sent");
+  });
+  it("ignores a late answer of the search that a Retry replaced", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await lostAnswer();
+    api.hidden = false;
+    const { retryPost } = await import("./service");
+    const original = globalThis.fetch;
+    const stale = held<Response>(), fresh = held<Response>();
+    const listed = await original(`https://api.zernio.com/v2/posts?externalId=${postId}`);
+    vi.stubGlobal("fetch", vi.fn(original).mockImplementationOnce(stale.call).mockImplementationOnce(fresh.call));
+    await db.update(schema.deliveries).set({ attempt_started_at: new Date(Date.now() - 16 * 60_000) }).where(eq(schema.deliveries.id, postId));
+    const old = processPublish({ postId }, lastAttempt);
+    await stale.entered;
+    const seen = (await row(postId)).attempts;
+    await stuckSendingSweep();
+    const retried = await retryPost(postId, WS, { status: "unknown", attempts: seen });
+    const current = processPublish({ postId }, helpers);
+    await fresh.entered;
+    stale.answer(Response.json({}, { status: 503 }));
+    await old;
+    expect((await row(postId)).status).toBe("sending");
+    fresh.answer(listed);
+    await current;
+    expect(await row(postId)).toMatchObject({ status: "processing", provider_handle: "post-1" });
+    expect(api.keys).toHaveLength(1);
+    // The new series of attempts starts from the number the Retry button is now drawn with.
+    expect(retried).toMatchObject({ attempts: seen + 1, payload: { _retriedAtAttempt: seen + 1, _firstSentAt: expect.any(String) } });
+  });
+  it("does not send again when the key expires while the send is being prepared", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await lostAnswer();
+    const sentAt = Date.parse(((await row(postId)).payload as { _firstSentAt: string })._firstSentAt);
+    const now = vi.spyOn(Date, "now").mockReturnValue(sentAt + 23 * 3_600_000 - 1);
+    api.limits = () => { now.mockReturnValue(sentAt + 25 * 3_600_000); return Response.json(zernioDocs.limits); };
+    api.later = 25 * 3_600_000;
+    await processPublish({ postId }, helpers);
+    now.mockRestore();
+    expect(api.keys).toHaveLength(1);
+    expect(await row(postId)).toMatchObject({ status: "unknown", last_error: expect.stringContaining("Check TikTok") });
+  });
+  it("offers Retry, with a reason, once Zernio no longer has an accepted post", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await directVideo();
+    await processPublish({ postId }, helpers);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "post_not_found", message: "Post not found" } }, { status: 404 })));
+    await processPublish({ postId }, helpers);
+    expect((await row(postId)).status).toBe("processing");
+    await db.update(schema.deliveries).set({ attempt_started_at: new Date(Date.now() - 11 * 60_000) }).where(eq(schema.deliveries.id, postId));
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: "unknown", last_error: expect.stringContaining("check TikTok") });
+    expect(api.posts).toHaveLength(1);
+  });
+  it("a first send held up until its key expired does not post again after a Retry did", async () => {
+    if (!TEST_DB) return;
+    const { postId, api } = await directVideo();
+    const { retryPost } = await import("./service");
+    const limits = held<Response>();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(answer).mockImplementationOnce(limits.call));
+    const slow = processPublish({ postId }, helpers);
+    await limits.entered;
+    await db.update(schema.deliveries).set({ attempt_started_at: new Date(Date.now() - 16 * 60_000) }).where(eq(schema.deliveries.id, postId));
+    await stuckSendingSweep();
+    await retryPost(postId, WS, { status: "unknown", attempts: 1 });
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: "sent", provider_handle: "post-1" });
+    api.later = 25 * 3_600_000;
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + api.later);
+    limits.answer(Response.json(zernioDocs.limits));
+    await slow.finally(() => now.mockRestore());
+    expect(api.posts).toHaveLength(1);
+    expect(await row(postId)).toMatchObject({ status: "sent", provider_handle: "post-1", last_error: null });
+  });
+  it.each([["this send", true], ["an earlier, failed send", false]])("Retry a day later checks the saved post id: it belongs to %s", async (_, own) => {
+    if (!TEST_DB) return;
+    const { postId, api } = await directVideo();
+    await processPublish({ postId }, helpers);
+    api.hidden = true;
+    api.detail = { ...zernioDocs.published, id: "post-1", externalId: own ? postId : `${postId}:0` };
+    await db.update(schema.deliveries).set({ status: "unknown", payload: sql`payload || ${JSON.stringify({ _firstSentAt: new Date(Date.now() - 25 * 3_600_000).toISOString() })}::jsonb` }).where(eq(schema.deliveries.id, postId));
+    const { retryPost } = await import("./service");
+    await retryPost(postId, WS, { status: "unknown", attempts: 1 });
+    await processPublish({ postId }, helpers);
+    await processPublish({ postId }, helpers);
+    expect(await row(postId)).toMatchObject({ status: own ? "sent" : "unknown" });
+    expect(api.posts).toHaveLength(1);
+  });
+  it("accepts photos outside the verified URL prefix only for a Zernio channel", async () => {
+    if (!TEST_DB) return;
+    vi.stubEnv("TIKTOK_PULL_URL_PREFIX", "https://verified.example/");
+    const { validateDeliveryRequest } = await import("./service");
+    const [m] = await db.insert(schema.media).values({ workspace_id: WS, url: "https://elsewhere.example/a.jpg", kind: "image", mime: "image/jpeg", status: "ready", checksum: "z".repeat(64), size: 1, storage_key: "z" }).returning();
+    const request = { format: "image", media: [{ mediaId: m!.id }] };
+    await expect(validateDeliveryRequest(request, WS, "tiktok", false, { metadata: {} })).rejects.toThrow(/TIKTOK_PULL_URL_PREFIX/);
+    await expect(validateDeliveryRequest(request, WS, "tiktok", false, { metadata: { via: "zernio" } })).resolves.toHaveLength(1);
   });
 });
 

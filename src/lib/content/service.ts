@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { TIKTOK_COMMENT_TOO_LONG, repliesPublicly, tiktokRuleReplyTooLong } from "@/lib/platforms/tiktok";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, content as contentTable, posts, deliveries } from "@/db/schema";
@@ -203,6 +204,10 @@ async function assertContentWorkspace(contentId: string | null | undefined, work
   if (!row) throw new ApiError("not_found", "Content not found", 404);
 }
 
+function assertReplyFits(platform: string, reply: PostWritable["autoReply"]): void {
+  if (platform === "tiktok" && reply && repliesPublicly(reply.responseType, { reply_mode: reply.replyMode }) && tiktokRuleReplyTooLong({ comment_reply_text: reply.commentReplyText, text: reply.dmText })) throw new ApiError("invalid_request", TIKTOK_COMMENT_TOO_LONG, 422);
+}
+
 export async function assertCollaboratorsLicensed(logins: string[] | null | undefined): Promise<void> {
   if (logins?.length) await requireFeature("instagram_collaborators");
 }
@@ -213,6 +218,7 @@ export async function createPost(input: PostWritable, workspaceId: string, idemp
   const values = mapFields(input, POST_MAP, POST_DATES, POST_BLANK_TO_NULL) as typeof posts.$inferInsert;
   values.workspace_id = workspaceId;
   await assertImageCover(tx, workspaceId, values.cover_url);
+  assertReplyFits(input.platform, input.autoReply);
   if (idempotencyKey) Object.assign(values, { idempotency_key: idempotencyKey, idempotency_hash: requestHash });
   const [row] = await tx.insert(posts).values(values).onConflictDoNothing().returning();
   if (row) return row;
@@ -294,6 +300,7 @@ export interface PatchConsent { actor: AuditActor; tiktokConsent?: boolean }
 async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx, consent?: PatchConsent): Promise<PostRow | undefined> {
   const existing = await lockPost(id, workspaceId, tx);
   if (!existing) return undefined;
+  assertReplyFits(patch.platform ?? existing.platform, patch.autoReply);
   await assertCollaboratorsLicensed(patch.instagramCollaborators);
   if (patch.scheduledDate !== undefined && existing.delivery_id) {
     if (!patch.scheduledDate) throw new ApiError("conflict", "A pending delivery requires a schedule; cancel it to remove the schedule", 409);
@@ -309,8 +316,9 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     assertContentEditable(delivery);
     await assertDeliveryChannel(delivery.id, workspaceId, tx);
     const updated = { ...existing, ...values } as PostRow;
-    const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number };
-    const { _storyClipHandles, _retriedAtAttempt } = previous;
+    const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number; _publishRetry?: number };
+    // A new send after a refusal has its own key; without it the platform would answer for the refused one.
+    const { _storyClipHandles, _retriedAtAttempt, _publishRetry } = previous;
     const publishedClips = !!_storyClipHandles?.length;
     const newFiles = postFiles(updated) !== postFiles(existing);
     if (publishedClips && newFiles) throw new ApiError("conflict", STORY_PUBLISHED, 409);
@@ -329,7 +337,7 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     // What a post can choose comes from the post alone, so a cleared option must not survive.
     const kept = { ...previous.options };
     for (const name of POST_OPTIONS) delete kept[name];
-    const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt };
+    const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt, _publishRetry };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;
     if (payload.format === "carousel") {

@@ -4,6 +4,7 @@ import { FacebookProvider } from "./facebook";
 import { GmailProvider } from "./gmail";
 import { InstagramProvider } from "./instagram";
 import { TelegramProvider } from "./telegram";
+import { TikTokProvider } from "./tiktok";
 import { YouTubeProvider } from "./youtube";
 
 const providerFactories: Partial<Record<Platform, () => SocialProvider>> = {};
@@ -39,3 +40,4 @@ registerProvider("instagram", () => new InstagramProvider());
 registerProvider("telegram", () => new TelegramProvider());
 registerProvider("youtube", () => new YouTubeProvider());
 registerProvider("gmail", () => new GmailProvider());
+registerProvider("tiktok", () => new TikTokProvider());

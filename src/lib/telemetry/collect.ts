@@ -97,6 +97,7 @@ const truthy = (v: string) => ["true", "1", "yes", "on"].includes(v.trim().toLow
 function configuredPlatforms(): string[] {
   const envRec = env as unknown as Record<string, string | undefined>;
   return [...getSupportedPlatforms().filter((p) => {
+    if (p === "tiktok") return false; // its inbox adapter needs no instance app
     const required = getProvider(p).appConfigEnvVar;
     return !required || !!envRec[required];
   }), "discord"];

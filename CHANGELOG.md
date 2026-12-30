@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- TikTok Direct Post now shows the applicable disclosure label, visibility guidance and consent wording. The standard homepage and About page identify the app developer. <!-- docs: README.md -->
+
 ## [0.35.0] - 2026-12-30
 
 ### Changed

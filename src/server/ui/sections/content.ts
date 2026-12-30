@@ -20,7 +20,7 @@ import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, TIKTOK_TICK_CONSENT, publishPosts, type BatchConsent } from "@/lib/content/publish-batch";
 import { POST_CHANGED_WHILE_PUBLISHING, TIKTOK_CONSENT_STALE, consentKey } from "@/lib/content/publish";
-import { TIKTOK_AGREEMENT, TIKTOK_BRANDED_AGREEMENT, TIKTOK_CONFIRM_LABEL } from "../components/tiktok-panel";
+import { TIKTOK_AGREEMENT, TIKTOK_BRANDED_AGREEMENT, TIKTOK_CONFIRM_LABEL, TIKTOK_PROCESSING } from "../components/tiktok-panel";
 import { renderPage } from "../layout";
 import { statusBadge, statusLabel, postTone } from "../components/status";
 import { platformCell, platformLabel } from "../components/platform";
@@ -275,8 +275,9 @@ function tiktokConfirmation(post: PostRow, value: string): Html {
   const disclosure = branded ? "Paid partnership" : post.tiktok_brand_organic_toggle ? "Promotional content" : "";
   return html`<div class="card-consent">
     <p>Who can view: <strong>${audience ? TIKTOK_AUDIENCE[audience] ?? audience : "Not selected"}</strong></p>
-    ${disclosure ? html`<p>Commercial Content Disclosure: <strong>${disclosure}</strong></p>` : ""}
-    <p>${TIKTOK_AGREEMENT} ${branded ? TIKTOK_BRANDED_AGREEMENT : ""}</p>
+    ${disclosure ? html`<p>Your photo/video will be labeled as '${disclosure}'</p>` : ""}
+    <p>${TIKTOK_PROCESSING}</p>
+    <p>${branded ? TIKTOK_BRANDED_AGREEMENT : TIKTOK_AGREEMENT}</p>
     <label class="compose-toggle"><input type="checkbox" name="tiktokConsent" value="${value}" x-model="confirmed" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
   </div>`;
 }

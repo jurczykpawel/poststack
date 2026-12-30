@@ -7,7 +7,7 @@ interface Panel {
   mode: string; privacy: string; allowComment: boolean; allowDuet: boolean; allowStitch: boolean;
   disclosure: boolean; brandYourBrand: boolean; brandedContent: boolean; consent: boolean; consentKey: string; videoDurationSec: number; photo: boolean;
   readonly valid: boolean; readonly unavailable: boolean; readonly durationExceeded: boolean;
-  readonly disclosureLabel: string; readonly brandedContentDisabled: boolean;
+  readonly disclosureHint: string; readonly disclosureLabel: string; readonly brandedContentDisabled: boolean;
   readonly privacyOptionsView: Array<{ value: string; label: string; disabled: boolean; note: string }>;
   confirm(key: string, checked: boolean): void;
   options(): Record<string, unknown>; onBrandedContentChange(): void;
@@ -42,15 +42,16 @@ describe("TikTok creator-facing choices", () => {
   it("requires a disclosure selection only when disclosure is on", () => {
     const c = ready(); expect(c.valid).toBe(true);
     c.disclosure = true; expect(c.valid).toBe(false);
-    c.brandYourBrand = true; expect(c.valid).toBe(true);
+    expect(c.disclosureHint).toBe("You need to indicate if your content promotes yourself, a third party, or both.");
+    c.brandYourBrand = true; expect(c.disclosureHint).toBe(""); expect(c.valid).toBe(true);
   });
   it.each([[true, false, "Promotional content"], [false, true, "Paid partnership"], [true, true, "Paid partnership"]] as const)("labels disclosure %s/%s", (own, branded, label) => {
     const c = ready(); c.disclosure = true; c.brandYourBrand = own; c.brandedContent = branded;
-    expect(c.disclosureLabel).toBe(label);
+    expect(c.disclosureLabel).toBe(`Your photo/video will be labeled as '${label}'`);
   });
   it("disables Only me with the required explanation for branded content", () => {
     const c = ready(); c.disclosure = c.brandedContent = true;
-    expect(c.privacyOptionsView.find((o) => o.value === "SELF_ONLY")).toMatchObject({ disabled: true, note: "Branded content visibility cannot be set to private" });
+    expect(c.privacyOptionsView.find((o) => o.value === "SELF_ONLY")).toMatchObject({ disabled: true, note: "Branded content visibility cannot be set to private." });
     c.privacy = "SELF_ONLY"; expect(c.valid).toBe(false); expect(c.brandedContentDisabled).toBe(true);
     c.onBrandedContentChange(); expect(c.privacy).toBe("");
   });
@@ -88,4 +89,11 @@ it("confirms the current submission before marking consent checked", () => {
   expect(c.consent).toBe(true);
   c.confirm("reviewed-submission", false);
   expect(c.consent).toBe(false);
+});
+
+it("shows a single complete declaration for each policy combination", async () => {
+  const { TIKTOK_AGREEMENT, TIKTOK_BRANDED_AGREEMENT } = await import("./tiktok-panel");
+  const plain = (value: string) => value.toString().replace(/<[^>]+>/g, "");
+  expect(plain(await TIKTOK_AGREEMENT)).toBe("By posting, you agree to TikTok's Music Usage Confirmation.");
+  expect(plain(await TIKTOK_BRANDED_AGREEMENT)).toBe("By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.");
 });

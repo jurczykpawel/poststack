@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,10 +11,10 @@ import { setPro, watchConsole } from "./helpers";
 
 const video = readFileSync("e2e/fixtures/tiktok-preview.mp4");
 
-function token(value: string) {
+function token(value: string, extra: object = {}) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(serverEnv().ENCRYPTION_KEY).digest(), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify({ access_token: value })), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({ access_token: value, ...extra })), cipher.final()]);
   return [iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
 }
 async function creatorToken(value: string) {
@@ -92,12 +93,12 @@ test("public TikTok composer preview", async ({ page }) => {
   await creatorToken("public-demo");
   await openComposer(page);
   await page.getByRole("button", { name: "Publish now", exact: true }).click();
-  await page.getByLabel("TikTok privacy").selectOption("SELF_ONLY");
+  await expect(page.getByLabel("TikTok privacy")).toHaveValue("");
   const panel = page.getByRole("region", { name: "TikTok publishing" });
   await expect(panel.getByText("Demo Creator", { exact: true })).toBeVisible();
   await expect(panel.getByLabel("Allow Duet", { exact: true })).toBeEnabled();
-  await panel.getByLabel("I confirm this TikTok submission with these settings.").check();
-  await expect(page.locator('button[type="submit"]')).toBeEnabled();
+  await expect(panel.getByLabel("I confirm this TikTok submission with these settings.")).not.toBeChecked();
+  await expect(page.locator('button[type="submit"]')).toBeDisabled();
   const preview = panel.getByLabel("TikTok video preview");
   await preview.evaluate((el) => (el as HTMLVideoElement).play());
   await expect.poll(() => preview.evaluate((el) => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
@@ -141,16 +142,22 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await schedule.fill("2030-01-15T14:30");
     const submit = page.locator('button[type="submit"]');
     await expect(submit).toBeDisabled();
+    const hint = "You need to indicate if your content promotes yourself, a third party, or both.";
+    await expect(submit).toHaveAttribute("title", hint);
+    await expect(panel.getByText(hint)).toBeVisible();
     await privacy.selectOption("SELF_ONLY");
     await expect(panel.getByLabel("Branded content", { exact: true })).toBeDisabled();
     await privacy.selectOption("PUBLIC_TO_EVERYONE");
     await panel.getByLabel("Your brand", { exact: true }).check();
-    await expect(panel.getByText("Promotional content", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Your photo/video will be labeled as 'Promotional content'", { exact: true })).toBeVisible();
+    await expect(panel.getByText("By posting, you agree to TikTok's Music Usage Confirmation.", { exact: true })).toBeVisible();
     await panel.getByLabel("Branded content", { exact: true }).check();
-    await expect(panel.getByText("Paid partnership", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Your photo/video will be labeled as 'Paid partnership'", { exact: true })).toBeVisible();
     const onlyMe = privacy.locator('option[value="SELF_ONLY"]');
     await expect(onlyMe).toHaveJSProperty("disabled", true);
-    await expect(onlyMe).toHaveAttribute("title", "Branded content visibility cannot be set to private");
+    await expect(onlyMe).toHaveAttribute("title", "Branded content visibility cannot be set to private.");
+    await expect(panel.locator("p:visible").filter({ hasText: "Branded content visibility cannot be set to private." })).toBeVisible();
+    await expect(panel.getByText("By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.", { exact: true })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Music Usage Confirmation" })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Branded Content Policy" })).toBeVisible();
     await expect(panel.getByText(/Publishes automatically on/)).toContainText(/2030.*with these settings/);
@@ -333,6 +340,77 @@ for (const width of [390, 1440]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`Compose with a Zernio channel at ${width}`, async ({ page }, testInfo) => {
+    const client = new Client({ connectionString: E2E_DATABASE_URL });
+    await client.connect();
+    const before = (await client.query("SELECT token_encrypted, metadata FROM channels WHERE platform_id='tt_e2e_1'")).rows[0];
+    try {
+      await client.query("UPDATE channels SET token_encrypted=$1, metadata='{\"via\":\"zernio\"}' WHERE platform_id='tt_e2e_1'",
+        [token("e2e-zernio-key", { zernio_account_id: "66b2e19d8c3f5a7e9d0b1c01" })]);
+      await page.setViewportSize({ width, height: 1000 });
+      await openComposer(page);
+      const panel = page.getByRole("region", { name: "TikTok publishing" });
+      await expect(page.getByLabel("TikTok privacy").locator("option")).toHaveText(["Select who can view", "Everyone"]);
+      await page.getByLabel("TikTok privacy").selectOption("PUBLIC_TO_EVERYONE");
+      await expect(panel.getByText("Until this app passes TikTok review")).toBeHidden();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await panel.screenshot({ path: testInfo.outputPath(`zernio-compose-${width}.png`) });
+      const automation = page.locator(".compose-autoreply").filter({ hasText: "Comment → reply" });
+      await automation.evaluate((el) => el.closest("details")?.setAttribute("open", ""));
+      await automation.getByLabel("Comment → reply").check();
+      await automation.getByLabel("Keyword", { exact: true }).fill("LINK");
+      await automation.getByLabel("Public reply text").fill("The link is in our bio");
+      await expect(automation.getByRole("status")).toContainText("Comments are turned off");
+      await automation.screenshot({ path: testInfo.outputPath(`zernio-autoreply-${width}.png`) });
+    } finally {
+      await client.query("UPDATE channels SET token_encrypted=$1, metadata=$2 WHERE platform_id='tt_e2e_1'", [before.token_encrypted, before.metadata]);
+      await client.end();
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`TikTok comments through Zernio at ${width}`, async ({ page, request }, testInfo) => {
+    const docs = JSON.parse(readFileSync("tests/fixtures/provider-docs/zernio.json", "utf8"));
+    await setPro(request);
+    await page.setViewportSize({ width, height: 1000 });
+    const connected = await request.post("/api/v1/channels/connect-token", { data: { platform: "tiktok", zernio_api_key: "e2e-zernio-key" } });
+    expect(connected.status()).toBe(201);
+    const channels = (await (await request.get("/api/v1/channels")).json()).data as { id: string; platform_id: string; capabilities: string[] }[];
+    const channel = channels.find((c) => c.platform_id === docs.account.id)!;
+    expect(channel.capabilities).toContain("comment_reply");
+    const rule = await request.post("/api/v1/rules", { data: { name: `TikTok link ${width}`, channel_id: channel.id, trigger_type: "comment_keyword",
+      trigger_config: { keywords: [{ value: "link", match_type: "contains" }] }, response_type: "text", response_config: { text: "In our bio", comment_reply_text: "The link is in our bio", reply_mode: "comment" } } });
+    expect(rule.status()).toBe(201);
+    const ruleId = (await rule.json()).data.id as string;
+    try {
+      const comment = `73100000000000${width}`;
+      const event = { ...docs.commentReceived, data: { ...docs.commentReceived.data, object: { ...docs.commentReceived.data.object, id: `${docs.account.id}:7300000000000000000:${comment}`, from: { id: `viewer-${width}`, isOwner: false } } } };
+      const body = JSON.stringify(event), ts = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac("sha256", "e2e-zernio-secret").update(`m.${ts}.${body}`).digest("base64");
+      const delivered = await request.post("/api/webhooks/zernio", { data: body, headers: { "content-type": "application/json", "webhook-id": "m", "webhook-timestamp": ts, "webhook-signature": `v1,${signature}` } });
+      expect(delivered.status()).toBe(200);
+      await expect(async () => {
+        await page.goto("/inbox");
+        await page.getByText("TikTok user").first().click();
+        await expect(page.getByText("The link is in our bio").first()).toBeVisible();
+      }).toPass({ timeout: 20_000 });
+      await page.screenshot({ path: testInfo.outputPath(`zernio-inbox-${width}.png`) });
+      await page.goto("/rules");
+      await expect(page.getByText(`TikTok link ${width}`).first()).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`zernio-rules-${width}.png`) });
+      await page.goto(`/channels/${channel.id}`);
+      await expect(page.getByRole("heading", { name: "Reconnect through the API" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`zernio-channel-${width}.png`), fullPage: true });
+    } finally {
+      await request.delete(`/api/v1/rules/${ruleId}`);
+      await request.delete(`/api/v1/channels/${channel.id}`);
+    }
+  });
+}
+
 for (const { width, height, mode } of [
   { width: 1440, height: 1000, mode: "Now" },
   { width: 1440, height: 1000, mode: "Schedule" },
@@ -348,7 +426,9 @@ for (const { width, height, mode } of [
     const add = async (platform: string, extra = {}) => (await (await page.request.post("/api/v1/posts", {
       data: { contentId: content.data.id, platform, description: "Card caption", videoUrl: "https://cdn.example.test/tt3.mp4", ...extra },
     })).json()).data.id as string;
-    const tiktok = await add("tiktok", { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE", tiktokBrandContentToggle: true });
+    const branded = mode === "Schedule";
+    const own = width === 390;
+    const tiktok = await add("tiktok", { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE", tiktokBrandContentToggle: branded, tiktokBrandOrganicToggle: own });
     await add("facebook");
     await page.goto(`/content/${content.data.id}`);
     const card = page.locator(`#post-card-${tiktok}`);
@@ -361,9 +441,13 @@ for (const { width, height, mode } of [
       await page.getByLabel("Schedule time").fill("2030-01-15T14:30");
     }
     await expect(card.getByText("Everyone", { exact: true })).toBeVisible();
-    await expect(card.getByText("Paid partnership", { exact: true })).toBeVisible();
+    const label = branded ? "Paid partnership" : "Promotional content";
+    if (branded || own) await expect(card.getByText(`Your photo/video will be labeled as '${label}'`, { exact: true })).toBeVisible();
+    else await expect(card.getByText(/will be labeled/)).toHaveCount(0);
+    const agreement = branded ? "Branded Content Policy and Music Usage Confirmation" : "Music Usage Confirmation";
+    await expect(card.getByText(`By posting, you agree to TikTok's ${agreement}.`, { exact: true })).toBeVisible();
     await expect(card.getByRole("link", { name: "Music Usage Confirmation" })).toBeVisible();
-    await expect(card.getByRole("link", { name: "Branded Content Policy" })).toBeVisible();
+    await expect(card.getByRole("link", { name: "Branded Content Policy" })).toHaveCount(branded ? 1 : 0);
     await expect(consent).not.toBeChecked();
     await expect(rowButton).toBeDisabled();
     await expect(bulk).toBeDisabled();

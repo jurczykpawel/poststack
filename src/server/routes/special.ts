@@ -16,6 +16,7 @@ import * as oauthConnect from "@/server/handlers/oauth/connect/route";
 import * as oauthConnectCallback from "@/server/handlers/oauth/connect/callback/route";
 import * as webhook from "@/server/handlers/webhooks/meta/route";
 import * as telegramWebhook from "@/server/handlers/webhooks/telegram/route";
+import * as zernioWebhook from "@/server/handlers/webhooks/zernio/route";
 import * as cronTokenRefresh from "@/server/handlers/cron/token-refresh/route";
 import * as eventsStream from "./events-stream";
 import { requireSameOrigin } from "../middleware/same-origin";
@@ -52,6 +53,7 @@ special.post("/api/webhooks/meta", (c) => webhook.POST(c.req.raw));
 
 // Webhooks (Telegram) — POST updates, verified by per-channel secret header
 special.post("/api/webhooks/telegram", (c) => telegramWebhook.POST(c.req.raw));
+special.post("/api/webhooks/zernio", (c) => zernioWebhook.POST(c.req.raw));
 
 // Cron
 special.get("/api/cron/token-refresh", (c) => cronTokenRefresh.GET(c.req.raw));

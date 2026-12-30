@@ -37,7 +37,7 @@ export function registerTikTokConfirmation(r: Hono, guard: MiddlewareHandler) {
       <form method="post" action="/queue/${item.post.id}/confirm" x-data="psTikTokConfirmation" @submit="prepare($event)">
         <input type="hidden" name="payload" x-ref="payload" />
         ${tiktokPanel()}
-        <button class="btn btn-primary" type="submit" :disabled="!ready">Publish now</button>
+        <button class="btn btn-primary" type="submit" :disabled="!ready" :title="tt.disclosureHint">Publish now</button>
         <a class="btn btn-ghost" href="/queue/${item.post.id}">Back to delivery</a>
       </form>` }));
   });

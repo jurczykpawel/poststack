@@ -1,4 +1,5 @@
 import { messagingTokenAllowsRecovery } from "@/lib/platforms/instagram-login";
+import { viaZernio } from "./capabilities";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { channels } from "@/db/schema";
@@ -20,6 +21,9 @@ function providerReauthReason(platform: string): string {
     : `${getProviderForPlatform(platform).label} access token expired — reconnect required`;
 }
 
+export const isZernioChannel = (channel: { platform: string; metadata?: unknown }) =>
+  channel.platform === "tiktok" && viaZernio(channel.metadata);
+
 /** Return a reconnect reason, false for healthy, or null for inconclusive checks. */
 export async function checkProviderHealth(channel: { id: string; workspace_id: string; platform: string; platform_id: string; token_encrypted: string; metadata?: unknown }): Promise<string | false | null> {
   try {
@@ -39,7 +43,9 @@ export async function checkProviderHealth(channel: { id: string; workspace_id: s
     await recordGrantedScopes(channel.id, scopes, channel.workspace_id, channel.token_encrypted).catch(() => {});
     return false;
   } catch (err) {
-    return err instanceof TokenInvalidError ? providerReauthReason(channel.platform) : null;
+    if (!(err instanceof TokenInvalidError)) return null;
+    // Zernio errors say what to do: reconnect there, or paste a new key.
+    return isZernioChannel(channel) ? err.message : providerReauthReason(channel.platform);
   }
 }
 
@@ -90,10 +96,10 @@ export async function sweepChannelHealth(): Promise<{ checked: number; flagged: 
     }
   }
   const activeChannels = await db.query.channels.findMany({
-    where: and(isNull(channels.deleted_at), inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord"])),
+    where: and(isNull(channels.deleted_at), inArray(channels.status, ["active"]), inArray(channels.platform, ["threads", "linkedin", "discord", "tiktok"])),
     columns: { platform_id: true, platform: true, id: true, workspace_id: true, token_encrypted: true, metadata: true },
   });
-  for (const channel of activeChannels) {
+  for (const channel of activeChannels.filter((c) => c.platform !== "tiktok" || isZernioChannel(c))) {
     checked++;
     const reason = await checkProviderHealth(channel);
     if (reason) {
