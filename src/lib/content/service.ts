@@ -6,7 +6,7 @@ import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, valid
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
-import { preparePublishRequest, postPublishOptions } from "./publish";
+import { POST_OPTIONS, preparePublishRequest, postPublishOptions } from "./publish";
 import { validate } from "@/lib/providers/validate";
 import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
@@ -257,6 +257,7 @@ export async function getPost(id: string, workspaceId: string): Promise<PostRow 
 
 const NOT_PENDING = "Delivery is already publishing or finished; only scheduled, held or failed deliveries can be edited";
 export const UPLOAD_STARTED = "The upload to YouTube has already started, so this post cannot be changed. Check your YouTube channel. If the video is not there, cancel the post in Queue and publish it again.";
+const TIKTOK_CONSENT = "These TikTok settings need the creator's consent. Cancel the post in Queue and publish it again to change them.";
 const STORY_PUBLISHED = "Part of this Story is already published, so its files cannot be changed.";
 
 function assertContentEditable(delivery: DeliveryRow | undefined): asserts delivery is DeliveryRow {
@@ -290,18 +291,23 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const previous = delivery.payload as PublishRequest & { _storyClipHandles?: string[]; _retriedAtAttempt?: number };
     const { _storyClipHandles, _retriedAtAttempt } = previous;
     const publishedClips = !!_storyClipHandles?.length;
-    if (publishedClips && (["media_url", "video_url", "media_urls"] as const).some((key) => JSON.stringify(updated[key]) !== JSON.stringify(existing[key]))) {
-      throw new ApiError("conflict", STORY_PUBLISHED, 409);
+    const newFiles = (["media_url", "video_url", "media_urls"] as const).some((key) => JSON.stringify(updated[key]) !== JSON.stringify(existing[key]));
+    if (publishedClips && newFiles) throw new ApiError("conflict", STORY_PUBLISHED, 409);
+    // Consent to a Direct Post covers its settings, and only publishing asks for it.
+    if (delivery.status === "failed" && updated.platform === "tiktok" && updated.tiktok_publish_mode === "direct"
+      && JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing))) {
+      throw new ApiError("conflict", TIKTOK_CONSENT, 409);
     }
     const mediaChanged = !publishedClips && ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     let next = 0; // unchanged files keep their own handle, so each one is still checked as its own kind
     const deps = !mediaChanged && previous.media?.[0]
       ? { registerMedia: async () => ({ id: (previous.media[next++] ?? previous.media[0]!).mediaId }) } : undefined;
-    const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, mediaChanged ? undefined : delivery.format);
+    const request = await preparePublishRequest(updated, delivery.channel_id, workspaceId, deps, newFiles ? undefined : delivery.format);
     if (!mediaChanged) request.media = previous.media;
-    // What the post itself chose comes from its new version alone, so a cleared option must not survive.
-    const { aiDisclosed: _d, aiDisclosure: _a, ...kept } = previous.options ?? {};
-    for (const name of Object.keys(postPublishOptions(existing))) delete kept[name];
+    if (request.options?.localizations && !request.options.defaultLanguage) throw new ApiError("invalid_request", "YouTube translations need a default language", 422);
+    // What a post can choose comes from the post alone, so a cleared option must not survive.
+    const kept = { ...previous.options };
+    for (const name of POST_OPTIONS) delete kept[name];
     const payload = { ...request, options: { ...kept, ...request.options }, _storyClipHandles, _retriedAtAttempt };
     if (patch.articleUrl !== undefined && !updated.article_url) delete payload.options.articleUrl;
     if (patch.coverUrl !== undefined && !updated.cover_url) delete payload.options.coverUrl;

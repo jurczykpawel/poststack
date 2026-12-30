@@ -9,7 +9,7 @@ process.env.JWT_SECRET ??= "test-secret-at-least-32-characters-long";
 process.env.APP_URL ??= "http://localhost:3000";
 process.env.CRON_SECRET ??= "test-cron-secret-at-least-32-characters-long";
 
-const { buildCaption, deriveFormat, resolveFormat, postPublishOptions, disclosureOptions, prependDisclosureNote } = await import("./publish");
+const { buildCaption, deriveFormat, resolveFormat, POST_OPTIONS, postPublishOptions, disclosureOptions, prependDisclosureNote } = await import("./publish");
 
 describe("buildCaption", () => {
   it("joins description + hashtags, trims, omits empties", () => {
@@ -94,6 +94,12 @@ describe("postPublishOptions", () => {
     expect(postPublishOptions({ ...blank, youtube_default_language: "pl" })).toEqual({ defaultLanguage: "pl" });
     expect(postPublishOptions({ ...blank, youtube_recording_date: new Date("2026-10-01T10:00:00Z") })).toEqual({ recordingDate: "2026-10-01T10:00:00.000Z" });
     expect(postPublishOptions({ ...blank, youtube_localizations: { en: { title: "T" } } })).toEqual({ localizations: { en: { title: "T" } } });
+  });
+
+  it("lists every option a post can set, so an edit can clear each one", () => {
+    const everything = new Proxy({}, { get: (_, column) => column === "platform" ? "instagram" : column === "youtube_recording_date" ? new Date() : ["x"] });
+    const names = Object.keys(postPublishOptions(everything as Parameters<typeof postPublishOptions>[0]));
+    expect([...names, "aiDisclosed", "aiDisclosure"].sort()).toEqual([...POST_OPTIONS].sort());
   });
 
   it("ignores a non-array youtube_tags value (defensive against a corrupt jsonb column)", () => {

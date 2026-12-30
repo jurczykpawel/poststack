@@ -107,6 +107,14 @@ export function resolveFormat(
   return { format, kind };
 }
 
+/** Every option a post can set through `postPublishOptions` and `disclosureOptions`. */
+export const POST_OPTIONS = [
+  "collaborators", "altTexts", "trialReel", "aiDisclosed", "aiDisclosure",
+  "publishMode", "privacyLevel", "disableComment", "disableDuet", "disableStitch", "brandContentToggle", "brandOrganicToggle", "coverTimestampMs",
+  "privacyStatus", "tags", "categoryId", "madeForKids", "license", "embeddable", "publicStatsViewable", "notifySubscribers",
+  "defaultLanguage", "recordingDate", "localizations",
+];
+
 /**
  * Saved YouTube and TikTok choices contributed to a publish request. Every field is
  * omitted when its source column is null (or, for `youtube_tags`, not an array), so a post with them all

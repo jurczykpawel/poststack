@@ -628,7 +628,7 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  async function queued(platform: "facebook" | "youtube" | "threads" | "tiktok" = "facebook", fields: Record<string, unknown> = {}) {
+  async function queued(platform: "facebook" | "instagram" | "youtube" | "threads" | "tiktok" = "facebook", fields: Record<string, unknown> = {}, format?: string) {
     const { encryptTokens } = await import("@/lib/crypto");
     const [channel] = await db.insert(s.channels).values({
       workspace_id: WS, platform, platform_id: `acct-${Math.random()}`, status: "active", connection_mode: "manual_token",
@@ -638,7 +638,7 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
     if (film) await db.insert(s.media).values({ workspace_id: WS, checksum: `v${Math.random()}`, storage_key: "v", url: videoUrl, kind: "video" });
     const { json } = await createOne({ platform, description: "old text", ...(film ? { title: "Old title", mediaUrls: [videoUrl] } : {}), ...fields });
     const postId = json.data.id as string;
-    const published = await call("POST", `/posts/${postId}/publish`, { channelId: channel!.id });
+    const published = await call("POST", `/posts/${postId}/publish`, { channelId: channel!.id, ...(format ? { format } : {}) });
     expect(published.status).toBe(200);
     return { postId, id: (await published.json()).data.delivery.id as string, channelId: channel!.id };
   }
@@ -793,6 +793,45 @@ describe.skipIf(!TEST_DB)("correcting a post that was not sent", () => {
     const after = await options();
     for (const name of gone) expect(after).not.toHaveProperty(name);
     expect(after).toMatchObject(kept);
+  });
+
+  const failedNow = (id: string) => db.update(s.deliveries).set({ status: "failed" }).where(eq(s.deliveries.id, id));
+
+  it("a photo sent as a Story stays a Story when the same file comes with the new text", async () => {
+    const mediaUrls = ["https://cdn.example/story.jpg"];
+    await db.insert(s.media).values({ workspace_id: WS, checksum: `i${Math.random()}`, storage_key: "i", url: mediaUrls[0]!, kind: "image" });
+    const f = await queued("instagram", { mediaUrls }, "story");
+    await failedNow(f.id);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text", mediaUrls })).status).toBe(200);
+    expect(await row(f.id)).toMatchObject({ format: "story", payload: { format: "story", caption: "new text" } });
+  });
+
+  it("an option the post no longer has does not come back from an older payload", async () => {
+    const f = await queued("youtube");
+    const payload = (await row(f.id)).payload as { options: Record<string, unknown> };
+    await db.update(s.deliveries).set({ payload: { ...payload, options: { ...payload.options, privacyStatus: "public" } } }).where(eq(s.deliveries.id, f.id));
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubePrivacy: null })).status).toBe(200);
+    expect(((await row(f.id)).payload as typeof payload).options).toEqual(payload.options);
+  });
+
+  it("new TikTok Direct Post settings need a new publish, other corrections do not", async () => {
+    const f = await queued("tiktok", { tiktokPublishMode: "inbox" });
+    await failedNow(f.id);
+    const before = await row(f.id);
+    const res = await call("PATCH", `/posts/${f.postId}`, { tiktokPublishMode: "direct", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("publish it again");
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { description: "new text" })).status).toBe(200);
+    expect(await caption(f.id)).toBe("new text");
+  });
+
+  it("YouTube translations keep their default language", async () => {
+    const f = await queued("youtube", { youtubeDefaultLanguage: "en", youtubeLocalizations: { pl: { title: "Tytuł", description: "Opis" } } });
+    const before = await row(f.id);
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubeDefaultLanguage: null })).status).toBe(422);
+    expect(await row(f.id)).toEqual(before);
+    expect((await call("PATCH", `/posts/${f.postId}`, { youtubeDefaultLanguage: null, youtubeLocalizations: null })).status).toBe(200);
   });
 
   it("without a saved YouTube upload, Retry starts it with the corrected title", async () => {
