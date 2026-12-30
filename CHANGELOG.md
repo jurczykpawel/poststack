@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - Removing a YouTube channel no longer revokes Google access while the same Google account is still connected elsewhere on the instance, for example as Gmail in another workspace. Channels connected earlier get this protection after you reconnect them. Connecting YouTube without granting the YouTube permissions now says what to tick. <!-- docs: README.md docs/DEPLOY.md -->
+- Connecting Gmail or YouTube while a YouTube channel of the same Google account is being removed no longer leaves a channel that shows as connected but does not work: if Google has withdrawn the access, you are asked to connect again. <!-- docs: none, README and docs do not describe a connection made during a removal -->
 - When a platform accepts a post but its answer gets lost, the post is shown as unconfirmed, so you can check the platform first, instead of as failed. An automatic Story in the same situation is not sent a second time. <!-- docs: none, the unconfirmed state and its handling were already documented -->
 - A long Instagram Story sent again after an interruption continues after the last part Instagram confirmed and keeps your corrected text, and an interrupted attempt no longer overwrites the result of a newer one. <!-- docs: none, how Retry works is unchanged -->
 - A post edited at the very moment it is being published is not sent in its old version: you are asked to check it and publish it again. <!-- docs: src/lib/api/openapi.ts -->
