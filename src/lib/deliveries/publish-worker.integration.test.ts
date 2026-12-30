@@ -2086,6 +2086,41 @@ describe("a run that no longer owns the delivery", () => {
     } finally { publish.mockRestore(); }
   });
 
+  it.each([
+    ["ready", "publishing"], // the other run has sent the post and lost the answer
+    ["publishing", "ready"], // the other run was told to wait, so nothing was sent
+  ])("a refused Threads check read at %s decides nothing once another run moved it to %s", async (before, after) => {
+    const { postId, channelId } = await scenario();
+    await linkEditorial(postId);
+    await db.update(schema.channels).set({ platform: "threads" }).where(eq(schema.channels.id, channelId));
+    const at = (stage: string) => JSON.stringify({ accountId: "1", format: "text", urls: [], kinds: [], children: [], container: "9", stage });
+    await db.update(schema.deliveries).set({ status: "processing", attempts: 1, provider_handle: at(before) }).where(eq(schema.deliveries.id, postId));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await db.update(schema.deliveries).set({ provider_handle: at(after) }).where(eq(schema.deliveries.id, postId));
+      return Response.json({ error: { message: "no access" } }, { status: 403 });
+    }));
+    await processPublish({ postId }, helpers);
+    expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "processing", provider_handle: at(after) });
+    expect(await publishJobByKey(`publish:${postId}`)).toBeTruthy();
+  });
+
+  it("claims a delivery only after locking its posts in the shared order", async () => {
+    const { postId } = await scenario();
+    await linkEditorial(postId);
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish").mockResolvedValue({ providerHandle: "v1" });
+    try {
+      let run!: Promise<void>;
+      await db.transaction(async (tx) => {
+        await tx.select().from(schema.posts).where(eq(schema.posts.delivery_id, postId)).for("update");
+        run = processPublish({ postId }, helpers);
+        await expect.poll(async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n)).toBe(1);
+        expect(await status(postId)).toBe("scheduled");
+      });
+      await run;
+      expect(await status(postId)).toBe("sent");
+    } finally { publish.mockRestore(); }
+  });
+
   it("a Threads post whose publication cannot be checked ends as unconfirmed", async () => {
     const { postId, channelId } = await scenario();
     await linkEditorial(postId);

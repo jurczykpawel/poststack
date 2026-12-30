@@ -243,6 +243,25 @@ describe("two edits of posts sharing one delivery", () => {
   });
 });
 
+describe("moving a plan whose only post is being deleted", () => {
+  it("leaves the time of a post outside the plan alone", async () => {
+    const at = new Date(Date.now() + 3_600_000);
+    const [channel] = await db.insert(schema.channels).values({ workspace_id: WS, platform: "instagram", platform_id: `gone-${Date.now()}`, connection_mode: "manual_token", token_encrypted: "", webhook_secret: "wh" }).returning();
+    const [delivery] = await db.insert(schema.deliveries).values({ workspace_id: WS, channel_id: channel!.id, format: "reel", status: "scheduled", payload: { format: "reel", media: [] }, scheduled_at: at, run_at: at }).returning();
+    const plan = await svc.createContent({ title: "Plan" }, WS);
+    const [own] = await db.insert(schema.posts).values([plan.id, null].map((content_id) => ({ workspace_id: WS, platform: "instagram", status: "scheduled", delivery_id: delivery!.id, content_id }))).returning();
+    let move!: Promise<PromiseSettledResult<void>[]>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(schema.posts).where(eq(schema.posts.delivery_id, delivery!.id)).orderBy(schema.posts.id).for("update");
+      move = Promise.allSettled([svc.rescheduleContent(plan.id, WS, new Date(at.getTime() + 60_000).toISOString())]);
+      await expect.poll(async () => Number((await db.execute(sql`select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n)).toBe(1);
+      await tx.delete(schema.posts).where(eq(schema.posts.id, own!.id));
+    });
+    expect((await move)[0]).toMatchObject({ status: "rejected", reason: { status: 409 } });
+    expect((await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, delivery!.id) }))?.scheduled_at).toEqual(at);
+  });
+});
+
 describe("a post id written in capitals", () => {
   it("is the same post for an edit and for a removal, which also stops its delivery", async () => {
     const at = new Date(Date.now() + 3_600_000);

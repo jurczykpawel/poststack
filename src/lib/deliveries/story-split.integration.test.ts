@@ -205,6 +205,26 @@ describe("Instagram Story video over 60 s", () => {
     expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["N1", "N2", "N3"] } });
   });
 
+  it("a part sent before Retry still counts when an edit points at the same file by its library address", async () => {
+    const id = (await publishStoryVideo("instagram", 125)).delivery.id;
+    const library = (await db.query.media.findFirst({ where: eq(s.media.workspace_id, workspaceId) }))!;
+    const [source] = await db.insert(s.media).values({ workspace_id: workspaceId, checksum: "source", source_url: "https://files.example/long.mp4", url: "https://files.example/long.mp4", storage_key: "pending", kind: "video", canonical_id: library.id }).returning();
+    await db.update(s.deliveries).set({ payload: sql`${s.deliveries.payload} || ${JSON.stringify({ media: [{ mediaId: source!.id }] })}::jsonb` }).where(eq(s.deliveries.id, id));
+    const first = held<{ providerHandle: string }>();
+    const pub = vi.spyOn(metaProvider, "publishStory").mockImplementationOnce(first.call);
+    const old = processPublish({ postId: id }, helpers);
+    await first.entered;
+    await ageAttempt(id);
+    await (await import("./publish-worker")).stuckSendingSweep();
+    await (await import("./service")).retryPost(id, workspaceId, { status: "unknown", attempts: 1 });
+    await db.update(s.deliveries).set({ payload: sql`${s.deliveries.payload} || ${JSON.stringify({ media: [{ mediaId: library.id }] })}::jsonb` }).where(eq(s.deliveries.id, id));
+    first.answer({ providerHandle: "S1" });
+    await old;
+    pub.mockResolvedValueOnce({ providerHandle: "S2" }).mockResolvedValueOnce({ providerHandle: "S3" });
+    await processPublish({ postId: id }, helpers);
+    expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["S1", "S2", "S3"] } });
+  });
+
   it("publishes a 60 s video as one Story without splitting", async () => {
     const result = await publishStoryVideo("instagram", 60);
     expect(result.storySegments).toBe(1);

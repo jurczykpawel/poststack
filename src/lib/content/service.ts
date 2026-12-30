@@ -388,7 +388,8 @@ export async function rescheduleContent(contentId: string, workspaceId: string, 
     const rows = await tx.select().from(posts)
       .where(and(eq(posts.workspace_id, workspaceId), or(own, inArray(posts.delivery_id, tx.select({ id: posts.delivery_id }).from(posts).where(own)))))
       .orderBy(posts.id).for("update");
-    const linked = rows.filter((p) => p.delivery_id);
+    // While waiting for the locks an own post can be deleted, which leaves only the outside ones.
+    const linked = rows.filter((p) => p.delivery_id && p.content_id === parent.id);
     if (!linked.length) throw new ApiError("conflict", "Content has no scheduled deliveries", 409);
     for (const post of linked) await patchPostTx(post.id, workspaceId, { scheduledDate: scheduledAt }, tx);
   });
