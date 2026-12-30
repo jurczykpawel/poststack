@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-30
+
 ### Changed
 
 - Publishing or scheduling a TikTok Direct Post from a Content card now asks for your confirmation: the card shows who can view it, the commercial content disclosure and TikTok's policies, with an unticked box to confirm. <!-- docs: README.md -->
