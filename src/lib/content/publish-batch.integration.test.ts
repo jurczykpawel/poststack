@@ -148,6 +148,25 @@ describe("publishPosts (batch)", () => {
     expect(await db.select().from(schema.deliveries).where(eq(schema.deliveries.workspace_id, WS))).toHaveLength(2);
   });
 
+  it("reports the post changed during publishing and sends the rest", async () => {
+    await db.insert(schema.brands).values({ workspace_id: WS, key: "tsa", name: "TSA" });
+    await brandChannel("tsa", "instagram");
+    await brandChannel("tsa", "facebook");
+    const [c] = await db.insert(schema.content).values({ workspace_id: WS, title: "X", profile: "tsa", content_type: "reel" }).returning();
+    const ig = await plannedPost(c!.id, "instagram");
+    const fb = await plannedPost(c!.id, "facebook");
+    let edited = false;
+    const results = await publishPosts([ig, fb], "now", WS, { registerMedia: async (url, ws) => {
+      if (!edited) await db.update(schema.posts).set({ description: "new", updated_at: new Date(Date.now() + 1000) }).where(eq(schema.posts.id, ig));
+      edited = true;
+      return fakeRegister.registerMedia(url, ws);
+    } });
+    expect(results).toMatchObject([
+      { postId: ig, ok: false, reason: "This post changed while it was being published. Check it and publish it again." },
+      { postId: fb, ok: true },
+    ]);
+  });
+
   it("schedules at a future ISO when given one", async () => {
     if (!TEST_DB) return;
     await db.insert(schema.brands).values({ workspace_id: WS, key: "tsa", name: "TSA" });

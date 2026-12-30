@@ -62,6 +62,34 @@ async function publishStoryVideo(platform: "instagram" | "facebook", durationSec
   return (await published.json()).data as { delivery: { id: string }; storySegments: number | null };
 }
 const delivery = (id: string) => db.query.deliveries.findFirst({ where: and(eq(s.deliveries.id, id), eq(s.deliveries.workspace_id, workspaceId)) });
+/** A platform call that waits until the test answers it. */
+function held<T>() {
+  let enter!: () => void, answer!: (value: T) => void, fail!: (error: unknown) => void;
+  const entered = new Promise<void>(r => { enter = r; });
+  const result = new Promise<T>((resolve, reject) => { answer = resolve; fail = reject; });
+  return { entered, answer, fail, call: () => { enter(); return result; } };
+}
+const ageAttempt = (id: string) => db.update(s.deliveries).set({ attempt_started_at: new Date(Date.now() - 20 * 60_000) }).where(eq(s.deliveries.id, id));
+
+/** Part 1 is out and part 2 is waiting for the platform when the run is declared stuck, retried and reworded. */
+async function retriedDuringPartTwo() {
+  const id = (await publishStoryVideo("instagram", 125)).delivery.id;
+  const second = held<{ providerHandle: string }>();
+  const pub = vi.spyOn(metaProvider, "publishStory")
+    .mockResolvedValueOnce({ providerHandle: "S1" })
+    .mockImplementationOnce(second.call);
+  const first = processPublish({ postId: id }, helpers);
+  await second.entered;
+  await ageAttempt(id);
+  const { stuckSendingSweep } = await import("./publish-worker");
+  await stuckSendingSweep();
+  expect((await delivery(id))?.status).toBe("unknown");
+  await (await import("./service")).retryPost(id, workspaceId, { status: "unknown", attempts: 1 });
+  const [linked] = await db.select().from(s.posts).where(eq(s.posts.delivery_id, id));
+  const patched = await app.request(`/api/v1/posts/${linked!.id}`, { method: "PATCH", headers: auth, body: JSON.stringify({ description: "Corrected" }) });
+  expect(patched.status).toBe(200);
+  return { id, pub, second, first };
+}
 
 describe("Instagram Story video over 60 s", () => {
   it("API reports the clip count; the worker publishes the clips in order and a retry never repeats a published clip", async () => {
@@ -108,6 +136,53 @@ describe("Instagram Story video over 60 s", () => {
     await processPublish({ postId: id }, helpers);
     expect(pub.mock.calls.map(call => call[0].mediaUrl)).toEqual([clips[0], clips[1], clips[1], clips[2]]);
     expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["S1", "S2", "S3"] } });
+  });
+
+  it("a part finished after a retry is kept, the old run stops and the new one sends only the rest", async () => {
+    const { id, pub, second, first } = await retriedDuringPartTwo();
+    second.answer({ providerHandle: "S2" });
+    await first;
+    expect(pub).toHaveBeenCalledTimes(2);
+    expect(await delivery(id)).toMatchObject({ status: "scheduled", attempts: 1, payload: { caption: "Corrected", _retriedAtAttempt: 1, _storyClipHandles: ["S1", "S2"] } });
+    pub.mockResolvedValueOnce({ providerHandle: "S3" });
+    await processPublish({ postId: id }, helpers);
+    expect(pub.mock.calls.map(call => call[0].mediaUrl)).toEqual(clips);
+    expect(await delivery(id)).toMatchObject({ status: "sent", payload: { caption: "Corrected", _retriedAtAttempt: 1, _storyClipHandles: ["S1", "S2", "S3"] } });
+  });
+
+  it("an old run answered after a new one took over sends no further part and changes nothing", async () => {
+    const { id, pub, second, first } = await retriedDuringPartTwo();
+    const again = held<{ providerHandle: string }>();
+    pub.mockImplementationOnce(again.call).mockResolvedValueOnce({ providerHandle: "S3" });
+    const next = processPublish({ postId: id }, helpers);
+    await again.entered;
+    const before = await delivery(id);
+    second.answer({ providerHandle: "S2-old" });
+    await first;
+    expect(await delivery(id)).toEqual(before);
+    expect(pub).toHaveBeenCalledTimes(3);
+    again.answer({ providerHandle: "S2" });
+    await next;
+    // Part 2 was already on its way when the old run lost the delivery, so it goes out twice.
+    expect(pub.mock.calls.map(call => call[0].mediaUrl)).toEqual([clips[0], clips[1], clips[1], clips[2]]);
+    expect(await delivery(id)).toMatchObject({ status: "sent", payload: { _storyClipHandles: ["S1", "S2", "S3"] } });
+  });
+
+  it("each published part restarts the stuck-run window", async () => {
+    const id = (await publishStoryVideo("instagram", 125)).delivery.id;
+    const second = held<{ providerHandle: string }>(), third = held<{ providerHandle: string }>();
+    vi.spyOn(metaProvider, "publishStory").mockResolvedValueOnce({ providerHandle: "S1" }).mockImplementationOnce(second.call).mockImplementationOnce(third.call);
+    const running = processPublish({ postId: id }, helpers);
+    await second.entered;
+    await ageAttempt(id);
+    second.answer({ providerHandle: "S2" });
+    await third.entered;
+    await (await import("./publish-worker")).stuckSendingSweep();
+    const during = (await delivery(id))?.status;
+    third.answer({ providerHandle: "S3" });
+    await running;
+    expect(during).toBe("sending");
+    expect((await delivery(id))?.status).toBe("sent");
   });
 
   it("publishes a 60 s video as one Story without splitting", async () => {

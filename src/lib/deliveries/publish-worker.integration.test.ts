@@ -1973,3 +1973,79 @@ describe("an old job for an unconfirmed publication", () => {
     publish.mockRestore();
   });
 });
+
+/** A platform call that waits until the test answers it. */
+function held<T>() {
+  let enter!: () => void, answer!: (value: T) => void, fail!: (error: unknown) => void;
+  const entered = new Promise<void>(r => { enter = r; });
+  const result = new Promise<T>((resolve, reject) => { answer = resolve; fail = reject; });
+  return { entered, answer, fail, call: () => { enter(); return result; } };
+}
+
+describe("a run that no longer owns the delivery", () => {
+  it.each(["success", "a permanent error", "a transient error"] as const)("leaves the newer run's delivery and post alone after %s", async (outcome) => {
+    const { postId } = await scenario();
+    await linkEditorial(postId);
+    const old = held<{ providerHandle: string }>(), current = held<{ providerHandle: string }>();
+    const publish = vi.spyOn((await import("@/lib/providers/tiktok")).tiktokProvider, "publish")
+      .mockImplementationOnce(old.call).mockImplementationOnce(current.call);
+    const alert = vi.spyOn(await import("@/lib/notifications/alert"), "dispatchAlert").mockResolvedValue();
+    const state = async () => ({
+      delivery: await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) }),
+      post: await db.query.posts.findFirst({ where: eq(schema.posts.delivery_id, postId) }),
+      events: (await db.query.events.findMany({ where: eq(schema.events.workspace_id, WS) })).map(e => e.type),
+    });
+    try {
+      const first = processPublish({ postId }, helpers);
+      await old.entered;
+      await db.update(schema.deliveries).set({ attempt_started_at: new Date(Date.now() - 20 * 60_000) }).where(eq(schema.deliveries.id, postId));
+      await stuckSendingSweep();
+      await (await import("./service")).retryPost(postId, WS, { status: "unknown", attempts: 1 });
+      const next = processPublish({ postId }, helpers);
+      await current.entered;
+      const before = await state();
+      expect(before.delivery).toMatchObject({ status: "sending", attempts: 2 });
+      alert.mockClear();
+      if (outcome === "success") old.answer({ providerHandle: "old" });
+      else old.fail(outcome === "a permanent error" ? new errs.PermanentError("old refusal") : new errs.TransientError("old outage", "pre_commit"));
+      await first;
+      expect(await state()).toEqual(before);
+      expect(alert).not.toHaveBeenCalled();
+      current.answer({ providerHandle: "current" });
+      await next;
+      expect((await state()).delivery).toMatchObject({ status: "sent", provider_handle: "current" });
+    } finally { publish.mockRestore(); alert.mockRestore(); }
+  });
+
+  it("continues the YouTube upload another run started after this one read the delivery", async () => {
+    const { postId, channelId } = await scenario();
+    await db.update(schema.channels).set({ platform: "youtube" }).where(eq(schema.channels.id, channelId));
+    const url = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=example";
+    let used: string | undefined;
+    const publish = vi.spyOn((await import("@/lib/providers/youtube")).youtubeProvider, "publish")
+      .mockImplementationOnce(async ({ saveUploadSession }) => {
+        await saveUploadSession!(url);
+        throw new errs.TransientError("try later", "pre_commit");
+      }).mockImplementationOnce(async ({ uploadSession }) => { used = uploadSession; return { providerHandle: "one-video" }; });
+    const original = db.query.channels.findFirst.bind(db.query.channels);
+    const read = held<void>();
+    let resume!: () => void;
+    const gate = new Promise<void>(r => { resume = r; });
+    const lookup = vi.spyOn(db.query.channels, "findFirst").mockImplementationOnce((...args) => {
+      const query = original(...args);
+      const execute = query.execute.bind(query);
+      query.execute = async () => { const row = await execute(); void read.call(); await gate; return row; };
+      return query;
+    });
+    try {
+      const late = processPublish({ postId }, helpers);
+      await read.entered;
+      await processPublish({ postId }, helpers);
+      expect(await status(postId)).toBe("scheduled");
+      resume();
+      await late;
+      expect(used).toBe(url);
+      expect(await db.query.deliveries.findFirst({ where: eq(schema.deliveries.id, postId) })).toMatchObject({ status: "sent", attempts: 2 });
+    } finally { resume(); lookup.mockRestore(); publish.mockRestore(); }
+  });
+});

@@ -238,6 +238,19 @@ describe("content cockpit", () => {
     expect(publishPost).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["publish", "This post changed while it was being published. Check it and publish it again."],
+    ["publish-batch", "Published 0 (1 skipped: This post changed while it was being published. Check it and publish it again.)"],
+  ])("says that the post changed during %s", async (action, message) => {
+    if (!TEST_DB) return;
+    const { contentId, postId } = await seedMapped();
+    const { ApiError } = await import("@/lib/api/response");
+    (publishPost as Mock).mockRejectedValueOnce(new ApiError("conflict", "This post changed while it was being published. Check it and publish it again.", 409));
+    const path = action === "publish" ? `/content/${contentId}/posts/${postId}/publish` : `/content/${contentId}/publish-batch`;
+    const res = await app.request(path, { method: "POST", headers: htmx, body: new URLSearchParams({ postIds: postId, mode: "now" }) });
+    expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"]).toEqual({ tone: "warn", msg: message });
+  });
+
   it("redirects to login without a session", async () => {
     if (!TEST_DB) return;
     expect((await app.request("/content")).status).toBe(302);
