@@ -162,6 +162,7 @@ test("an article Draft gets its URL in the post card and can then be scheduled",
     await card.getByLabel("Article URL").fill("ftp://example.com/article");
     await card.getByRole("button", { name: "Save", exact: true }).click();
     await expect(card.getByRole("alert")).toHaveText("Article URL must be an http(s) address without a username or password.");
+    await expect(card.getByLabel("Article URL")).toBeFocused();
     await card.getByLabel("Article URL").fill("https://example.com/article");
     await card.getByRole("button", { name: "Save", exact: true }).click();
     await expect(card.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
