@@ -6,7 +6,9 @@ import { assertDeliveryChannel, cancelPendingDelivery, rescheduleDelivery, valid
 import { assertFirstCommentFits } from "@/lib/deliveries/first-comment";
 import { requireFeature } from "@/lib/license/gate";
 import { assertImageCover, lockDeliveryMedia } from "@/lib/media/service";
-import { POST_OPTIONS, preparePublishRequest, postPublishOptions } from "./publish";
+import { POST_OPTIONS, TIKTOK_CONSENT_REQUIRED, preparePublishRequest, postPublishOptions } from "./publish";
+import { recordTikTokConsent } from "./tiktok-consent";
+import type { AuditActor } from "@/lib/audit";
 import { validate } from "@/lib/providers/validate";
 import { getProviderForPlatform } from "@/lib/providers";
 import type { PublishRequest } from "@/lib/providers/types";
@@ -286,7 +288,10 @@ async function lockPost(id: string, workspaceId: string, tx: DbTx): Promise<Post
   return locked.find((p) => p.id === id.toLowerCase()); // an id may arrive in capitals
 }
 
-async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx): Promise<PostRow | undefined> {
+/** Who is changing the post and whether the creator agreed to the new TikTok submission. */
+export interface PatchConsent { actor: AuditActor; tiktokConsent?: boolean }
+
+async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx, consent?: PatchConsent): Promise<PostRow | undefined> {
   const existing = await lockPost(id, workspaceId, tx);
   if (!existing) return undefined;
   await assertCollaboratorsLicensed(patch.instagramCollaborators);
@@ -309,11 +314,11 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     const publishedClips = !!_storyClipHandles?.length;
     const newFiles = postFiles(updated) !== postFiles(existing);
     if (publishedClips && newFiles) throw new ApiError("conflict", STORY_PUBLISHED, 409);
-    // Consent to a Direct Post covers its file and settings, and only publishing asks for it.
-    if (delivery.status === "failed" && updated.platform === "tiktok" && updated.tiktok_publish_mode === "direct"
-      && (newFiles || updated.ai_disclosure !== existing.ai_disclosure || JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing)))) {
-      throw new ApiError("conflict", TIKTOK_CONSENT, 409);
-    }
+    // Consent to a Direct Post covers its file and settings.
+    const reconfirm = updated.platform === "tiktok" && updated.tiktok_publish_mode === "direct"
+      && (newFiles || updated.ai_disclosure !== existing.ai_disclosure || JSON.stringify(postPublishOptions(updated)) !== JSON.stringify(postPublishOptions(existing)));
+    if (reconfirm && delivery.status === "failed") throw new ApiError("conflict", TIKTOK_CONSENT, 409);
+    if (reconfirm && !consent?.tiktokConsent) throw new ApiError("invalid_request", TIKTOK_CONSENT_REQUIRED, 422);
     const mediaChanged = !publishedClips && ["mediaUrl", "videoUrl", "mediaUrls"].some((key) => key in patch);
     let next = 0; // unchanged files keep their own handle, so each one is still checked as its own kind
     const deps = !mediaChanged && previous.media?.[0]
@@ -338,15 +343,19 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
     await lockDeliveryMedia(tx, workspaceId, payload.media.map(m => m.mediaId), payload.options.coverUrl);
     await tx.update(deliveries).set({ payload, format: payload.format, updated_at: editedAt(delivery) })
       .where(and(eq(deliveries.id, delivery.id), eq(deliveries.workspace_id, workspaceId)));
+    if (reconfirm) await recordTikTokConsent(workspaceId, consent!.actor, "post", existing.id, {
+      channelId: delivery.channel_id, postIds: [existing.id], mode: "schedule",
+      at: (patch.scheduledDate ? new Date(patch.scheduledDate) : delivery.scheduled_at).toISOString(), settings: postPublishOptions(updated),
+    }, payload, tx);
   }
   const [row] = await tx.update(posts).set({ ...values, updated_at: new Date() })
     .where(and(eq(posts.id, id), eq(posts.workspace_id, workspaceId))).returning();
   return row;
 }
 
-export async function patchPost(id: string, workspaceId: string, patch: Partial<PostWritable>): Promise<PostRow | undefined> {
+export async function patchPost(id: string, workspaceId: string, patch: Partial<PostWritable>, consent?: PatchConsent): Promise<PostRow | undefined> {
   await assertContentWorkspace(patch.contentId, workspaceId, db);
-  return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx));
+  return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx, consent));
 }
 
 /** Change what an unsent delivery will publish. A linked editorial post stays the source of its caption. */

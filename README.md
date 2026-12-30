@@ -608,7 +608,11 @@ Publishing and scheduling require explicit confirmation of this submission, with
 Music Usage Confirmation and, for branded content, Branded Content Policy. Scheduling shows the
 exact local date, time and timezone for automatic publication. Changes to the account, media,
 caption, settings or schedule clear confirmation. The app records the confirmed channel, settings
-and submission time in the workspace audit log. Processing may take a few minutes; delivery status
+and submission time in the workspace audit log. A Content card with a Direct Post asks for the
+same confirmation before **Publish now** or **Schedule**, also in a batch; a confirmation stops
+counting when the post or its channel changes. Through the API, send `tiktokConsent: true` when
+publishing, and with `PATCH /api/v1/posts/{id}` when you change the files, settings, AI label or
+publish mode of a scheduled or held Direct Post. Processing may take a few minutes; delivery status
 is available in the content cockpit and Queue. After TikTok accepts the upload, the delivery stays
 `processing` while PostStack polls until TikTok reports publication or a final failure (including
 inbox submissions awaiting completion in TikTok). A failed status read retries without uploading again.

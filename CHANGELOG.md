@@ -9,6 +9,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Publishing or scheduling a TikTok Direct Post from a Content card now asks for your confirmation: the card shows who can view it, the commercial content disclosure and TikTok's policies, with an unticked box to confirm. <!-- docs: README.md -->
+- API and MCP integrations: `PATCH /api/v1/posts/{id}` now returns 422 and changes nothing when it alters the files, settings, AI label or publish mode (inbox to direct) of a scheduled or held TikTok Direct Post without `tiktokConsent: true`. Changing only the text, time or notes needs no consent. <!-- docs: src/lib/api/openapi.ts README.md -->
+
 ### Fixed
 
 - Queue: when a post starts publishing before you save its new text, the text you typed is shown in the panel so you can copy it. <!-- docs: none, corrects an error state that no document describes -->
