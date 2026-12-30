@@ -22,6 +22,8 @@ export interface MatchContext {
   eventType: EventType;
   /** Post/media ID for comment events (used for post_id scoping) */
   postId?: string;
+  /** A second id of the same post (see IncomingCommentJob). */
+  postAlias?: string;
   /** Quick reply payload (button tap within conversation) */
   quickReplyPayload?: string;
   /** Postback payload (button tap from persistent menu or template) */
@@ -64,7 +66,7 @@ export function matchRule(
 
     case "comment_keyword":
       if (ctx.eventType !== "comment") return false;
-      return matchCommentKeyword(normalized, trigger_config, ctx.postId);
+      return matchCommentKeyword(normalized, trigger_config, ctx.postId, ctx.postAlias);
 
     // welcome / default are catch-all rules for inbound MESSAGES. An emoji reaction arrives as
     // eventType:"message" + isReaction:true, so without the guard a reaction would trigger a DM
@@ -120,14 +122,15 @@ export function matchRule(
 function matchCommentKeyword(
   text: string,
   config: Record<string, unknown>,
-  postId?: string
+  postId?: string,
+  postAlias?: string
 ): boolean {
   const rulePostId = config.post_id as string | undefined;
   const keywords = config.keywords as KeywordConfig[] | undefined;
   const hasKeywords = keywords && keywords.length > 0;
 
   // If rule is scoped to a specific post, check post_id first
-  if (rulePostId && rulePostId !== postId) {
+  if (rulePostId && rulePostId !== postId && rulePostId !== postAlias) {
     return false;
   }
 

@@ -61,6 +61,12 @@ export function channelCapabilities(ctx: ChannelCapabilityCtx): Capability[] {
     for (const c of getInboundProvider(ctx.platform as Platform).inboundCapabilities()) caps.add(c);
   }
 
+  // Only TikTok through Zernio brings comments; a channel connected with TikTok itself publishes only.
+  if (ctx.platform === "tiktok" && viaZernio(ctx.metadata)) {
+    caps.add("comment_reply");
+    caps.add("receive_webhooks");
+  }
+
   return [...caps];
 }
 
@@ -73,6 +79,8 @@ export function can(ctx: ChannelCapabilityCtx, capability: Capability): boolean 
 export function isKnownPlatform(platform: string): boolean {
   return isPublishablePlatform(platform) || inboundPlatforms().has(platform) || providerIdForPlatform(platform) !== platform;
 }
+
+export const viaZernio = (metadata: unknown): boolean => (metadata as { via?: string } | null | undefined)?.via === "zernio";
 
 /** The scopes recorded for a channel; undefined = never read. */
 export function grantedScopes(metadata: unknown): string[] | undefined {

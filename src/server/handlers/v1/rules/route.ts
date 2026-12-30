@@ -1,4 +1,5 @@
 import { and, eq, asc, desc, count, getTableColumns } from "drizzle-orm";
+import { TIKTOK_COMMENT_TOO_LONG, TIKTOK_PUBLIC_ONLY, repliesPublicly, tiktokRuleReplyTooLong } from "@/lib/platforms/tiktok";
 import { authenticateWithScope } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { autoReplyRules, channels, sequences } from "@/db/schema";
@@ -212,6 +213,27 @@ export async function invalidSequenceResponse(
   return null;
 }
 
+/** A comment rule on a TikTok channel must reply publicly and fit TikTok's limit; rules for all channels are left to the match and the send. */
+export async function invalidTikTokReply(
+  workspaceId: string,
+  channelId: string | null | undefined,
+  triggerType: string,
+  responseType: string,
+  responseConfig: Record<string, unknown>,
+): Promise<Response | null> {
+  if (!channelId || triggerType !== "comment_keyword") return null;
+  const isPublic = repliesPublicly(responseType, responseConfig);
+  if (isPublic && !tiktokRuleReplyTooLong(responseConfig)) return null;
+  const channel = await db.query.channels.findFirst({
+    where: and(eq(channels.id, channelId), eq(channels.workspace_id, workspaceId)),
+    columns: { platform: true },
+  });
+  if (channel?.platform !== "tiktok") return null;
+  return ApiErrors.validationError([isPublic
+    ? { path: "response_config.comment_reply_text", message: TIKTOK_COMMENT_TOO_LONG }
+    : { path: "response_config.reply_mode", message: TIKTOK_PUBLIC_ONLY }]);
+}
+
 // GET /api/v1/rules
 export async function GET(request: Request) {
   const auth = await authenticateWithScope(request, "rules:read");
@@ -278,6 +300,8 @@ export async function POST(request: Request) {
   }
 
   // SEQTRIGGER1: a sequence-response rule must target an active sequence in this workspace.
+  const badReply = await invalidTikTokReply(auth.workspaceId, parsed.data.channel_id, parsed.data.trigger_type, parsed.data.response_type, parsed.data.response_config);
+  if (badReply) return badReply;
   const badSequence = await invalidSequenceResponse(auth.workspaceId, parsed.data.response_type, parsed.data.response_config);
   if (badSequence) return badSequence;
 

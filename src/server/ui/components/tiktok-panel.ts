@@ -3,8 +3,11 @@ import { assetUrl } from "../assets";
 
 // The wording TikTok requires, shared with the Content card.
 export const TIKTOK_CONFIRM_LABEL = "I confirm this TikTok submission with these settings.";
-export const TIKTOK_AGREEMENT = html`By submitting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.`;
-export const TIKTOK_BRANDED_AGREEMENT = html`You also agree to the <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>.`;
+const music = html`<a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>`;
+const policy = html`<a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>`;
+export const TIKTOK_AGREEMENT = html`By posting, you agree to TikTok's ${music}.`;
+export const TIKTOK_BRANDED_AGREEMENT = html`By posting, you agree to TikTok's ${policy} and ${music}.`;
+export const TIKTOK_PROCESSING = "Processing may take a few minutes before your post appears on your profile.";
 
 export function tiktokPanelScript() {
   return html`<script src="${assetUrl("tiktok-panel.js")}"></script>`;
@@ -31,6 +34,7 @@ export function tiktokPanel() {
             <option :value="opt.value" :disabled="opt.disabled" :title="opt.note" x-text="opt.label"></option>
           </template>
         </select></label>
+        <p x-show="tt.isBranded">Branded content visibility cannot be set to private.</p>
         <fieldset style="border:0;padding:0"><legend>Interactions</legend>
           ${([ ["Comment", "comment"], ["Duet", "duet"], ["Stitch", "stitch"] ] as const).map(([label, kind]) => html`
             <label class="compose-toggle" :title="tt.interactionNote('${kind}')"${kind === "comment" ? "" : html` x-show="!tt.photo"`}>
@@ -42,30 +46,29 @@ export function tiktokPanel() {
         <label class="compose-toggle"><input type="checkbox" x-model="tt.disclosure" /><span>Commercial Content Disclosure</span></label>
         <div x-show="tt.disclosure">
           <label class="compose-toggle"><input type="checkbox" x-model="tt.brandYourBrand" /><span>Your brand</span></label>
-          <label class="compose-toggle" title="Branded content visibility cannot be set to private">
+          <label class="compose-toggle" title="Branded content visibility cannot be set to private.">
             <input type="checkbox" x-model="tt.brandedContent" :disabled="tt.brandedContentDisabled" @change="tt.onBrandedContentChange()" /><span>Branded content</span>
           </label>
-          <p x-show="tt.brandedContentDisabled">Branded content visibility cannot be set to private</p>
-          <p x-show="!tt.brandYourBrand &amp;&amp; !tt.brandedContent" role="status">Select at least one disclosure option.</p>
+          <p x-show="tt.brandedContentDisabled">Branded content visibility cannot be set to private.</p>
+          <p x-show="tt.disclosureHint" x-text="tt.disclosureHint" role="status"></p>
           <p x-show="tt.disclosureLabel" x-text="tt.disclosureLabel" aria-live="polite"></p>
         </div>
-        <p class="card-hint">Until this app passes TikTok review, Direct Posts can only be private. Your visibility choice is never changed automatically.</p>
+        <p class="card-hint" x-show="!(tt.info &amp;&amp; tt.info.via_zernio)">Until this app passes TikTok review, Direct Posts can only be private. Your visibility choice is never changed automatically.</p>
         <p x-show="!tt.photo &amp;&amp; tt.info &amp;&amp; tt.info.max_video_post_duration_sec" x-text="'Maximum video length: ' + (tt.info ? Math.min(600, tt.info.max_video_post_duration_sec) : '') + ' seconds'"></p>
         <p class="notice notice-warn" role="alert" x-show="tt.durationExceeded">This video exceeds the creator's maximum video length. Choose a shorter video.</p>
       </div>
       <img x-show="tt.photo &amp;&amp; mediaUrl" :src="tt.photo ? mediaUrl : ''" alt="TikTok photo cover preview" style="width:100%;max-height:360px;object-fit:contain" />
-      <p class="card-hint" x-show="tt.photo">TikTok photos are pulled from your media URL, so it must be in the verified domain or URL prefix. The first photo is the cover.</p>
+      <p class="card-hint" x-show="tt.photo &amp;&amp; !(tt.info &amp;&amp; tt.info.via_zernio)">TikTok photos are pulled from your media URL, so it must be in the verified domain or URL prefix. The first photo is the cover.</p>
       <p class="notice notice-warn" role="status" x-show="tt.document">TikTok does not take documents. Choose a video or photos.</p>
       <video x-show="mediaUrl &amp;&amp; !tt.photo &amp;&amp; !tt.document" :src="isOn('tiktok') &amp;&amp; !tt.photo &amp;&amp; !tt.document ? mediaUrl : ''" :poster="coverUrl" controls preload="metadata" aria-label="TikTok video preview"
         style="width:100%;max-height:360px" @loadedmetadata="tt.videoDurationSec = $el.duration" @emptied="tt.videoDurationSec = 0"></video>
       <label class="fld"><span>TikTok caption</span><textarea rows="3" aria-label="TikTok caption" x-model="sel.tiktok.override" :placeholder="captionFor('tiktok')"  :maxlength="tt.photo ? 4000 : 2200"></textarea></label>
       <p class="card-hint" x-show="!sel.tiktok.override.trim() &amp;&amp; captionFor('tiktok')" x-text="'Inherited caption: ' + captionFor('tiktok')"></p>
-      <p>Processing may take a few minutes. Check the post's delivery status after submission.</p>
+      <p>${TIKTOK_PROCESSING}</p>
       <div x-show="publishMode !== 'draft'">
         <p x-show="publishMode === 'schedule'" x-text="tiktokScheduleText()" role="status"></p>
-        <p>${TIKTOK_AGREEMENT}
-          <span x-show="tt.mode === 'direct' &amp;&amp; tt.disclosure &amp;&amp; tt.brandedContent">${TIKTOK_BRANDED_AGREEMENT}</span>
-        </p>
+        <p x-show="!tt.isBranded">${TIKTOK_AGREEMENT}</p>
+        <p x-show="tt.isBranded">${TIKTOK_BRANDED_AGREEMENT}</p>
         <label class="compose-toggle"><input type="checkbox" :checked="tt.consent" @change="tt.confirm(tiktokConsentKey(), $el.checked)" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
       </div>
     </div>

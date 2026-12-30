@@ -17,6 +17,10 @@ export async function renderPublicPage(page: PublicPage) {
   const origin = publicSiteOrigin();
   const config = await publicSiteConfig();
   const home = page.path === "/";
+  const heading = home && !isWhiteLabel() ? `${brand.name}: publishing workspace for creators` : page.title;
+  const title = home && !isWhiteLabel() ? heading : `${page.title} · ${brand.name}`;
+  const developer = !isWhiteLabel() && (home || page.path === "/about")
+    ? html`<p>${brand.name} is developed by <a href="https://techskills.academy">TechSkills Academy</a>.</p>` : "";
   const document = !["/", "/features", "/how-it-works"].includes(page.path);
   const description = locale.description(page.title, brand.name);
   const nav = (pages: readonly PublicPage[]) => pages.map(p => html`<a href="${p.path}" aria-current="${p.path === page.path ? "page" : "false"}">${p.label}</a>`);
@@ -25,9 +29,9 @@ export async function renderPublicPage(page: PublicPage) {
   const structured = { "@context": "https://schema.org", "@type": "WebApplication", name: brand.name, url: origin, applicationCategory: "BusinessApplication", operatingSystem: "Web", description };
   return html`<!doctype html><html lang="${locale.lang}" data-theme="${isWhiteLabel() ? brand.theme : "auto"}"><head>
     <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>${page.title} · ${brand.name}</title><meta name="description" content="${description}" />
+    <title>${title}</title><meta name="description" content="${description}" />
     <link rel="canonical" href="${origin}${page.path}" /><link rel="alternate" hreflang="en" href="${origin}${page.path}" />
-    <meta property="og:title" content="${page.title} · ${brand.name}" /><meta property="og:description" content="${description}" /><meta property="og:type" content="website" /><meta property="og:url" content="${origin}${page.path}" /><meta property="og:locale" content="en_GB" />
+    <meta property="og:title" content="${title}" /><meta property="og:description" content="${description}" /><meta property="og:type" content="website" /><meta property="og:url" content="${origin}${page.path}" /><meta property="og:locale" content="en_GB" />
     <meta property="og:image" content="${origin}/public-site-${page.path.slice(1) || "home"}.png" /><meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" /><meta property="og:image:type" content="image/png" /><meta property="og:image:alt" content="${page.title}" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href="/static/public-site/geologica-var.woff2" as="font" type="font/woff2" crossorigin />
@@ -42,8 +46,8 @@ export async function renderPublicPage(page: PublicPage) {
       <details class="site-menu"><summary>${locale.menu}</summary><nav aria-label="${locale.menu}">${nav(PUBLIC_PAGES)}</nav></details>
       <a class="app-link" href="/login">${locale.app}</a></div></header>
     <main id="main" class="shell ${document ? "document" : ""}">
-      ${home ? html`<div class="hero"><div><p class="eyebrow">${locale.overview}</p><h1>${page.title}</h1><p class="lead">${locale.heroLead(brand.name)}</p><a class="app-link" href="/login">${locale.app}</a></div>${workflowIllustration()}</div>` : html`<div class="page-heading"><p class="eyebrow">${brand.name} / ${page.label}</p><h1>${page.title}</h1></div>`}
-      <div class="page-content">${publicContent(page, config)}</div>
+      ${home ? html`<div class="hero"><div><p class="eyebrow">${locale.overview}</p><h1>${heading}</h1><p class="lead">${locale.heroLead(brand.name)}</p><a class="app-link" href="/login">${locale.app}</a></div>${workflowIllustration()}</div>` : html`<div class="page-heading"><p class="eyebrow">${brand.name} / ${page.label}</p><h1>${heading}</h1></div>`}
+      <div class="page-content">${developer}${publicContent(page, config)}</div>
       ${document ? html`<aside class="related"><strong>${locale.related}</strong>${nav(PUBLIC_PAGES.filter(p => ["/contact", "/privacy", "/terms", "/data-deletion"].includes(p.path) && p.path !== page.path))}</aside>` : ""}
     </main>
     ${home ? html`<section class="finale" aria-labelledby="next-title"><div class="shell"><h2 id="next-title">${locale.next}</h2><div><p>${locale.nextText}</p><a class="app-link" href="/login">${locale.app}</a></div></div></section>` : ""}

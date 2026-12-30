@@ -23,6 +23,8 @@ vi.mock("@/lib/channels/subscribe", () => ({
   subscribeChannelWebhooks: (...a: unknown[]) => mockSubscribe(...a),
 }));
 
+vi.mock("@/lib/channels/zernio-webhook", () => ({ subscribeZernio: vi.fn() }));
+
 const mockAudit = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/lib/audit", () => ({
   recordAudit: (...a: unknown[]) => mockAudit(...a),

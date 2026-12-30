@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 const video = readFileSync("e2e/fixtures/tiktok-preview.mp4");
 const liPages = JSON.parse(readFileSync("tests/fixtures/provider-docs/linkedin-pages.json", "utf8"));
 const ttDocs = JSON.parse(readFileSync("tests/fixtures/provider-docs/tiktok.json", "utf8"));
+const zernio = JSON.parse(readFileSync("tests/fixtures/provider-docs/zernio.json", "utf8"));
 const bunTestModule = "bun:test";
 const { mock } = await import(bunTestModule);
 const mediaHttp = await import("../../src/lib/media/ssrf");
@@ -36,6 +37,14 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       comment_disabled: true, duet_disabled: false, stitch_disabled: true, max_video_post_duration_sec: 60,
     }, error: { code: "ok" } });
   }
+  if (url.origin === "https://api.zernio.com") {
+    if (new Headers(init?.headers).get("authorization") !== "Bearer e2e-zernio-key") return Response.json(zernio.badKey, { status: 401 });
+    if (url.pathname === "/v2/accounts") return Response.json({ data: [{ ...zernio.account, displayName: "Zernio Creator" }], pagination: { nextCursor: null, hasMore: false } });
+    if (url.pathname.endsWith("/publishing-limits")) return Response.json(zernio.limits);
+    if (url.pathname === "/v2/webhooks") return init?.method === "POST" ? Response.json({ ...zernio.webhook, secret: "whsec_ZTJlLXplcm5pby1zZWNyZXQ=" }, { status: 201 })
+      : Response.json({ data: [], pagination: { nextCursor: null, hasMore: false } });
+    if (url.pathname.endsWith("/replies")) return Response.json(zernio.commentReply, { status: 201 });
+  }
   if (url.href === "https://www.linkedin.com/oauth/v2/accessToken") return Response.json({ access_token: "e2e-linkedin-token", expires_in: 5184000 });
   if (url.href === "https://api.linkedin.com/v2/userinfo") return Response.json({ sub: "e2e-li-member", name: "E2E LinkedIn Member" });
   if (url.hostname === "api.linkedin.com" && url.pathname === "/rest/organizationAcls") return Response.json(liPages.organizationAcls.body);
@@ -49,7 +58,19 @@ const { run } = await import("graphile-worker");
 let mediaRunner: ReturnType<typeof run> | undefined;
 const queue = await import("../../src/lib/queue/client");
 const addJobTx = queue.addJobTx;
+const addJob = queue.addJob;
+let commentRunner: ReturnType<typeof run> | undefined;
 mock.module("../../src/lib/queue/client", () => ({ ...queue,
+  addJob: async (...args: Parameters<typeof addJob>) => {
+    if (args[0] === "incoming-comment") {
+      commentRunner ??= run({ connectionString: process.env.DATABASE_URL, concurrency: 1, taskList: {
+        "incoming-comment": (p, h) => processIncomingComment(p as Parameters<typeof processIncomingComment>[0], h),
+        "outgoing-comment": (p, h) => processOutgoingComment(p as Parameters<typeof processOutgoingComment>[0], h),
+      } });
+      await commentRunner;
+    }
+    return addJob(...args);
+  },
   addJobTx: async (...args: Parameters<typeof addJobTx>) => {
     if (args[1] === "media-ingest") {
       mediaRunner ??= run({ connectionString: process.env.DATABASE_URL, concurrency: 1,
@@ -61,4 +82,6 @@ mock.module("../../src/lib/queue/client", () => ({ ...queue,
   },
 }));
 const { processMediaIngest } = await import("../../src/lib/media/async-ingest");
+const { processIncomingComment } = await import("../../src/lib/workers/incoming-comment-worker");
+const { processOutgoingComment } = await import("../../src/lib/workers/outgoing-comment-worker");
 await import("../../src/server/index");

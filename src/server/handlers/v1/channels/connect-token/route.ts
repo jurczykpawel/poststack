@@ -8,6 +8,9 @@ import { recordAudit, actorFromAuth, AuditAction } from "@/lib/audit";
 import { created, ApiErrors } from "@/lib/api/response";
 import { z } from "zod";
 import { connectTikTokToken } from "@/lib/providers/tiktok";
+import { subscribeZernio } from "@/lib/channels/zernio-webhook";
+import { connectZernio } from "@/lib/providers/zernio";
+import { ProviderError } from "@/lib/providers/errors";
 import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
@@ -25,13 +28,16 @@ const schema = z.discriminatedUnion("platform", [z.object({
   client_secret: z.string().trim().min(1).max(4096),
 }), z.object({ platform: z.literal("gmail") }).passthrough()]);
 
+const zernioSchema = z.object({ platform: z.literal("tiktok"), zernio_api_key: z.string().trim().min(1).max(512) });
+
 // POST /api/v1/channels/connect-token — connect with a pasted Meta or TikTok token.
 export async function POST(request: Request) {
   const auth = await authenticateWithScope(request, "channels:write");
   if (!auth) return ApiErrors.unauthorized();
 
   const body = await readJsonBody(request, {});
-  const parsed = schema.safeParse(body);
+  const zernio = !!body && typeof body === "object" && "zernio_api_key" in body;
+  const parsed = (zernio ? zernioSchema : schema).safeParse(body);
   if (!parsed.success) {
     return ApiErrors.validationError(parsed.error);
   }
@@ -45,7 +51,8 @@ export async function POST(request: Request) {
 
   let accounts;
   try {
-    if (parsed.data.platform === "tiktok") accounts = await connectTikTokToken(parsed.data);
+    if ("zernio_api_key" in parsed.data) accounts = await connectZernio(parsed.data.zernio_api_key);
+    else if (parsed.data.platform === "tiktok") accounts = await connectTikTokToken(parsed.data);
     else if (parsed.data.platform === "discord") accounts = await connectDiscord(parsed.data.token);
     else {
       const provider = getProvider(parsed.data.platform);
@@ -55,6 +62,8 @@ export async function POST(request: Request) {
   } catch (err) {
     // A MetaTokenError carries a specific, user-facing reason (foreign app / invalid / expired /
     // missing scope) — surface it. Anything else stays a generic message.
+    // Zernio errors are written for the user and never carry the key.
+    if (zernio && err instanceof ProviderError) return ApiErrors.badRequest(err.message);
     if (err instanceof MetaTokenError) return ApiErrors.badRequest(err.message);
     return ApiErrors.badRequest("Token validation failed — check the token and its permissions");
   }
@@ -66,6 +75,7 @@ export async function POST(request: Request) {
   await upsertChannels(auth.workspaceId, parsed.data.platform, accounts, {
     connectionMode: "manual_token",
   });
+  if ("zernio_api_key" in parsed.data) await subscribeZernio(auth.workspaceId, parsed.data.zernio_api_key, accounts);
   // Auto-subscribe to inbound webhook events, same path as the OAuth callbacks + the managed-connection
   // mint, so a pasted-token channel both publishes AND receives on one row (best-effort; flags any
   // that fail rather than failing the connect).

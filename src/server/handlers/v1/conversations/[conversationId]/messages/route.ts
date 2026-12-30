@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { messagingWindowState } from "@/lib/platforms/messaging-window";
 import { proGate } from "@/lib/api/pro-gate";
 import { addJobTx } from "@/lib/queue/client";
+import { TIKTOK_COMMENT_MAX, TIKTOK_COMMENT_TOO_LONG } from "@/lib/platforms/tiktok";
 import { can } from "@/lib/channels/capabilities";
 import { z } from "zod";
 import { emailMeta } from "@/lib/conversations/email-meta";
@@ -96,7 +97,7 @@ export async function POST(
   const conversation = await db.query.conversations.findFirst({
     where: and(eq(conversations.id, conversationId), eq(conversations.workspace_id, auth.workspaceId)),
     columns: { id: true, channel_id: true, contact_id: true, platform: true, thread_type: true, last_inbound_at: true, last_message_at: true },
-    with: { channel: { columns: { deleted_at: true } } },
+    with: { channel: { columns: { deleted_at: true, metadata: true } } },
   });
   if (!conversation) return ApiErrors.notFound();
 
@@ -120,7 +121,7 @@ export async function POST(
   }
 
   const publicReply = conversation.thread_type === "comment";
-  if (!can({ platform: conversation.platform }, publicReply ? "comment_reply" : "dm")) {
+  if (!can({ platform: conversation.platform, metadata: conversation.channel.metadata }, publicReply ? "comment_reply" : "dm")) {
     return removed ?? err("reply_unavailable", "This channel does not support this type of reply.", 422);
   }
   const parent = publicReply ? await db.query.commentLogs.findFirst({
@@ -129,6 +130,10 @@ export async function POST(
     columns: { platform_comment_id: true },
   }) : undefined;
   if (publicReply && !parent) return removed ?? err("reply_unavailable", "The original comment is unavailable — reply on the platform.", 422);
+
+  if (publicReply && conversation.platform === "tiktok" && parsed.data.text.length > TIKTOK_COMMENT_MAX) {
+    return removed ?? err("reply_too_long", TIKTOK_COMMENT_TOO_LONG, 422);
+  }
 
   const contactChannel = await db.query.contactChannels.findFirst({
     where: and(

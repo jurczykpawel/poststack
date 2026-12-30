@@ -128,3 +128,92 @@ it("validates Discord URLs locally and reconnects one PRO webhook", async () => 
   expect(updated[0]).toMatchObject({ id: rows[0].id, platform_id: "5", status: "active" });
   expect(crypto.decryptTokens(updated[0].token_encrypted).access_token).toBe(replacement.split("/webhooks/")[1]);
 });
+
+import zernio from "../../../../../../tests/fixtures/provider-docs/zernio.json";
+
+const ZKEY = "zk_secret_workspace_key";
+const zernioInput = { platform: "tiktok", zernio_api_key: ZKEY };
+const zernioServer = (account: object = zernio.account) => http.mockImplementation(async (url: string) => {
+  if (url.includes("/publishing-limits")) return Response.json(zernio.limits);
+  if (url.includes("/accounts?")) return Response.json(url.includes("cursor=") ? zernio.accountsPage2 : zernio.accountsPage1);
+  if (url.includes("/accounts/")) return Response.json(account);
+  throw new Error(`Unexpected HTTP request: ${url}`);
+});
+const zernioRows = () => db.query.channels.findMany({ where: eq(s.channels.workspace_id, WS), orderBy: s.channels.platform_id });
+
+it("connects each Zernio TikTok account as a channel, keeps the key encrypted and refreshes on a second paste", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  zernioServer();
+  const res = await connect(zernioInput);
+  expect(res.status).toBe(201); expect(await res.json()).toEqual({ data: { connected: 2 }, error: null });
+  const rows = await zernioRows();
+  expect(rows.map(r => [r.platform, r.platform_id, r.connection_mode])).toEqual([["tiktok", zernio.account.id, "manual_token"], ["tiktok", "66b2e19d8c3f5a7e9d0b1c02", "manual_token"]]);
+  expect(rows[0]!.metadata).toMatchObject({ via: "zernio", zernioProfileId: zernio.account.profileId, tiktokUserId: zernio.account.platformUserId });
+  expect(crypto.decryptTokens(rows[0]!.token_encrypted)).toMatchObject({ access_token: ZKEY, zernio_account_id: zernio.account.id });
+  expect(JSON.stringify(rows)).not.toContain(ZKEY);
+  expect((await connect(zernioInput)).status).toBe(201);
+  expect((await zernioRows()).map(r => r.id)).toEqual(rows.map(r => r.id));
+  const listed = await (await app.request("/api/v1/channels", { headers: { authorization: `Bearer ${KEY}` } })).text();
+  const audits = await db.query.auditLogs.findMany({ where: eq(s.auditLogs.workspace_id, WS) });
+  expect(JSON.stringify([listed, audits, log.mock.calls, logInfo.mock.calls])).not.toContain(ZKEY);
+  const creator = await app.request(`/api/v1/channels/${rows[0]!.id}/tiktok/creator-info`, { headers: { authorization: `Bearer ${KEY}` } });
+  const info = await creator.text();
+  expect(info).toContain("PUBLIC_TO_EVERYONE"); expect(info).not.toContain(ZKEY);
+});
+it("refuses a Zernio key on the free plan like a pasted token", async () => {
+  zernioServer();
+  hasFeature.mockImplementation(async feature => feature === "api_access");
+  expect((await connect(zernioInput)).status).toBe(402);
+  expect(await zernioRows()).toEqual([]);
+});
+it("explains a rejected key and never echoes it", async () => {
+  http.mockImplementation(async () => Response.json(zernio.badKey, { status: 401 }));
+  const res = await connect(zernioInput);
+  const body = await res.text();
+  expect(res.status).toBe(400); expect(body).toContain("API key"); expect(body).not.toContain(ZKEY);
+  expect((await connect({ platform: "tiktok", zernio_api_key: "" })).status).toBe(422);
+});
+it("does not change another workspace's channel for the same key", async () => {
+  zernioServer();
+  expect((await connect(zernioInput)).status).toBe(201);
+  const before = await zernioRows();
+  const other = randomUUID(), otherKey = `sk_live_zernio_other_${other}`;
+  await db.insert(s.workspaces).values({ id: other, name: "Other", slug: other });
+  await db.insert(s.apiKeys).values({ workspace_id: other, name: "other", key_hash: createHash("sha256").update(otherKey).digest("hex"), key_prefix: otherKey.slice(0, 12), scopes: ["channels:write"] });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await connect(zernioInput, otherKey)).status).toBeGreaterThanOrEqual(400);
+  expect(await zernioRows()).toEqual(before);
+  expect(await db.query.channels.findMany({ where: eq(s.channels.workspace_id, other) })).toEqual([]);
+  expect(JSON.stringify(log.mock.calls)).not.toContain(ZKEY);
+  await db.delete(s.workspaces).where(eq(s.workspaces.id, other));
+});
+it("marks a Zernio channel for reconnection from its account state, and recovers it", async () => {
+  zernioServer();
+  await connect(zernioInput);
+  const [channel] = await zernioRows();
+  const { runHealthCheck } = await import("@/lib/channels/service");
+  zernioServer({ ...zernio.account, needsReconnection: true });
+  expect(await runHealthCheck(WS, channel!.id)).toBe("needs_reauth");
+  expect((await zernioRows())[0]!.needs_reauth_reason).toContain("Reconnect TikTok in Zernio");
+  http.mockImplementation(async () => Response.json({}, { status: 502 }));
+  expect(await runHealthCheck(WS, channel!.id)).toBe("needs_reauth");
+  zernioServer();
+  expect(await runHealthCheck(WS, channel!.id)).toBe("active");
+  http.mockImplementation(async () => Response.json(zernio.badKey, { status: 401 }));
+  const { sweepChannelHealth } = await import("@/lib/channels/health-sweep");
+  await sweepChannelHealth();
+  expect((await zernioRows())[0]).toMatchObject({ status: "needs_reauth", needs_reauth_reason: expect.stringMatching(/new.*key/i) });
+});
+it("passes the token refresh scan without any TikTok call", async () => {
+  zernioServer();
+  await connect(zernioInput);
+  const [channel] = await zernioRows();
+  http.mockClear();
+  const { scanExpiringTokens } = await import("@/lib/workers/token-refresh-scan");
+  await scanExpiringTokens();
+  const { processTokenRefresh } = await import("@/lib/workers/token-refresh-worker");
+  await processTokenRefresh({ channelId: channel!.id }, helpers);
+  expect(http).not.toHaveBeenCalled();
+  expect((await zernioRows())[0]).toMatchObject({ status: "active", token_encrypted: expect.any(String) });
+  expect(crypto.decryptTokens((await zernioRows())[0]!.token_encrypted)).toMatchObject({ access_token: ZKEY, zernio_account_id: zernio.account.id });
+});

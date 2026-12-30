@@ -14,6 +14,19 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe("instance public pages", () => {
+  it.each(["/", "/about"])("identifies the developer only on standard %s", async path => {
+    const render = async () => (await landingRoutes.request(path)).text();
+    const standard = await render();
+    expect(standard).toContain('PostStack is developed by <a href="https://techskills.academy">TechSkills Academy</a>.');
+    const custom = await withBrand({ ...DEFAULT_BRAND, name: "Orchard", footer: "Orchard workspace" }, render);
+    expect(custom).not.toContain("TechSkills Academy");
+    if (path === "/") {
+      for (const tag of ["title", "h1"]) expect(standard).toContain(`<${tag}>PostStack: publishing workspace for creators</${tag}>`);
+      expect(custom).toContain("<title>Your publishing workspace · Orchard</title>");
+      expect(custom).toContain("<h1>Your publishing workspace</h1>");
+    }
+  });
+
   it("presents a product illustration and instance access guidance without a tall bare capture", async () => {
     const home = await (await landingRoutes.request("/")).text();
     expect(home.match(/src="\/favicon.svg" alt="PostStack"/g)).toHaveLength(2);

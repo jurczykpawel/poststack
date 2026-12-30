@@ -11,7 +11,7 @@ beforeAll(() => {
 describe("provider registry", () => {
   it("registers the built-in providers synchronously on import (no deferred race)", async () => {
     const { getSupportedPlatforms } = await import("./registry");
-    expect(getSupportedPlatforms().sort()).toEqual(["facebook", "gmail", "instagram", "telegram", "youtube"]);
+    expect(getSupportedPlatforms().sort()).toEqual(["facebook", "gmail", "instagram", "telegram", "tiktok", "youtube"]);
   });
 
   it("getProvider returns the right provider instance for each platform", async () => {
@@ -24,6 +24,6 @@ describe("provider registry", () => {
 
   it("throws for an unregistered platform", async () => {
     const { getProvider } = await import("./registry");
-    expect(() => getProvider("tiktok" as never)).toThrow(/No provider registered/);
+    expect(() => getProvider("linkedin" as never)).toThrow(/No provider registered/);
   });
 });

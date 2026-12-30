@@ -16,6 +16,7 @@ export function toTokenSet(td: TokenData): TokenSet {
     // IGFU1: carry the IG-Login token so the publish path can route to graph.instagram.com when the
     // channel has no Facebook page token (single-login publish). Mirrors instagram.ts messagingTransport.
     messagingToken: typeof td.messaging_token === "string" ? td.messaging_token : undefined,
+    ...(typeof td.zernio_account_id === "string" ? { zernioAccountId: td.zernio_account_id } : {}),
   };
 }
 
@@ -26,6 +27,7 @@ export function fromTokenSet(ts: TokenSet): TokenData {
     ...(ts.issuerClientKey !== undefined ? { issuerClientKey: ts.issuerClientKey } : {}),
     ...(ts.issuerClientSecret !== undefined ? { issuerClientSecret: ts.issuerClientSecret } : {}),
     expires_at: ts.expiresAt ? Math.floor(Date.parse(ts.expiresAt) / 1000) : undefined,
+    ...(ts.zernioAccountId !== undefined ? { zernio_account_id: ts.zernioAccountId } : {}),
     // Defense in depth: carry the IG-Login messaging token if the TokenSet has one. NOTE: this alone
     // can't preserve a channel's blob across a refresh — fromTokenSet has no slot for page_id /
     // user_access_token / messaging_token_expires_at — so the token-keeper must merge over the

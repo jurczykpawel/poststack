@@ -23,6 +23,8 @@ export interface TokenSet {
    * the Meta provider routes publishing to graph.instagram.com with this token — single-login publish.
    */
   messagingToken?: string;
+  /** Set = the access token is a Zernio API key and this is the TikTok account inside Zernio. */
+  zernioAccountId?: string;
 }
 
 export type MediaIngestion = "pull_url" | "resumable_upload" | "chunked_upload";
@@ -106,6 +108,8 @@ export interface PublishHandle {
   processing?: boolean;
   url?: string;
   providerHandle: string;
+  /** For `publishStatus`: when the current attempt began (ms). */
+  sentAt?: number;
 }
 
 export type PublishState = "accepted" | "published" | "failed";
@@ -138,6 +142,10 @@ export interface Provider {
     mediaUrls: string[];
     /** Workspace media registry kinds, in mediaUrls order. */
     mediaKinds?: string[];
+    /** Stable for one delivery until the client retries a confirmed failure; for idempotent APIs. */
+    publishKey?: string;
+    /** For idempotent APIs: call right before the request that creates the post; it throws when that is no longer safe. */
+    beforeSend?: () => void;
     uploadSession?: string;
     saveUploadSession?: (url: string) => Promise<void>;
     /** Duration from the workspace-scoped media registry, in mediaUrls order. */
@@ -168,6 +176,10 @@ export interface Provider {
   /** Optional: the scopes the token was granted; undefined = could not be read. */
   inspectScopes?(tokens: TokenSet): Promise<string[] | undefined>;
   publishStatus?(tokens: TokenSet, handle: PublishHandle, saveHandle?: (handle: string) => Promise<void>): Promise<PublishStatus>;
+  /** Optional: a search for an earlier send of this delivery, asked before sending it again; undefined =
+   *  this connection cannot search. The search returns null when the post is not there and throws when
+   *  the platform cannot say. */
+  publishLookup?(tokens: TokenSet): ((publishKey: string, knownHandle?: string | null) => Promise<PublishHandle | null>) | undefined;
   /** Optional crash-recovery: did a prior attempt land? Engine prefers it; absence -> unknown. */
   reconcile?(tokens: TokenSet, handle: PublishHandle): Promise<"sent" | "not_sent" | "unknown">;
   refreshWindowSeconds?(): number;

@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { deliveries, posts, autoReplyRules, sequences } from "@/db/schema";
+import { channels, deliveries, posts, autoReplyRules, sequences } from "@/db/schema";
+import { viaZernio } from "@/lib/channels/capabilities";
+import { repliesPublicly } from "@/lib/platforms/tiktok";
 import { firstUnlicensedRuleFeature } from "@/lib/rules/feature-gate";
 
 /**
@@ -48,14 +50,14 @@ export interface ProvisionResult {
 const AUTO_REPLY_PLATFORMS = new Set(["facebook", "instagram"]);
 
 /** Stamp `{status, ruleId?}` back onto the post's auto_reply blob (preserving the rest). */
-async function stamp(postId: string, base: Record<string, unknown>, patch: { status: ProvisionStatus; ruleId?: string }): Promise<void> {
+async function stamp(postId: string, base: Record<string, unknown>, patch: { status: ProvisionStatus; ruleId?: string; rulePostId?: string }): Promise<void> {
   await db.update(posts).set({ auto_reply: { ...base, ...patch }, updated_at: new Date() }).where(eq(posts.id, postId));
 }
 
 /**
  * Provision (or update) the auto-reply rule for a freshly-published delivery. Idempotent: a stored
  * `ruleId` updates that rule instead of inserting a duplicate (safe under publish retries / re-publish).
- * Meta-only (IG/FB); a richer config that needs a PRO feature the instance lacks is skipped (not 402 —
+ * IG, FB and TikTok through Zernio; a richer config that needs a PRO feature the instance lacks is skipped (not 402 —
  * this is a background loop-back), recorded as `skipped_unlicensed` on the post so it's visible.
  */
 export async function provisionAutoReply(deliveryId: string, workspaceId: string): Promise<ProvisionResult> {
@@ -72,20 +74,27 @@ export async function provisionAutoReply(deliveryId: string, workspaceId: string
   }
   const cfg = parsed.data;
 
-  if (!AUTO_REPLY_PLATFORMS.has(post.platform)) {
-    await stamp(post.id, raw, { status: "skipped_unsupported" });
-    return { status: "skipped_unsupported" };
-  }
-
   const delivery = await db.query.deliveries.findFirst({
     where: and(eq(deliveries.id, deliveryId), eq(deliveries.workspace_id, workspaceId)),
     columns: { id: true, channel_id: true, provider_handle: true },
   });
+  // TikTok takes comment replies only through Zernio, and only public ones.
+  const tiktok = post.platform === "tiktok" && repliesPublicly(cfg.responseType, { reply_mode: cfg.replyMode }) && !!delivery && viaZernio((await db.query.channels.findFirst({
+    where: and(eq(channels.id, delivery.channel_id), eq(channels.workspace_id, workspaceId)),
+    columns: { metadata: true },
+  }))?.metadata);
+  if (!AUTO_REPLY_PLATFORMS.has(post.platform) && !tiktok) {
+    await stamp(post.id, raw, { status: "skipped_unsupported" });
+    return { status: "skipped_unsupported" };
+  }
   const mediaId = delivery?.provider_handle;
   if (!delivery || !mediaId) {
     await stamp(post.id, raw, { status: "error" });
     return { status: "error" };
   }
+  // TikTok provisions twice per post, while it is processed and once it is out: what the client did
+  // to the rule in between (switched off, edited, deleted) stays.
+  if (tiktok && raw.status === "active" && raw.rulePostId === mediaId) return { status: "active", ruleId: cfg.ruleId };
 
   // Map the camelCase post config to the rule engine's trigger/response config (snake_case).
   const triggerConfig = {
@@ -149,6 +158,6 @@ export async function provisionAutoReply(deliveryId: string, workspaceId: string
     ruleId = row!.id;
   }
 
-  await stamp(post.id, raw, { status: "active", ruleId });
+  await stamp(post.id, raw, { status: "active", ruleId, ...(tiktok ? { rulePostId: mediaId } : {}) });
   return { status: "active", ruleId };
 }

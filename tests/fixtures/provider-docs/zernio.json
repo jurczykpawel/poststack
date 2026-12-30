@@ -1,0 +1,299 @@
+{
+ "_source": "Shapes from https://docs.zernio.com (list accounts, get account, publishing limits, create post, get post, error codes); values are examples.",
+ "account": {
+  "id": "66b2e19d8c3f5a7e9d0b1c01",
+  "platform": "tiktok",
+  "profileId": "66b2e19d8c3f5a7e9d0b0001",
+  "platformUserId": "tiktok-user-01",
+  "username": "creator01",
+  "displayName": "Creator 01",
+  "profilePicture": null,
+  "status": "connected",
+  "isActive": true,
+  "needsReconnection": false,
+  "isEnabled": true
+ },
+ "accountsPage1": {
+  "data": [
+   {
+    "id": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "profileId": "66b2e19d8c3f5a7e9d0b0001",
+    "platformUserId": "tiktok-user-01",
+    "username": "creator01",
+    "displayName": "Creator 01",
+    "profilePicture": null,
+    "status": "connected",
+    "isActive": true,
+    "needsReconnection": false,
+    "isEnabled": true
+   },
+   {
+    "id": "66b2e19d8c3f5a7e9d0b1c09",
+    "platform": "tiktok",
+    "profileId": "66b2e19d8c3f5a7e9d0b0001",
+    "platformUserId": "tiktok-user-09",
+    "username": "creator09",
+    "displayName": "Creator 09",
+    "profilePicture": null,
+    "status": "disconnected",
+    "isActive": false,
+    "needsReconnection": true,
+    "isEnabled": true
+   }
+  ],
+  "pagination": {
+   "nextCursor": "page2",
+   "hasMore": true
+  }
+ },
+ "accountsPage2": {
+  "data": [
+   {
+    "id": "66b2e19d8c3f5a7e9d0b1c02",
+    "platform": "tiktok",
+    "profileId": "66b2e19d8c3f5a7e9d0b0001",
+    "platformUserId": "tiktok-user-02",
+    "username": "creator02",
+    "displayName": "Creator 02",
+    "profilePicture": null,
+    "status": "connected",
+    "isActive": true,
+    "needsReconnection": false,
+    "isEnabled": true
+   },
+   {
+    "id": "66b2e19d8c3f5a7e9d0b1c08",
+    "platform": "youtube",
+    "profileId": "66b2e19d8c3f5a7e9d0b0001",
+    "platformUserId": "tiktok-user-08",
+    "username": "creator08",
+    "displayName": "Creator 08",
+    "profilePicture": null,
+    "status": "connected",
+    "isActive": true,
+    "needsReconnection": false,
+    "isEnabled": true
+   }
+  ],
+  "pagination": {
+   "nextCursor": null,
+   "hasMore": false
+  }
+ },
+ "limits": {
+  "platform": "tiktok",
+  "canPostMore": true,
+  "creator": {
+   "nickname": "Creator",
+   "avatarUrl": null,
+   "isVerified": false
+  },
+  "privacyLevels": [
+   {
+    "value": "PUBLIC_TO_EVERYONE",
+    "label": "Everyone"
+   },
+   {
+    "value": "SELF_ONLY",
+    "label": "Only me"
+   }
+  ],
+  "postingLimits": {
+   "maxVideoDurationSec": 600,
+   "interactionSettings": {
+    "allow_comment": {
+     "enabled": true
+    },
+    "allow_duet": {
+     "enabled": false
+    },
+    "allow_stitch": null
+   }
+  },
+  "commercialContentTypes": []
+ },
+ "created": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "scheduled",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "pending",
+    "publishedAt": null,
+    "platformPostId": null,
+    "platformPostUrl": null,
+    "error": null,
+    "deferral": null
+   }
+  ]
+ },
+ "pending": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "publishing",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "uploading",
+    "publishedAt": null,
+    "platformPostId": null,
+    "platformPostUrl": null,
+    "error": null,
+    "deferral": null
+   }
+  ]
+ },
+ "deferred": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "scheduled",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "pending",
+    "publishedAt": null,
+    "platformPostId": null,
+    "platformPostUrl": null,
+    "error": null,
+    "deferral": {
+     "reason": "tiktok_daily_cap",
+     "estimatedPublishAt": null,
+     "queuePosition": 1
+    }
+   }
+  ]
+ },
+ "published": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "published",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "published",
+    "publishedAt": "2026-01-01T00:00:00.000Z",
+    "platformPostId": "7400000000000000001",
+    "platformPostUrl": "https://www.tiktok.com/@creator/video/7400000000000000001",
+    "error": null,
+    "deferral": null
+   }
+  ]
+ },
+ "publishedNoLink": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "published",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "published",
+    "publishedAt": null,
+    "platformPostId": null,
+    "platformPostUrl": null,
+    "error": null,
+    "deferral": null
+   }
+  ]
+ },
+ "failed": {
+  "id": "65f1c0a9e2b5af0012ab34cd",
+  "status": "failed",
+  "platforms": [
+   {
+    "id": "leg1",
+    "accountId": "66b2e19d8c3f5a7e9d0b1c01",
+    "platform": "tiktok",
+    "status": "failed",
+    "publishedAt": null,
+    "platformPostId": null,
+    "platformPostUrl": null,
+    "error": {
+     "message": "Video is too short"
+    },
+    "deferral": null
+   }
+  ]
+ },
+ "badKey": {
+  "error": {
+   "code": "invalid_credentials",
+   "type": "invalid_request_error",
+   "message": "Invalid API key",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+ "duplicate": {
+  "error": {
+   "code": "duplicate_content",
+   "type": "invalid_request_error",
+   "message": "This content is already scheduled, publishing or posted on this account",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+ "inFlight": {
+  "error": {
+   "code": "idempotency_conflict",
+   "type": "invalid_request_error",
+   "message": "A request with this Idempotency-Key is still being processed",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+ "reused": {
+  "error": {
+   "code": "idempotency_key_reused",
+   "type": "invalid_request_error",
+   "message": "This Idempotency-Key was used with another body",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+ "restricted": {
+  "error": {
+   "code": "account_restricted",
+   "type": "invalid_request_error",
+   "message": "The account failed its last publishes",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+ "rateLimited": {
+  "error": {
+   "code": "rate_limited",
+   "type": "invalid_request_error",
+   "message": "The creator cannot post more right now",
+   "param": null,
+   "issues": [],
+   "requestId": "req_example",
+   "retryable": false,
+   "docUrl": "https://docs.zernio.com/v2/errors"
+  }
+ },
+  "commentReceived": {"id": "evt_dfb18b2d04773599aa2310e965c2c495", "type": "comment.received", "apiVersion": 2, "createdAt": "2026-01-15T10:00:01.000Z", "data": {"post": {"id": "507f1f77bcf86cd799439013", "platformPostId": "7300000000000000000", "content": "Our spring collection is live!", "imageUrl": null, "permalink": "https://www.tiktok.com/@sample/video/7300000000000000000"}, "profile": {"id": "507f1f77bcf86cd799439012", "externalId": "cus_8f3a2"}, "object": {"id": "66b2e19d8c3f5a7e9d0b1c01:7300000000000000000:7310000000000000000", "platformCommentId": "7310000000000000000", "message": "LINK please", "createdTime": "2026-01-15T10:00:00.000Z", "from": {"id": "-000AbSampleViewer", "username": "sample_customer", "isOwner": false}, "likeCount": 0, "replyCount": 0, "platform": "tiktok", "parentId": null}}},
+  "webhook": {"id": "665f1f77bcf86cd799439011", "name": "Comments", "url": "http://localhost:3000/api/webhooks/zernio", "events": ["comment.received"], "isActive": true, "hasSecret": true, "payloadVersion": 2},
+  "commentReply": {"id": "66b2e19d8c3f5a7e9d0b1c01:7300000000000000000:7320000000000000000", "platformCommentId": "7320000000000000000", "platform": "tiktok", "isReply": true}
+}

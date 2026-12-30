@@ -9,7 +9,7 @@ import { proMessage } from "@/lib/license/features";
 import { env } from "@/lib/env";
 import { z } from "zod";
 import { ruleHasPendingApprovals, RULE_PENDING_APPROVALS_MESSAGE } from "@/lib/rules/pending-approvals";
-import { createRuleSchema, invalidSequenceResponse } from "../route";
+import { createRuleSchema, invalidSequenceResponse, invalidTikTokReply } from "../route";
 import { readJsonBody } from "@/lib/api/body-limit";
 
 export const runtime = "nodejs";
@@ -228,6 +228,11 @@ export async function PATCH(
 
   // SEQTRIGGER1: the EFFECTIVE rule (after the patch) must, if it's a sequence rule, target an
   // active sequence in this workspace — same invariant the create path enforces.
+  // Only a change of the reply or its channel is judged, so an older rule can still be paused or renamed.
+  if (parsed.data.response_config !== undefined || parsed.data.response_type !== undefined || parsed.data.channel_id !== undefined) {
+    const badReply = await invalidTikTokReply(auth.workspaceId, merged.channel_id as string | null, merged.trigger_type as string, merged.response_type as string, merged.response_config as Record<string, unknown>);
+    if (badReply) return badReply;
+  }
   const badSequence = await invalidSequenceResponse(
     auth.workspaceId,
     merged.response_type as string,

@@ -155,6 +155,12 @@ export interface IncomingCommentJob {
   senderName: string | undefined;
   text: string | undefined;
   timestamp: number | undefined;
+  /** The channel the edge authenticated the delivery for, when it knows it. */
+  channelId?: string;
+  /** A second id of the same post that a rule may be scoped to. */
+  postAlias?: string;
+  postTitle?: string;
+  postUrl?: string;
 }
 
 /** Emoji reaction to one of our messages (Messenger/IG `reaction` event). */

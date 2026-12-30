@@ -130,7 +130,8 @@ function contactName(c: ConvName): string {
   return (
     c.contact.display_name ??
     c.contact.contact_channels[0]?.platform_username ??
-    c.contact.contact_channels[0]?.platform_sender_id ??
+    // TikTok sender ids are opaque strings nobody would recognise.
+    ((c as { platform?: string }).platform === "tiktok" ? "TikTok user" : c.contact.contact_channels[0]?.platform_sender_id) ??
     "Unknown"
   );
 }
@@ -139,7 +140,7 @@ function contactName(c: ConvName): string {
  *  header's "via …" line. Instagram handles get the conventional "@" prefix; emails/usernames pass
  *  through unchanged (we don't store decorated handles like "fb.com/…", so we don't fabricate them). */
 function contactHandle(c: ConvName & { platform: string }): string {
-  const raw = c.contact.contact_channels[0]?.platform_username ?? c.contact.contact_channels[0]?.platform_sender_id ?? "";
+  const raw = c.contact.contact_channels[0]?.platform_username ?? (c.platform === "tiktok" ? "" : c.contact.contact_channels[0]?.platform_sender_id) ?? "";
   if (!raw) return "";
   return c.platform === "instagram" && !raw.startsWith("@") ? `@${raw}` : raw;
 }
@@ -171,7 +172,7 @@ const CONV_QUERY = {
     subject: true,
   },
   with: {
-    channel: { columns: { id: true, display_name: true, username: true, platform: true, deleted_at: true } },
+    channel: { columns: { id: true, display_name: true, username: true, platform: true, deleted_at: true, metadata: true } },
     contact: {
       columns: { id: true, display_name: true, avatar_url: true },
       with: { contact_channels: { columns: { platform_sender_id: true, platform_username: true }, limit: 1 } },
@@ -532,7 +533,7 @@ export function renderMessages(items: ThreadItem[], threadType: ConversationThre
   })}`;
 }
 
-type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { deleted_at?: Date | null; display_name: string | null; username?: string | null; platform: string } };
+type ConvControls = { id: string; platform: string; status: string; thread_type: ConversationThreadType; thread_ref: string; is_automation_paused: boolean; needs_manual_reply: boolean; assigned_to: string | null; last_inbound_at: Date | null; subject: string | null; channel: { deleted_at?: Date | null; display_name: string | null; username?: string | null; platform: string; metadata?: unknown } };
 
 /** Set when the plan lacks `contacts_crm`: the status and auto-reply controls render locked. */
 type ThreadLock = { upgradeUrl: string } | null;
@@ -716,7 +717,7 @@ export function renderThread(
   // Meta 24h-window heads-up. Closed window (and no approved HUMAN_AGENT tag) → the reply box is
   // disabled with the reason; with the tag approved a reply past 24h still goes (see ./messaging-window).
   const windowState = messagingWindowState({ platform: conv.platform, threadType: conv.thread_type, lastInboundAt: conv.last_inbound_at, humanAgentApproved: env.META_HUMAN_AGENT_APPROVED });
-  const replySupported = can({ platform: conv.platform }, conv.thread_type === "comment" ? "comment_reply" : "dm") && (conv.thread_type !== "comment" || messages.some(it => it.kind === "comment"));
+  const replySupported = can({ platform: conv.platform, metadata: conv.channel.metadata }, conv.thread_type === "comment" ? "comment_reply" : "dm") && (conv.thread_type !== "comment" || messages.some(it => it.kind === "comment"));
   const windowNote = canReply && !removed && windowState.label
     ? html`<div class="notice ${windowState.kind === "closing_soon" ? "" : "notice-warn"}" style="font-size:.78rem;display:flex;align-items:center;gap:6px">${icon("clock", "ico", 13)}<span>${windowState.label}</span></div>`
     : html``;

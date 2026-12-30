@@ -12,9 +12,15 @@ window.psTikTokPanel = function (result, channelId) {
     get durationExceeded() {
       return !this.photo && !!(this.info && this.info.max_video_post_duration_sec && this.videoDurationSec > Math.min(600, this.info.max_video_post_duration_sec));
     },
+    get isBranded() { return this.mode === "direct" && this.disclosure && this.brandedContent; },
+    get disclosureHint() {
+      return this.mode === "direct" && this.disclosure && !this.brandYourBrand && !this.brandedContent
+        ? "You need to indicate if your content promotes yourself, a third party, or both." : "";
+    },
     get disclosureLabel() {
       if (!this.disclosure) return "";
-      return this.brandedContent ? "Paid partnership" : this.brandYourBrand ? "Promotional content" : "";
+      const label = this.brandedContent ? "Paid partnership" : this.brandYourBrand ? "Promotional content" : "";
+      return label ? "Your photo/video will be labeled as '" + label + "'" : "";
     },
     get brandedContentDisabled() { return this.privacy === "SELF_ONLY"; },
     get privacyOptionsView() {
@@ -23,7 +29,7 @@ window.psTikTokPanel = function (result, channelId) {
       return (this.info ? this.info.privacy_level_options : []).map(function (value) {
         var disabled = value === "SELF_ONLY" && branded;
         return { value: value, label: labels[value] || value, disabled: disabled,
-          note: disabled ? "Branded content visibility cannot be set to private" : "" };
+          note: disabled ? "Branded content visibility cannot be set to private." : "" };
       });
     },
     interactionDisabled(kind) { return !this.info || this.info[kind + "_disabled"]; },
@@ -35,8 +41,7 @@ window.psTikTokPanel = function (result, channelId) {
       if (this.unavailable || this.durationExceeded) return false;
       if (this.mode === "inbox") return true;
       if (!this.privacyOptionsView.some((o) => o.value === this.privacy && !o.disabled)) return false;
-      if (this.disclosure && !this.brandYourBrand && !this.brandedContent) return false;
-      return true;
+      return !this.disclosureHint;
     },
     options() {
       return {

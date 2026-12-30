@@ -1,4 +1,6 @@
 import { validateComposeCarousel } from "./compose-media";
+import { viaZernio } from "@/lib/channels/capabilities";
+import { TIKTOK_COMMENT_MAX } from "@/lib/platforms/tiktok";
 import { firstCommenter } from "@/lib/deliveries/first-comment";
 import { carouselMaxMessage, carouselMinMessage, photoLimit, photoMaxMessage, photosOnlyMessage } from "@/lib/providers/validate";
 import { ApiError } from "@/lib/api/response";
@@ -139,7 +141,7 @@ function captionLimits(platform: string): Record<string, number> {
 
 async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>> {
   const brands = await listBrands(workspaceId);
-  const channelRows = await db.query.channels.findMany({ where: and(eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)), columns: { id: true, platform: true, username: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true } });
+  const channelRows = await db.query.channels.findMany({ where: and(eq(channels.workspace_id, workspaceId), isNull(channels.deleted_at)), columns: { id: true, platform: true, username: true, video_carousel: true, default_auto_story: true, default_auto_story_mode: true, publish_target: true, metadata: true } });
   const locked = await lockedBrandKeys(workspaceId);
   const out: Record<string, BrandOpt> = {};
   for (const b of brands) {
@@ -171,6 +173,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
           carouselMax: carouselMedia(s.platform)?.max ?? photoMax,
           carouselMaxHint: photoMax ? photoMaxMessage(photoMax) : carouselMaxMessage(carouselMedia(s.platform) ?? { max: 0, kinds: [] }),
           providerId: getProviderForPlatform(s.platform).id,
+          autoReply: ["facebook", "instagram"].includes(s.platform) || viaZernio(channelRows.find(c => c.id === s.channel!.id)?.metadata),
           videoCarousel: channelRows.find(c => c.id === s.channel!.id)?.video_carousel === "available",
           platform: s.platform,
           name: platformLabel(s.platform),
@@ -182,7 +185,7 @@ async function brandsData(workspaceId: string): Promise<Record<string, BrandOpt>
     };
   }
   await Promise.all(Object.values(out).flatMap((b) => b.platforms).filter((p) => p.platform === "tiktok").map(async (p) => {
-    p.tiktokCreator = await getTikTokCreatorInfo(workspaceId, p.channelId).catch(() => null);
+    p.tiktokCreator = await getTikTokCreatorInfo(workspaceId, p.channelId, { refresh: true }).catch(() => null);
   }));
   return out;
 }
@@ -332,9 +335,8 @@ function composeScript(): Html {
         get availPlatforms() { return this.brand && this.brands[this.brand] ? this.brands[this.brand].platforms : []; },
         get hasBrands() { return this.brandList.length > 0; },
         STORY: { facebook: true, instagram: true },
-        AUTOREPLY: { facebook: true, instagram: true },
         canStory(p) { return !!this.STORY[p]; },
-        canAutoReply(p) { return !!this.AUTOREPLY[p]; },
+        canAutoReply(p) { return !!this.availPlatforms.find(x => x.platform === p)?.autoReply; },
         commentOpt(p) { return this.availPlatforms.find(x => x.platform === p)?.comment || null; },
         canComment(p) { return !!this.commentOpt(p); },
         commentOver(p) { var max = this.commentOpt(p)?.max; return max && this.licFirstComment ? Math.max(0, this.size(p, ((this.sel[p] && this.sel[p].firstComment) || "").trim()) - max) : 0; },
@@ -438,8 +440,8 @@ function composeScript(): Html {
           sp.forEach(p => {
             var s = this.sel[p.platform];
             if (!(this.canAutoReply(p.platform) && s.arEnabled && (s.arKeyword || "").trim())) return;
-            if (s.arResponse === "sequence" && this.hasSequences()) return;
-            var m = s.arReplyMode, pub = (s.arCommentText || "").trim(), dm = (s.arDmText || "").trim();
+            if (s.arResponse === "sequence" && this.hasSequences() && p.platform !== "tiktok") return;
+            var m = p.platform === "tiktok" ? "comment" : s.arReplyMode, pub = (s.arCommentText || "").trim(), dm = (s.arDmText || "").trim();
             if ((m === "comment" || m === "both") && !pub) b.push("Add the public reply text for " + p.name);
             if (m !== "comment" && !dm) b.push("Add the DM text for " + p.name);
           });
@@ -469,11 +471,11 @@ function composeScript(): Html {
               if (this.canStory(p.platform) && this.licAutoStory && s.autoStoryMode) post.autoStoryMode = s.autoStoryMode;
               if (this.canAutoReply(p.platform) && s.arEnabled && (s.arKeyword || "").trim()) {
                 var kw = [{ value: s.arKeyword.trim(), matchType: "contains" }];
-                if (s.arResponse === "sequence" && this.hasSequences() && s.arSequenceId) {
+                if (s.arResponse === "sequence" && this.hasSequences() && s.arSequenceId && p.platform !== "tiktok") {
                   post.autoReply = { keywords: kw, responseType: "sequence", sequenceId: s.arSequenceId };
                 } else {
                   var ct = (s.arCommentText || "").trim(), dt = (s.arDmText || "").trim();
-                  var mode = s.arReplyMode === "comment" || s.arReplyMode === "both" ? s.arReplyMode : "dm";
+                  var mode = p.platform === "tiktok" ? "comment" : s.arReplyMode === "comment" || s.arReplyMode === "both" ? s.arReplyMode : "dm";
                   // The API requires dmText even for a public-only reply (it is only a fallback there).
                   if (mode === "comment" && !dt) dt = ct;
                   if (dt) {
@@ -681,7 +683,7 @@ async function composePage(
                       </div>
                     </template>
                     <template x-if="canStory(p.platform) && !licAutoStory">${lockChip("Auto-Story")}</template>
-                    <template x-if="canAutoReply(p.platform)">
+                    <template x-if="canAutoReply(p.platform) && p.platform !== 'tiktok'">
                       <div class="compose-autoreply">
                         <label class="compose-toggle"><input type="checkbox" x-model="sel[p.platform].arEnabled" /><span>Comment → DM — DM people who comment a keyword</span></label>
                         <template x-if="sel[p.platform].arEnabled">
@@ -707,6 +709,18 @@ async function composePage(
                                 </select>
                               </label>
                             </template>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+                    <template x-if="canAutoReply(p.platform) && p.platform === 'tiktok'">
+                      <div class="compose-autoreply">
+                        <label class="compose-toggle"><input type="checkbox" x-model="sel[p.platform].arEnabled" /><span>Comment → reply — answer people who comment a keyword</span></label>
+                        <template x-if="sel[p.platform].arEnabled">
+                          <div class="auto-ar">
+                            <label class="fld"><span>Keyword</span><input type="text" x-model="sel[p.platform].arKeyword" maxlength="100" placeholder="LINK" /></label>
+                            <label class="fld grow"><span>Public reply text</span><input type="text" x-model="sel[p.platform].arCommentText" maxlength="${TIKTOK_COMMENT_MAX}" placeholder="The link is in our bio" /></label>
+                            <p class="notice notice-warn" role="status" x-show="!tt.allowComment">Comments are turned off for this video, so there is nothing to reply to until you allow comments in the TikTok settings.</p>
                           </div>
                         </template>
                       </div>
@@ -756,7 +770,7 @@ async function composePage(
               <label class="when">${icon("clock", "ico", 15)}<input type="datetime-local" x-model="scheduleAt" :min="minAt()" /></label>
             </template>
             <span class="pubbar-grow"></span>
-            <button class="btn btn-primary" type="submit" x-bind:disabled="!canSubmit()" aria-describedby="compose-blockers"><span x-text="submitLabel()"></span>${icon("chevron", "ico", 14)}</button>
+            <button class="btn btn-primary" type="submit" x-bind:disabled="!canSubmit()" :title="isOn('tiktok') &amp;&amp; publishMode !== 'draft' ? tt.disclosureHint : ''" aria-describedby="compose-blockers"><span x-text="submitLabel()"></span>${icon("chevron", "ico", 14)}</button>
             <p class="muted compose-blockers" id="compose-blockers" role="status" x-show="blockers().length" x-text="'Still needed: ' + blockers().join(' · ')" x-cloak></p>
           </div>
         </form>

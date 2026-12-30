@@ -10,6 +10,7 @@ import { asString } from "./util";
 import { safeFetch } from "@/lib/media/ssrf";
 import type { ConnectedAccount } from "@/lib/platforms/base";
 import { fromTokenSet } from "./token-codec";
+import { zernioCreatorInfo, zernioFind, zernioHealth, zernioPublish, zernioStatus, type ZernioDirectOptions } from "./zernio";
 
 const API = "https://open.tiktokapis.com/v2";
 
@@ -137,6 +138,7 @@ export const tiktokProvider: Provider = {
   },
 
   async refreshToken(tokens: TokenSet): Promise<TokenSet> {
+    if (tokens.zernioAccountId) return tokens; // a Zernio API key does not expire
     const hasIssuer = tokens.issuerClientKey !== undefined || tokens.issuerClientSecret !== undefined;
     if (hasIssuer && (!tokens.issuerClientKey || !tokens.issuerClientSecret)) throw new TokenInvalidError("TikTok issuer credentials incomplete — reconnect required");
     const credentials = hasIssuer
@@ -161,6 +163,7 @@ export const tiktokProvider: Provider = {
   },
 
   async healthCheck(tokens: TokenSet): Promise<AccountInfo> {
+    if (tokens.zernioAccountId) return zernioHealth(tokens);
     const res = await fetch(`${API}/user/info/?fields=open_id,display_name`, {
       headers: { authorization: `Bearer ${tokens.accessToken}` },
       redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -189,7 +192,12 @@ export const tiktokProvider: Provider = {
     };
   },
 
+  publishLookup({ accessToken, zernioAccountId }) {
+    return zernioAccountId ? (publishKey, knownId) => zernioFind(accessToken, zernioAccountId, publishKey, knownId) : undefined;
+  },
+
   async publishStatus(tokens, handle) {
+    if (tokens.zernioAccountId) return zernioStatus(tokens, handle);
     let res: Response;
     let json: unknown;
     try {
@@ -215,7 +223,19 @@ export const tiktokProvider: Provider = {
     return { state: "accepted" };
   },
 
-  async publish({ tokens, request, mediaUrls, mediaKinds, mediaDurationsSec }): Promise<PublishHandle> {
+  async publish({ tokens, request, mediaUrls, mediaKinds, mediaDurationsSec, publishKey, beforeSend }): Promise<PublishHandle> {
+    if (tokens.zernioAccountId) {
+      const photo = isTikTokPhotoFormat(request.format);
+      if (!photo && request.format !== "video") throw new PermanentError(`tiktok: unsupported format '${request.format}'`);
+      if (photo && mediaKinds?.some((kind) => kind !== "image")) throw new PermanentError("tiktok: photo posts accept images only");
+      let direct: ZernioDirectOptions | undefined;
+      if (request.options?.publishMode === "direct") {
+        if (photo && request.options.aiDisclosed === true) throw new PermanentError("TikTok does not accept the AI-generated label on a photo posted through Zernio. Send it to the TikTok inbox and set the label there.");
+        const creator = await zernioCreatorInfo(tokens.accessToken, tokens.zernioAccountId, photo);
+        direct = validateTikTokSubmission(creator, request.options, mediaDurationsSec?.[0], photo);
+      }
+      return zernioPublish({ tokens, request, mediaUrls, publishKey, beforeSend, direct });
+    }
     if (isTikTokPhotoFormat(request.format)) return publishPhotos(tokens.accessToken, request, mediaUrls, mediaKinds);
     if (request.format !== "video") {
       throw new PermanentError(`tiktok: unsupported format '${request.format}'`);

@@ -602,7 +602,9 @@ to private (`SELF_ONLY`) visibility; PostStack never substitutes private visibil
 Compose loads the selected brand's creator info and shows the TikTok nickname, a playable preview
 and an editable caption. Choose **Direct Post** to select privacy (no default), allowed interactions
 and commercial-content disclosure. Creator-disabled interactions stay disabled; branded content
-cannot be private. Inbox remains the default delivery mode.
+cannot be private. Choosing **Your brand** alone shows the Promotional content label.
+Choosing **Branded content**, alone or with **Your brand**, shows Paid partnership.
+With disclosure enabled, select at least one option before publishing. Inbox remains the default delivery mode.
 
 Publishing and scheduling require explicit confirmation of this submission, with links to TikTok's
 Music Usage Confirmation and, for branded content, Branded Content Policy. Scheduling shows the
