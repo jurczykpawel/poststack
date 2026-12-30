@@ -11,7 +11,7 @@ import { documentName } from "@/lib/media/service";
 import { documentChip } from "../components/document-chip";
 import { posts as postsTbl, content as contentTbl, deliveries, channels } from "@/db/schema";
 import { isPending, shownError } from "./queue-data";
-import { getDelivery } from "@/lib/deliveries/service";
+import { CHANNEL_REMOVED, getDelivery } from "@/lib/deliveries/service";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { instagramFields, instagramPatch } from "../components/instagram-fields";
@@ -273,8 +273,9 @@ function publishControl(contentId: string, v: PostView): Html {
       ${post.delivery_id ? html`<a class="meta-mono" href="/queue/${post.delivery_id}">view delivery →</a>` : ""}
       ${urlLink(post.published_url, "open ↗")}
       ${collaboratorStates(v.invites)}
+      ${post.waitingReason ? warning(post.waitingReason) : ""}
       ${post.delivery_id && isPending(post.status)
-        ? html`${post.waitingReason ? warning(post.waitingReason) : ""}${post.channelRemoved ? "" : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")}`
+        ? html`${post.channelRemoved ? "" : rescheduleForm(`/content/${contentId}/posts/${post.id}/reschedule`, "#publish-panel")}`
         : ""}
     </div>`;
   }
@@ -582,7 +583,7 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       if (!(err instanceof ApiError)) throw err;
       // 409: publishing has started, so the card has no form left to hold the typed text.
       const started = err.status === 409;
-      const message = started && err.message !== UPLOAD_STARTED ? NOT_EDITABLE : err.message;
+      const message = started && ![UPLOAD_STARTED, CHANNEL_REMOVED].includes(err.message) ? NOT_EDITABLE : err.message;
       const explained = started ? `${message} Your text is below in case you want to copy it.` : message;
       if (!isHtmx(c)) return c.text(`${explained}\n\n${typed.description}`, err.status as 400);
       const notice = html`<div class="notice notice-err" role="alert">${explained}${started

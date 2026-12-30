@@ -196,6 +196,36 @@ describe("queue section", () => {
     }
   });
 
+  it("an unconfirmed publication says everywhere to check the platform first", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("unknown");
+    for (const out of [...await views(id), await (await app.request("/overview", { headers: { cookie } })).text()]) {
+      expect(out).toContain("did not confirm this post, so it may already be published. Check there before you retry.");
+    }
+  });
+
+  it("canceling a Story with a published part warns that publishing it again repeats that part", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("failed", "boom");
+    for (const out of await views(id)) expect(out).not.toContain("Part of this Story");
+    await db.update(deliveries).set({ format: "story", payload: { format: "story", media: [], _storyClipHandles: ["1"] } }).where(eq(deliveries.id, id));
+    for (const out of await views(id)) {
+      const forms = out.match(new RegExp(`<form[^>]*action="/queue/${id}/cancel"[^>]*>`, "g"))!;
+      for (const form of forms) expect(form).toContain("Part of this Story is already published");
+    }
+  });
+
+  it("a refused text leaves the list, the panel and the typed text on screen", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("failed", "boom");
+    await db.update(deliveries).set({ format: "text", payload: { format: "text", media: [], caption: "old" } }).where(eq(deliveries.id, id));
+    await db.update(channels).set({ platform: "facebook" }).where(eq(channels.workspace_id, workspaceId));
+    const res = await app.request(`/queue/${id}/text`, { method: "POST", headers: htmx(), body: "text=" });
+    expect(res.status).toBe(422);
+    expect(res.headers.get("HX-Reswap")).toBe("none");
+    expect(JSON.parse(res.headers.get("HX-Trigger")!)["ps:toast"].tone).toBe("warn");
+  });
+
   it("Retry re-queues an unconfirmed publication", async () => {
     if (!TEST_DB) return;
     const { id } = await seedDelivery("unknown", "boom");

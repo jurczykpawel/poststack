@@ -20,7 +20,7 @@ import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader } from "../components/toast";
 import { deleteUnknownPublication, editDeliveryText } from "@/lib/content/service";
 import { getQueueItem, isPending, linkedPostCount, resolveZone, type QueueItem } from "./queue-data";
-import { currentListUrl, deleteConfirm, renderQueue, retryConfirm, retrySeen } from "./queue-list";
+import { currentListUrl, deleteConfirm, renderQueue, retryConfirm, cancelConfirm, storyStarted, retrySeen } from "./queue-list";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { outboundDeliveries } from "@/db/schema";
@@ -119,7 +119,7 @@ function detailActions(post: DeliveryRow, channelRemoved: boolean, linkedPosts: 
     ? html`<form method="post" action="${back}/delete" hx-post="${back}/delete" ${raw(HX_HEAD)} hx-confirm="${deleteConfirm(linkedPosts)}" data-confirm-label="Delete post">${btn({ label: "Delete post", variant: "danger", icon: "close" })}</form>`
     : "";
   const cancel = ["scheduled", "held", "failed"].includes(post.status)
-    ? html`<form method="post" action="${back}/cancel" hx-post="${back}/cancel" ${raw(HX_HEAD)} hx-confirm="Cancel this post? It will not be published." data-confirm-label="Cancel post">${btn({ label: "Cancel", variant: "danger", icon: "close" })}</form>`
+    ? html`<form method="post" action="${back}/cancel" hx-post="${back}/cancel" ${raw(HX_HEAD)} hx-confirm="${cancelConfirm(storyStarted(post.payload))}" data-confirm-label="Cancel post">${btn({ label: "Cancel", variant: "danger", icon: "close" })}</form>`
     : "";
   if (!retry && !cancel && !confirm && !remove) return html``;
   return html`<div class="action-bar">${confirm}${retry}${remove}${cancel}${cancel && !confirm && !channelRemoved && isPending(post.status) ? rescheduleForm(`${back}/reschedule`, "#post-detail-head") : ""}</div>`;
@@ -240,6 +240,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
         if (!(err instanceof ApiError)) throw err;
         if (err.status !== 409 || !isHtmx(c)) {
           toastHeader(c, "warn", err.message);
+          c.header("HX-Reswap", "none"); // the screen and the typed text stay
           return c.text(err.message, err.status as 400);
         }
         conflict = err;

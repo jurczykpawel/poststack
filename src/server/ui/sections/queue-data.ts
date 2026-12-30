@@ -31,6 +31,7 @@ export interface QueueRow {
   metadata: unknown;
   channelName: string;
   channelRemoved: boolean;
+  storyStarted: boolean;
   linkedPosts: number;
   attempts: number;
 }
@@ -57,15 +58,19 @@ const ROW_COLUMNS = {
   name: channels.display_name,
   account: channels.platform_id,
   channelRemoved: sql<boolean>`${channels.deleted_at} is not null`,
+  storyStarted: sql<boolean>`${deliveries.payload}->'_storyClipHandles'->0 is not null`,
   linkedPosts: sql<number>`(select count(*)::int from posts p where p.delivery_id = ${deliveries.id} and p.workspace_id = ${deliveries.workspace_id})`,
 };
 
 /** Still waiting to go out, so the post can still be changed. */
 export const isPending = (status: string) => status === "scheduled" || status === "held";
 
+const UNCONFIRMED = "The platform did not confirm this post, so it may already be published. Check there before you retry.";
+
 /** A waiting post of a removed channel says so instead of the reason stored while the channel existed. */
 export const shownError = (status: Status, lastError: string | null, channelRemoved: boolean) =>
-  isPending(status) && channelRemoved ? CHANNEL_REMOVED : lastError;
+  status === "unknown" ? [UNCONFIRMED, lastError].filter(Boolean).join(" ")
+    : isPending(status) && channelRemoved ? CHANNEL_REMOVED : lastError;
 
 function toRow(r: Omit<QueueRow, "channelName"> & { name: string | null; account: string }): QueueRow {
   return { ...r, lastError: shownError(r.status, r.lastError, r.channelRemoved), channelName: r.name ?? r.account };

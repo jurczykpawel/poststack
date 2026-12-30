@@ -61,7 +61,10 @@ function actionForm(id: string, verb: string, label: string, opts: { confirm?: s
 
 const PUBLISH_CONFIRM = "Publish this post now?";
 const RETRY_CONFIRM = "Retry publishing this post now?";
-const CANCEL_CONFIRM = "Cancel this post? It will not be published.";
+export const cancelConfirm = (storyStarted: boolean) => storyStarted
+  ? "Part of this Story is already published. Canceling does not remove it, and publishing the post again would repeat it. Cancel anyway?"
+  : "Cancel this post? It will not be published.";
+export const storyStarted = (payload: unknown) => !!(payload as { _storyClipHandles?: string[] } | null)?._storyClipHandles?.length;
 export const retryConfirm = (status: string) => status === "unknown"
   ? "This post may already be published. Check the platform first. Retrying can publish it a second time."
   : RETRY_CONFIRM;
@@ -78,7 +81,7 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
     const retry = !r.channelRemoved ? actionForm(r.id, "retry", "Retry", { confirm: retryConfirm(r.status), className: "btn btn-secondary btn-sm", fields: retrySeen(r) }) : "";
     const drop = r.status === "unknown"
       ? actionForm(r.id, "delete", "Delete post", { confirm: deleteConfirm(r.linkedPosts), className: "btn btn-ghost btn-sm" })
-      : actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-ghost btn-sm" });
+      : actionForm(r.id, "cancel", "Cancel post", { confirm: cancelConfirm(r.storyStarted), className: "btn btn-ghost btn-sm" });
     return html`<span class="q-act">${retry}${drop}</span>`;
   }
   if (!isPending(r.status)) return "";
@@ -91,7 +94,7 @@ function rowActions(r: QueueRow, st: ListState): Html | string {
       <summary class="btn-ic" aria-label="More actions" title="More actions">${icon("dots", "ico", 16)}</summary>
       <div class="q-menu-pop">
         ${review || r.channelRemoved ? "" : html`<a href="${open}">Edit text</a><a href="${open}">Reschedule</a>`}
-        ${actionForm(r.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "q-danger" })}
+        ${actionForm(r.id, "cancel", "Cancel post", { confirm: cancelConfirm(r.storyStarted), className: "q-danger" })}
       </div>
     </details>
   </span>`;
@@ -214,7 +217,7 @@ async function panel(workspaceId: string, st: ListState): Promise<{ detail?: Dat
           ${pending ? actionForm(post.id, "publish-now", "Publish now", { confirm: PUBLISH_CONFIRM, className: "btn btn-secondary btn-sm" }) : ""}
           ${(post.status === "failed" || post.status === "unknown") && !channel.deleted_at ? actionForm(post.id, "retry", "Retry", { confirm: retryConfirm(post.status), className: "btn btn-primary btn-sm", fields: retrySeen(post) }) : ""}
           ${post.status === "unknown" ? actionForm(post.id, "delete", "Delete post", { confirm: deleteConfirm(await linkedPostCount(workspaceId, post.id)), className: "btn btn-danger btn-sm" }) : ""}
-          ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: CANCEL_CONFIRM, className: "btn btn-danger btn-sm" }) : ""}
+          ${isPending(post.status) || post.status === "failed" ? actionForm(post.id, "cancel", "Cancel post", { confirm: cancelConfirm(storyStarted(post.payload)), className: "btn btn-danger btn-sm" }) : ""}
         </div>
         <details class="q-tech"><summary class="muted">Technical details</summary><pre class="dl-json">${shown}</pre><a class="btn btn-ghost btn-sm" href="${act}">Full post page</a></details>`,
     },

@@ -360,6 +360,25 @@ describe("content cockpit", () => {
     expect(out).not.toContain(notChanged);
   });
 
+  it("says that the channel was removed, not that publishing has started", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("failed");
+    await db.update(channels).set({ deleted_at: new Date() }).where(eq(channels.workspace_id, workspaceId));
+    const out = await (await save(ids, { description: "corrected" })).text();
+    await db.update(channels).set({ deleted_at: null }).where(eq(channels.workspace_id, workspaceId));
+    expect(out).toContain("The channel for this post was removed");
+    expect(out).toContain("corrected");
+    expect(out).not.toContain(notChanged);
+  });
+
+  it("the card of an unconfirmed post says to check the platform first", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedDelivery("sent");
+    await db.update(deliveries).set({ status: "unknown" }).where(eq(deliveries.id, ids.deliveryId));
+    const out = await (await app.request(`/content/${ids.contentId}`, { headers: { cookie } })).text();
+    expect(out).toContain("did not confirm this post, so it may already be published. Check there before you retry.");
+  });
+
   it("answers a plain form submit with 409, the explanation and the typed text", async () => {
     if (!TEST_DB) return;
     const ids = await seedDelivery("sent");
