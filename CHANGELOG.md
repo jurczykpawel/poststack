@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-30
+
 ### Fixed
 
 - When a post is refused because its file does not fit the chosen type, the file is no longer saved to the media library. <!-- docs: none, the refusal and its message are unchanged -->
