@@ -67,7 +67,7 @@ describe("GET /api/oauth/gmail/callback", () => {
     const res = await GET(req);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("http://localhost:3000/channels?connected=gmail&count=1");
-    expect(mockUpsertChannels).toHaveBeenCalledWith("ws-test-1", "gmail", expect.any(Array));
+    expect(mockUpsertChannels).toHaveBeenCalledWith("ws-test-1", "gmail", expect.any(Array), { googleApp: expect.any(Function) });
     expect(mockAssertChannelsAllowed).toHaveBeenCalledWith("ws-test-1", "gmail", expect.any(Array));
   });
 

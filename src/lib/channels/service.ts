@@ -19,7 +19,7 @@ import { decryptTokens } from "@/lib/crypto";
 import { revokeGoogleToken } from "@/lib/youtube/client";
 import { parsePublishTarget, resolvePublishTarget } from "@/lib/providers/telegram";
 import { ProviderError, RateLimitedError } from "@/lib/providers/errors";
-import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
+import { upsertChannels, assertChannelsAllowed, lockChannelAccount } from "@/lib/channels/upsert";
 import { markChannelHealthy, markChannelNeedsReauth } from "@/lib/channels/health";
 import { checkProviderHealth } from "@/lib/channels/health-sweep";
 import { reconcileChannelSubscription, isSubscribablePlatform } from "@/lib/channels/subscription-status";
@@ -523,22 +523,26 @@ async function revokeGoogleAccess(workspaceId: string, id: string, channel: { pl
     token = String(decryptTokens(channel.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", "youtube", channel.platform_id]).refresh_token ?? "");
     if (!token) return;
     const account = channel.google_account_id;
-    const inUse = await db.query.channels.findFirst({
-      where: and(isNull(channels.deleted_at), or(
-        and(eq(channels.platform, "youtube"), eq(channels.platform_id, channel.platform_id)),
-        account ? eq(channels.google_account_id, account) : undefined,
-        and(eq(channels.workspace_id, workspaceId), eq(channels.platform, "gmail"), account ? isNull(channels.google_account_id) : undefined),
-      )),
-      columns: { platform: true, platform_id: true, google_account_id: true },
+    // Held until Google answers: a connection of this account waits, then finds its token withdrawn.
+    await db.transaction(async (tx) => {
+      await lockChannelAccount(tx, "youtube", channel.platform_id, account);
+      const inUse = await tx.query.channels.findFirst({
+        where: and(isNull(channels.deleted_at), or(
+          and(eq(channels.platform, "youtube"), eq(channels.platform_id, channel.platform_id)),
+          account ? eq(channels.google_account_id, account) : undefined,
+          and(eq(channels.workspace_id, workspaceId), eq(channels.platform, "gmail"), account ? isNull(channels.google_account_id) : undefined),
+        )),
+        columns: { platform: true, platform_id: true, google_account_id: true },
+      });
+      if (inUse) {
+        const reason = inUse.platform === "youtube" && inUse.platform_id === channel.platform_id ? "the same YouTube channel is still connected"
+          : account && inUse.google_account_id === account ? "the same Google account is still connected"
+          : "the workspace has a Gmail channel";
+        console.log(`Kept the Google access of removed channel ${id}: ${reason}`);
+        return;
+      }
+      await revokeGoogleToken(token);
     });
-    if (inUse) {
-      const reason = inUse.platform === "youtube" && inUse.platform_id === channel.platform_id ? "the same YouTube channel is still connected"
-        : account && inUse.google_account_id === account ? "the same Google account is still connected"
-        : "the workspace has a Gmail channel";
-      console.log(`Kept the Google access of removed channel ${id}: ${reason}`);
-      return;
-    }
-    await revokeGoogleToken(token);
   } catch (error) {
     const message = errorText(error).replaceAll(token || "\0", "[token]");
     console.warn(`Could not revoke the Google access of removed channel ${id}: ${sanitizeForLog(message)}`);

@@ -100,7 +100,7 @@ export async function softDeleteReauthOrphans(
     )
     .map((s) => s.id);
   if (ids.length === 0) return 0;
-  await db.update(channels).set({ deleted_at: new Date(), updated_at: new Date() }).where(inArray(channels.id, ids));
+  await db.update(channels).set({ deleted_at: new Date(), updated_at: new Date(), token_encrypted: "", google_account_id: null }).where(inArray(channels.id, ids));
   return ids.length;
 }
 
@@ -169,6 +169,7 @@ export async function completePublishOAuth(args: CallbackArgs): Promise<{ channe
     onSaved: (platformId, token) => { if (platformId === info.accountId) savedToken = token; },
     connectionMode: "oauth", linkedinMemberId: platform === "linkedin" ? info.accountId : undefined,
     grantedScopes: tokens.grantedScopes,
+    googleApp: config.googleIdentity ? () => config : undefined,
   });
 
   const ch = await db.query.channels.findFirst({

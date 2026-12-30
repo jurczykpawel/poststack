@@ -4,6 +4,7 @@ import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
 import { ProRequiredError } from "@/lib/license/gate";
 import { env } from "@/lib/env";
+import { resolveGoogleApp } from "@/lib/platforms/google-oauth";
 import { loggable } from "@/lib/redact";
 
 export const runtime = "nodejs";
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
     if (accounts.length === 0) return redirect("/channels?error=no_gmail_accounts");
 
     await assertChannelsAllowed(auth.workspaceId, "gmail", accounts);
-    await upsertChannels(auth.workspaceId, "gmail", accounts);
+    await upsertChannels(auth.workspaceId, "gmail", accounts, { googleApp: () => resolveGoogleApp(auth.workspaceId) });
 
     return redirect(`/channels?connected=gmail&count=${accounts.length}`);
   } catch (e) {

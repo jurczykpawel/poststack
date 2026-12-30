@@ -36,14 +36,10 @@ export async function GET(request: Request) {
 
   try {
     const redirectUri = `${env.APP_URL}/api/oauth/youtube/callback`;
-    const { accessToken, refreshToken, expiresAt, scope, googleAccountId } = await exchangeGoogleCode({
-      code,
-      clientId: await getConfig("GOOGLE_CLIENT_ID"),
-      clientSecret: await getConfig("GOOGLE_CLIENT_SECRET"),
-      redirectUri,
-    });
+    const app = { clientId: await getConfig("GOOGLE_CLIENT_ID"), clientSecret: await getConfig("GOOGLE_CLIENT_SECRET") };
+    const { accessToken, refreshToken, expiresAt, scope, googleAccountId } = await exchangeGoogleCode({ code, ...app, redirectUri });
     // Google lets the user untick a permission and still returns a code.
-    if (scope && !scope.split(" ").includes(YOUTUBE_OAUTH_SCOPE)) return redirect("/channels?error=yt_no_access");
+    if (scope !== undefined && !scope.split(" ").includes(YOUTUBE_OAUTH_SCOPE)) return redirect("/channels?error=yt_no_access");
     // Without a refresh token we can't keep polling past the ~1h access-token life — force a re-consent.
     if (!refreshToken) return redirect("/channels?error=yt_no_refresh");
 
@@ -59,7 +55,7 @@ export async function GET(request: Request) {
       tokens: { access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt },
     };
     await assertChannelsAllowed(auth.workspaceId, "youtube", [account]);
-    await upsertChannels(auth.workspaceId, "youtube", [account]);
+    await upsertChannels(auth.workspaceId, "youtube", [account], { googleApp: () => app });
     // Sweep any pre-migration @handle-keyed orphan for this same channel (SEEDCH1 self-cleanup).
     const newCh = await db.query.channels.findFirst({
       where: and(eq(channels.workspace_id, auth.workspaceId), eq(channels.platform, "youtube"), eq(channels.platform_id, ch.id)),
