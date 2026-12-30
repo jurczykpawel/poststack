@@ -341,7 +341,7 @@ function postCardEdit(contentId: string, post: PostRow, contentType: string | nu
     <header class="post-card-head">${platformCell(post.platform)} ${statusBadge(post.status)}</header>
     ${notice ?? ""}
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
-      <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description">${post.description ?? ""}</textarea>
+      <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description" autofocus>${post.description ?? ""}</textarea>
       ${contentType === "article" ? articleUrlField(post, articleUrlError) : ""}
       ${instagramFields(post, contentType, licensed)}
       <label class="fld"><span>Post language</span><select name="language" aria-label="Post language">

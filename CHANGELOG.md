@@ -9,6 +9,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Queue: when a post starts publishing before you save its new text, the text you typed is shown in the panel so you can copy it. <!-- docs: none, corrects an error state that no document describes -->
+- On a phone, a message no longer covers the buttons in an open details panel, for example Cancel post in Queue. <!-- docs: none, only the place of the message changed -->
+- Edit of a post in Content puts the keyboard focus in the description. <!-- docs: none, keyboard focus only -->
+
 ## [0.34.0] - 2026-12-30
 
 ### Changed

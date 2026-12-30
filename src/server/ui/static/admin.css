@@ -1776,6 +1776,9 @@ form.htmx-request { opacity: 0.85; transition: opacity 0.1s; }
   .dl-split.has-detail { grid-template-columns: minmax(0, 1fr); }
   .dl-detail { position: fixed; inset: 0; z-index: 45; max-height: none; border: 0; border-radius: 0; }
   .dl-detail-head .btn-ic { min-width: 44px; min-height: 44px; }
+  /* A message gets its own strip under the open panel, so it covers none of the panel's controls. */
+  body:has(.dl-detail) .toasts { bottom: 12px; }
+  body:has(.toast) .dl-detail { border-bottom: 128px solid var(--surface); }
   .dl-table, .dl-table tbody { display: block; width: 100%; }
   .dl-table thead, .dl-table colgroup { display: none; }
   .dl-table tbody tr { display: block; margin: 0; background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; overflow: visible; }
