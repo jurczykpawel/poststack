@@ -61,7 +61,7 @@
   "overrides": {
     "domutils": "4.1.2",
     "esbuild": "0.28.2",
-    "minimatch": "11.0.13"
+    "minimatch": "11.0.25"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
