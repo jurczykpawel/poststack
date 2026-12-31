@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting content while rescheduling a post no longer causes a server error. <!-- docs: none, existing scheduling and deletion behavior is unchanged -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed

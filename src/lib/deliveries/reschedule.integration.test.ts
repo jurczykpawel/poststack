@@ -74,6 +74,34 @@ async function job(id: string) {
 }
 
 describe("reschedule", () => {
+  it.each(["post", "content", "shared content"])("deletes content while rescheduling %s", async (mode) => {
+    const waiting = async () => Number((await db.execute(sql`
+      select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
+    `)).rows[0]!.n);
+    for (let round = 0; round < 10; round++) {
+      const plan = await contentSvc.createContent({ title: "Deleting" }, ws);
+      const { d, p } = await seed("scheduled", new Date(), channel, plan.id);
+      const moved = mode === "shared content" ? await contentSvc.createContent({ title: "Shared" }, ws) : plan;
+      if (moved !== plan) {
+        await db.insert(s.posts).values({ workspace_id: ws, platform: "facebook", content_id: moved.id, delivery_id: d.id });
+      }
+      let results!: Promise<PromiseSettledResult<unknown>[]>;
+      await db.transaction(async (tx) => {
+        await tx.select().from(s.deliveries).where(eq(s.deliveries.id, d.id)).for("update");
+        const move = mode === "post"
+          ? contentSvc.patchPost(p.id, ws, { scheduledDate: future() })
+          : contentSvc.rescheduleContent(moved.id, ws, future());
+        await expect.poll(waiting, { interval: 10 }).toBe(1);
+        results = Promise.allSettled([move, contentSvc.deleteContent(plan.id, ws)]);
+        await expect.poll(waiting, { interval: 10 }).toBe(2);
+      });
+      const [move, removal] = await results;
+      if (removal!.status === "rejected") throw removal!.reason;
+      expect(removal!.value).toBe(true);
+      if (move!.status === "rejected" && move!.reason.status !== 404) throw move!.reason;
+      expect((await contentSvc.getPost(p.id, ws))?.content_id).toBeNull();
+    }
+  }, 15000);
   it.each(["scheduled", "held"] as const)("moves %s delivery, linked date and actual job together without changing publish options", async (status) => {
     const { d, p } = await seed(status);
     const at = future();
