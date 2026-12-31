@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Inbox keeps text typed while a reply is sending and shows the unsent reply alongside any error if the draft changed. <!-- docs: none, restores expected reply box behavior without changing the workflow -->
+
 ## [0.37.0] - 2026-12-31
 
 ### Added
