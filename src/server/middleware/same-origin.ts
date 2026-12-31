@@ -1,14 +1,14 @@
 import type { MiddlewareHandler } from "hono";
 import { ApiErrors } from "@/lib/api/response";
 import { readApiKeyCredential, readSessionCookie } from "@/lib/auth";
-import { env } from "@/lib/env";
+import { publicOrigin } from "@/lib/public-origin";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 // One policy for every state-changing browser request (dashboard forms and session-authenticated
 // /api/v1 writes). Sec-Fetch-Site must be same-origin (or none: user-initiated, not forgeable by
 // another site); a sibling subdomain sends same-site and is refused, because the SameSite=Lax session
-// cookie is still attached there. Without Sec-Fetch-Site the full Origin must equal APP_URL's origin.
+// cookie is still attached there. Without Sec-Fetch-Site the full Origin must equal the request's configured origin.
 // A request with neither header (non-browser client carrying a session explicitly) is allowed.
 export function isSameOriginRequest(method: string, headers: Headers): boolean {
   if (SAFE_METHODS.has(method)) return true;
@@ -19,7 +19,7 @@ export function isSameOriginRequest(method: string, headers: Headers): boolean {
   const origin = headers.get("origin");
   if (origin === null) return true;
   try {
-    return origin !== "null" && origin === new URL(env.APP_URL).origin;
+    return origin !== "null" && origin === new URL(publicOrigin()).origin;
   } catch {
     return false;
   }

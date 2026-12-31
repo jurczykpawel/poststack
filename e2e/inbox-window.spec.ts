@@ -122,7 +122,7 @@ test("webhook subscription actions stay fully on screen on a phone", async ({ pa
   }
 });
 
-async function withOpenThread(page: Page, slug: string, run: () => Promise<void>) {
+async function withOpenThread(page: Page, slug: string, run: () => Promise<void>, rejected = false) {
   await setPro(page.request);
   const client = new Client({ connectionString: E2E_DATABASE_URL });
   await client.connect();
@@ -133,7 +133,7 @@ async function withOpenThread(page: Page, slug: string, run: () => Promise<void>
       `INSERT INTO channels (workspace_id, platform, platform_id, display_name, token_encrypted, webhook_secret, status)
        VALUES ($1, 'instagram', $2, $2, 'x', 's', 'active') RETURNING id`, [ws.id, slug])).rows[0].id;
     const { rows: [ct] } = await client.query<{ id: string }>("INSERT INTO contacts (workspace_id, display_name) VALUES ($1, $2) RETURNING id", [ws.id, slug]);
-    await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [ct.id, channelId, slug]);
+    if (!rejected) await client.query("INSERT INTO contact_channels (contact_id, channel_id, platform_sender_id) VALUES ($1, $2, $3)", [ct.id, channelId, slug]);
     const { rows: [cv] } = await client.query<{ id: string }>(
       `INSERT INTO conversations (workspace_id, channel_id, contact_id, platform, last_message_at, last_inbound_at)
        VALUES ($1, $2, $3, 'instagram', now(), now()) RETURNING id`, [ws.id, channelId, ct.id]);
@@ -208,6 +208,87 @@ test("Inbox reply: focus stays where the user moved it during a send", async ({ 
     await done;
     await expect(replyBox(page)).toHaveValue("");
     await expect(elsewhere).toBeFocused();
+  });
+});
+
+for (const outcome of ["sent", "rejected", "rejected unchanged"]) {
+  test(`Inbox reply in flight: ${outcome}`, async ({ page }) => {
+    const rejected = outcome !== "sent";
+    const edited = outcome !== "rejected unchanged";
+    await withOpenThread(page, `typing-${outcome}`, async () => {
+      const sent = await slowReply(page);
+      const box = replyBox(page);
+      await box.fill("First <reply>");
+      const done = replied(page);
+      await submit(page).dblclick();
+      if (edited) {
+        await box.fill("Next reply");
+        await box.press("Home");
+        await box.press("ArrowRight");
+      }
+      await done;
+      const error = page.locator("#reply-error");
+      const messages = page.locator("#thread-msgs");
+      if (rejected) await expect(error).toBeVisible();
+      else await expect(messages).toContainText("First <reply>");
+      await expect(box).toHaveValue(edited ? "Next reply" : "First <reply>");
+      expect(sent()).toBe(1);
+      if (!edited) return;
+      await expect(box).toBeFocused();
+      expect(await box.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(1);
+      if (rejected) {
+        await expect(error).toContainText("First <reply>");
+      } else {
+        await submit(page).click();
+        await expect(messages.getByText("Next reply", { exact: true })).toHaveCount(1);
+        await expect(box).toHaveValue("");
+        expect(sent()).toBe(2);
+      }
+    }, rejected);
+  });
+}
+
+for (const rejected of [false, true]) {
+  test(`Inbox reply in flight: another conversation keeps its draft (${rejected ? "rejected" : "sent"})`, async ({ page }) => {
+    await withOpenThread(page, "other-thread", async () => {
+      await withOpenThread(page, "sending-thread", async () => {
+        await slowReply(page);
+        await replyBox(page).fill("First <reply>");
+        const done = replied(page);
+        await submit(page).click();
+        await page.locator(".conv-item").filter({ hasText: "other-thread" }).click();
+        await expect(page.locator("#thread")).toContainText("other-thread");
+        await replyBox(page).fill("Other draft");
+        await done;
+        await page.waitForLoadState("networkidle");
+        await expect(replyBox(page)).toHaveValue("Other draft");
+        const failure = page.locator("#thread > .notice-err");
+        if (rejected) await expect(failure).toContainText("Unsent reply to sending-thread: First <reply>");
+        else await expect(failure).toHaveCount(0);
+      }, rejected);
+    });
+  });
+}
+
+test("Inbox reply in flight: a composer that locks keeps both texts readable", async ({ page }) => {
+  await withOpenThread(page, "locks-in-flight", async () => {
+    await slowReply(page);
+    await replyBox(page).fill("First reply");
+    const done = replied(page);
+    await submit(page).click();
+    await replyBox(page).fill("Next reply");
+    const client = new Client({ connectionString: E2E_DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query("UPDATE channels SET deleted_at = now() WHERE platform_id = 'locks-in-flight'");
+    } finally {
+      await client.end();
+    }
+    await done;
+    const box = page.locator(".reply-locked textarea");
+    await expect(box).toHaveValue("First reply\n\nNext reply");
+    await expect(box).toBeEnabled();
+    await expect(box).toHaveAttribute("readonly", "");
   });
 });
 

@@ -324,3 +324,55 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test("a stale Queue edit keeps the draft visible for copying", async ({ page }) => {
+  const id = await seed("scheduled", `${PREFIX} original`, "now() + interval '10 minutes'");
+  await gotoOk(page, `/queue?open=${id}`);
+  await wired(page);
+  const panel = page.locator(".dl-detail");
+  await panel.getByLabel("Text").fill("my draft");
+  await db.query(`UPDATE deliveries SET payload = payload || '{"caption":"newer"}' WHERE id=$1`, [id]);
+  await panel.getByRole("button", { name: "Save text" }).click();
+  await expect(panel.getByRole("alert")).toContainText("my draft");
+  await expect(panel.getByLabel("Text")).toHaveValue("newer");
+  expect(await captionOf(id)).toBe("newer");
+});
+
+test("a stale Content edit shows both versions and accepts a revised description", async ({ page }) => {
+  const { rows: [item] } = await db.query(
+    "INSERT INTO content (workspace_id, title) VALUES ($1, 'Concurrent edits') RETURNING id", [workspaceId]);
+  try {
+    const { rows: [post] } = await db.query(
+      "INSERT INTO posts (workspace_id, content_id, platform, description, status) VALUES ($1, $2, 'facebook', 'original', 'planned') RETURNING id",
+      [workspaceId, item.id]);
+    const keys = [workspaceId, post.id];
+    const stored = async () => (await db.query("SELECT description FROM posts WHERE workspace_id=$1 AND id=$2", keys)).rows[0].description;
+    await gotoOk(page, `/content/${item.id}`);
+    const card = page.locator(`#post-card-${post.id}`);
+    const description = card.getByRole("textbox", { name: "Description" });
+    const save = async () => {
+      const response = page.waitForResponse(r => r.url().endsWith(`/posts/${post.id}/description`) && r.request().method() === "POST");
+      await card.getByRole("button", { name: "Save", exact: true }).click();
+      return (await response).status();
+    };
+    await card.getByRole("button", { name: "Edit" }).click();
+    await description.fill("my draft");
+    await db.query("UPDATE posts SET description='newer' WHERE workspace_id=$1 AND id=$2", keys);
+    expect(await save()).toBe(409);
+    const alert = card.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText("This post changed in the meantime");
+    await expect(alert).toContainText("my draft");
+    await expect(description).toHaveValue("newer");
+    expect(await stored()).toBe("newer");
+
+    await description.fill("revised");
+    expect(await save()).toBe(200);
+    await expect(card).toContainText("revised");
+    await expect(alert).toHaveCount(0);
+    expect(await stored()).toBe("revised");
+  } finally {
+    await db.query("DELETE FROM posts WHERE workspace_id=$1 AND content_id=$2", [workspaceId, item.id]);
+    await db.query("DELETE FROM content WHERE workspace_id=$1 AND id=$2", [workspaceId, item.id]);
+  }
+});

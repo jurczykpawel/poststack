@@ -1,3 +1,4 @@
+import { withRequestOrigin } from "@/lib/public-origin";
 import { getInstanceBrand, withBrand } from "@/lib/brand";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -33,6 +34,7 @@ export function buildApp(): Hono {
   const app = new Hono();
 
   app.use("*", securityHeaders());
+  app.use("*", (c, next) => withRequestOrigin(c.req.header("host"), next));
   app.use("*", async (c, next) => {
     const path = c.req.path;
     const asset = path.startsWith("/static/") || path.startsWith("/_astro/");

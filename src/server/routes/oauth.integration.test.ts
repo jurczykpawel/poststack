@@ -7,6 +7,7 @@ import type { Hono } from "hono";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 const APP = "http://localhost:3000";
+const OLD = "https://old.example:8443";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 
 let db: typeof import("@/lib/db").db;
@@ -28,6 +29,7 @@ beforeAll(async () => {
   process.env.ENCRYPTION_KEY = "0000000000000000000000000000000000000000000000000000000000000001";
   process.env.JWT_SECRET = "test-secret-at-least-32-characters-long";
   process.env.APP_URL = APP;
+  process.env.ADDITIONAL_APP_ORIGINS = OLD;
   process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
   ({ db } = await import("@/lib/db"));
   s = await import("@/db/schema");
@@ -84,18 +86,18 @@ function authorizeUrl(clientId: string, challenge: string, extra: Record<string,
 }
 
 /** Loads the consent screen with the session, submits it, returns the URL the browser is sent to. */
-async function consent(clientId: string, challenge: string, form: { access?: string; workspace_id?: string; decision?: string } = {}, extra: Record<string, string> = {}) {
-  const page = await app.request(authorizeUrl(clientId, challenge, extra), { headers: { cookie } });
+async function consent(clientId: string, challenge: string, form: { access?: string; workspace_id?: string; decision?: string } = {}, extra: Record<string, string> = {}, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) {
+  const page = await app.request(authorizeUrl(clientId, challenge, extra), { headers: { cookie, ...headers } });
   expect(page.status).toBe(200);
   const htmlText = await page.text();
   const hidden = Object.fromEntries([...htmlText.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2].replace(/&amp;/g, "&").replace(/&quot;/g, '"')]));
   const body = new URLSearchParams({ ...hidden, access: "read", workspace_id: WS_A, decision: "approve", ...form });
-  const res = await app.request("/oauth/authorize", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" }, body });
+  const res = await app.request("/oauth/authorize", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...headers }, body });
   const target = (await res.text()).match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
   return { res, target: target ? new URL(target) : null };
 }
 
-const token = (params: Record<string, string>) => app.request("/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(params) });
+const token = (params: Record<string, string>, headers: Record<string, string> = {}) => app.request("/oauth/token", { method: "POST", headers: { ...headers, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(params) });
 
 async function connectedClient(clientId: string, access = "read", workspace = WS_A) {
   const { verifier, challenge } = verifierPair();
@@ -124,6 +126,55 @@ const mcpStatus = async (accessToken: string) => (await app.request("/mcp", {
 // ─── tests ────────────────────────────────────────────────────────────────────
 
 describe.skipIf(!TEST_DB)("OAuth for /mcp (real app + Postgres)", () => {
+  it("keeps discovery URLs local to each configured host", async () => {
+    await Promise.all(["OLD.example:8443", "evil.example", "old.example"].map(async (host, index) => {
+      const base = index === 0 ? OLD : APP;
+      const get = async (path: string) => (await app.request(path, { headers: { host } })).json();
+      expect(await get("/.well-known/oauth-authorization-server")).toMatchObject({
+        issuer: base, authorization_endpoint: `${base}/oauth/authorize`, token_endpoint: `${base}/oauth/token`,
+        registration_endpoint: `${base}/oauth/register`, revocation_endpoint: `${base}/oauth/revoke`,
+      });
+      expect(await get("/.well-known/oauth-protected-resource/mcp")).toMatchObject({
+        resource: `${base}/mcp`, authorization_servers: [base],
+      });
+    }));
+  });
+
+  it("refreshes a token issued before APP_URL changed", async () => {
+    const { env } = await import("@/lib/env");
+    const { body: { client_id } } = await register();
+    const { tokens } = await connectedClient(client_id);
+    const host = new URL(APP).host;
+    try {
+      env.APP_URL = "https://new.example";
+      env.ADDITIONAL_APP_ORIGINS.set(host, APP);
+      const refreshed = await token({
+        grant_type: "refresh_token", client_id, refresh_token: tokens.refresh_token, resource: `${APP}/mcp`,
+      }, { host });
+      expect(refreshed.status).toBe(200);
+    } finally {
+      env.APP_URL = APP;
+      env.ADDITIONAL_APP_ORIGINS.delete(host);
+    }
+  });
+
+  it("issues and refreshes tokens on the additional address", async () => {
+    const { body: { client_id } } = await register();
+    const { verifier, challenge } = verifierPair();
+    const headers = { host: new URL(OLD).host, origin: OLD };
+    const resource = `${OLD}/mcp`;
+    const { target } = await consent(client_id, challenge, {}, { resource }, headers);
+    expect(target?.searchParams.get("iss")).toBe(OLD);
+    const code = target!.searchParams.get("code")!;
+    const issued = await token({ grant_type: "authorization_code", client_id, code, code_verifier: verifier, redirect_uri: REDIRECT, resource }, headers);
+    expect(issued.status).toBe(200);
+    const refresh = { grant_type: "refresh_token", client_id, refresh_token: (await issued.json()).refresh_token };
+    const bad = await token({ ...refresh, resource: "https://evil.example/mcp" }, headers);
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "invalid_target" });
+    expect((await token({ ...refresh, resource }, headers)).status).toBe(200);
+  });
+
   it("discovery: 401 points at resource metadata, which points at this authorization server", async () => {
     const res = await app.request("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(401);

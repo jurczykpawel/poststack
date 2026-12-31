@@ -130,3 +130,39 @@ test("Compose schedules a Facebook text post with the Facebook limit", async ({ 
     await client.end();
   }
 });
+
+// The request never reaches the server, so no post is created.
+test("Compose shows progress from the click until the answer arrives", async ({ page }) => {
+  await page.goto("/compose");
+  await page.getByRole("button", { name: "Brand", exact: true }).click();
+  await page.getByRole("option", { name: "E2E Brand", exact: true }).click();
+  await page.locator("label.fld").filter({ has: page.locator("select[aria-label='Content type']") }).locator("button.ps-trigger").click();
+  await page.getByRole("option", { name: "Text", exact: true }).click();
+  await page.getByLabel("Title (internal)").fill("Slow answer");
+  await page.getByPlaceholder("Write the caption every channel shares…").fill("Hello");
+  const on = page.locator(".target.on");
+  while (await on.filter({ hasNotText: "FB Page" }).count()) await on.filter({ hasNotText: "FB Page" }).first().click();
+  await page.getByRole("button", { name: "Schedule", exact: true }).click();
+  await page.locator("input[x-model='scheduleAt']").fill(new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 16));
+  const submit = page.locator("form.compose-form button[type='submit']");
+  await expect(submit).toHaveText("Schedule");
+  await page.route("**/session/check*", (route) => route.fulfill({ status: 401, headers: { "X-PS-Session-Expired": "1" } }));
+  await submit.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+  await expect(submit).toHaveText("Schedule"); // nothing was sent, so nothing is in progress
+  await page.unroute("**/session/check*");
+  // Playwright cannot read a page with a navigation under way, so the page notes its own label when it is left.
+  await submit.evaluate((button) => window.addEventListener("pagehide", () => sessionStorage.setItem("last-label", button.textContent!.trim())));
+  let checked = () => {};
+  const check = new Promise<void>((resolve) => { checked = resolve; });
+  await page.route("**/session/check*", async (route) => { await check; await route.continue(); });
+  await page.route(/\/compose(\?|$)/, (route) => route.fulfill({ contentType: "text/html", body: "<p>Answered</p>" }));
+  await submit.click();
+  await expect(submit).toHaveText("Scheduling…");
+  checked();
+  await expect(page.getByText("Answered")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("last-label"))).toBe("Scheduling…");
+  await page.unroute(/\/compose(\?|$)/);
+  await page.goBack();
+  await expect(submit).toHaveText(/Schedule|Create & open/);
+});

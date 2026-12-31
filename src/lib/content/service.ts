@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { TIKTOK_COMMENT_TOO_LONG, repliesPublicly, tiktokRuleReplyTooLong } from "@/lib/platforms/tiktok";
 import type { PgColumn } from "drizzle-orm/pg-core";
@@ -306,9 +307,26 @@ async function lockPost(id: string, workspaceId: string, tx: DbTx): Promise<Post
 /** Who is changing the post and whether the creator agreed to the new TikTok submission. */
 export interface PatchConsent { actor: AuditActor; tiktokConsent?: boolean }
 
-async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx, consent?: PatchConsent): Promise<PostRow | undefined> {
+export const TEXT_CHANGED = "This post changed in the meantime. Your text was not saved.";
+export const textMarker = (text: string) => createHash("sha256").update(text).digest("hex");
+
+export function postMarker(post: PostRow, fields: string): string {
+  return fields + "." + textMarker(JSON.stringify([
+    post.description, post.language, fields.includes("url") && post.article_url,
+    fields.includes("collab") && post.instagram_collaborators,
+    fields.includes("alt") && post.instagram_alt_texts,
+    fields.includes("trial") && post.instagram_trial_reel,
+  ]));
+}
+
+function checkMarker(seen: string, current: string) {
+  if (seen !== current) throw new ApiError("conflict", TEXT_CHANGED, 409);
+}
+
+async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostWritable>, tx: DbTx, consent?: PatchConsent, seenText?: string): Promise<PostRow | undefined> {
   const existing = await lockPost(id, workspaceId, tx);
   if (!existing) return undefined;
+  if (seenText !== undefined) checkMarker(seenText, postMarker(existing, seenText.split(".")[0]!));
   assertReplyFits(patch.platform ?? existing.platform, patch.autoReply);
   await assertCollaboratorsLicensed(patch.instagramCollaborators);
   if (patch.scheduledDate !== undefined && existing.delivery_id) {
@@ -370,16 +388,16 @@ async function patchPostTx(id: string, workspaceId: string, patch: Partial<PostW
   return row;
 }
 
-export async function patchPost(id: string, workspaceId: string, patch: Partial<PostWritable>, consent?: PatchConsent): Promise<PostRow | undefined> {
+export async function patchPost(id: string, workspaceId: string, patch: Partial<PostWritable>, consent?: PatchConsent, seenText?: string): Promise<PostRow | undefined> {
   await assertContentWorkspace(patch.contentId, workspaceId, db);
-  return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx, consent));
+  return db.transaction((tx) => patchPostTx(id, workspaceId, patch, tx, consent, seenText));
 }
 
 /** Change what an unsent delivery will publish. A linked editorial post stays the source of its caption. */
-export async function editDeliveryText(id: string, workspaceId: string, text: string): Promise<void> {
+export async function editDeliveryText(id: string, workspaceId: string, text: string, seenText?: string): Promise<void> {
   const value = text.trim();
   await db.transaction(async (tx) => {
-    const linked = await tx.select({ id: posts.id }).from(posts)
+    const linked = await tx.select({ id: posts.id, description: posts.description }).from(posts)
       .where(and(eq(posts.workspace_id, workspaceId), eq(posts.delivery_id, id))).orderBy(posts.id).for("update");
     const [delivery] = await tx.select().from(deliveries)
       .where(and(eq(deliveries.id, id), eq(deliveries.workspace_id, workspaceId))).for("update");
@@ -387,6 +405,10 @@ export async function editDeliveryText(id: string, workspaceId: string, text: st
     if (delivery.tiktok_confirmation === "required") throw new ApiError("conflict", "Review the TikTok settings to change this post", 409);
     assertContentEditable(delivery);
     await assertDeliveryChannel(id, workspaceId, tx);
+    if (seenText !== undefined) {
+      const current = linked.length ? linked[0]!.description : (delivery.payload as PublishRequest).caption;
+      checkMarker(seenText, textMarker(current ?? ""));
+    }
     if (linked.length) {
       for (const post of linked) await patchPostTx(post.id, workspaceId, { description: value }, tx);
       return;

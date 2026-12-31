@@ -52,7 +52,7 @@ try {
     console.log(`[migrate] reconcile ${file} ok`);
   }
   step = "queue migrations";
-  await runMigrations({ pgPool: pool });
+  await runMigrations({ connectionString });
 } catch (error) {
   console.error(`[migrate] ${step} failed:`, loggable(error));
   process.exitCode = 1;
