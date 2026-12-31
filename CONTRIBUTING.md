@@ -1,4 +1,4 @@
-# Contributing to PostStack
+# Contributing to Upsome
 
 ## Development Setup
 
@@ -50,7 +50,7 @@ See `src/lib/platforms/base.ts` for the full interface and JSDoc.
 
 ## Adding a New Mailbox Provider (Email)
 
-PostStack extensibly supports email (Gmail, Outlook, ProtonMail, etc.) by implementing the `EmailProvider` base class. See [docs/ADDING_A_MAILBOX_PROVIDER.md](docs/ADDING_A_MAILBOX_PROVIDER.md) for a complete step-by-step guide — it covers OAuth flow, message polling, sending, and threading integration.
+Upsome extensibly supports email (Gmail, Outlook, ProtonMail, etc.) by implementing the `EmailProvider` base class. See [docs/ADDING_A_MAILBOX_PROVIDER.md](docs/ADDING_A_MAILBOX_PROVIDER.md) for a complete step-by-step guide — it covers OAuth flow, message polling, sending, and threading integration.
 
 ## Code Style
 
@@ -85,6 +85,6 @@ npm run db:migrate   # applies pending migrations
 
 ## License & Contributor Agreement
 
-PostStack is released under the [Elastic License 2.0](LICENSE) (source-available).
+Upsome is released under the [Elastic License 2.0](LICENSE) (source-available).
 
 By submitting a contribution you agree to the [Contributor License Agreement](CLA.md): you license your contribution under the project's license **and** grant the maintainer the right to relicense it in the future (so the project can, for example, move to a more permissive license later). You retain copyright to your contribution.

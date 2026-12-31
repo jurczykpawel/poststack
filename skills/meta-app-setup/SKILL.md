@@ -1,9 +1,9 @@
 ---
 name: meta-app-setup
-description: Set up the Meta (Facebook/Instagram) app for a PostStack instance end to end in the user's own browser — create the app, permissions, webhooks, redirect URIs, Instagram Business Login, Live mode — then connect the user's Page / Instagram account and verify it. Use when someone says "set up Meta for PostStack", "connect Facebook/Instagram to PostStack", "create the Meta app for me", "Instagram DMs don't arrive", or hits a Meta setup error.
+description: Set up the Meta (Facebook/Instagram) app for an Upsome instance end to end in the user's own browser — create the app, permissions, webhooks, redirect URIs, Instagram Business Login, Live mode — then connect the user's Page / Instagram account and verify it. Use when someone says "set up Meta for Upsome", "connect Facebook/Instagram to Upsome", "create the Meta app for me", "Instagram DMs don't arrive", or hits a Meta setup error.
 ---
 
-# Meta app setup for PostStack (agent-driven)
+# Meta app setup for Upsome (agent-driven)
 
 You do the clicking in the **user's own browser**, where they are already signed in to Facebook and
 Instagram. This skill tells you **what** to click, type and check. **How** you drive the browser is
@@ -59,7 +59,7 @@ has to return `ping123`. If it doesn't, fix the instance before you go any furth
 
 ### 1. Create the app
 `developers.facebook.com/apps` → **Create App**.
-- **App details:** name, for example "PostStack" plus the instance name. Keep the contact email.
+- **App details:** name, for example "Upsome" plus the instance name. Keep the contact email.
 - **Use cases:** switch the filter to **All** and select **Manage everything on your Page**,
   **Manage messaging & content on Instagram**, and **Engage with customers on Messenger from Meta**.
 - **Business:** the user's portfolio. An unverified business is fine.
@@ -145,17 +145,17 @@ Open each URL below in the user's browser. Each one must reach a consent screen 
 Meta error pages name the exact problem:
 - "URL blocked" or a redirect error means step 6 or 7 is incomplete.
 - "Invalid Scopes: X" means a permission is missing from step 3; for the live-video scope
-  requested by older PostStack versions, see the troubleshooting table below.
+  requested by older Upsome versions, see the troubleshooting table below.
 
 ### 11. Connect and verify
-Sign in to the PostStack dashboard → **Channels** → **+ Connect channel**. Three Meta tiles, one per connection type.
+Sign in to the Upsome dashboard → **Channels** → **+ Connect channel**. Three Meta tiles, one per connection type.
 Connect the ones the user needs (usually all three):
 
 **a) Facebook Page tile: the Page (publishing, comments, Messenger).** On Facebook's screens:
 - **Continue as <user>**.
 - **Choose the Pages:** pick **Opt in to current Pages only** and tick only the Pages the user wants in
-  PostStack. Check the count shown, e.g. "1 Asset Selected".
-- **Choose the Businesses:** keep the business that owns those Pages. PostStack needs `business_management`,
+  Upsome. Check the count shown, e.g. "1 Asset Selected".
+- **Choose the Businesses:** keep the business that owns those Pages. Upsome needs `business_management`,
   because Pages owned by a business portfolio are invisible without it.
 - **Review → Save → Got it.**
 - ✅ The URL is `/channels?connected=facebook&count=<N>`, where N equals the Pages you ticked.
@@ -181,14 +181,14 @@ Page and its Instagram account.
 The final click (Continue / Save / Allow) on each consent screen belongs to **the user**, unless they have
 explicitly asked you to do it for them.
 - ✅ Every connected channel shows status **active**.
-- ✅ A DM from a *different* account to the connected one appears in the PostStack Inbox within
+- ✅ A DM from a *different* account to the connected one appears in the Upsome Inbox within
   seconds. If it doesn't, check Live mode (step 9), the webhook fields (steps 5 and 7), and the
   Instagram Tester role (step 8).
 
 ### 12. Optional: One Token Setup (System User — connects every Page and IG account at once)
 Use it when the user has several Pages / IG accounts in one Meta business, or wants a token that never expires.
 Verified end to end on TEST on 2026-10-27. Concepts and the scope table: `docs/META_SYSTEM_USER_SETUP.md`.
-1. `business.facebook.com/latest/settings/system_users?business_id=<id>` → **Add** → name (e.g. "PostStack"),
+1. `business.facebook.com/latest/settings/system_users?business_id=<id>` → **Add** → name (e.g. "Upsome"),
    role **Employee**. The role dropdown ignored scripted clicks; ArrowDown on the combobox opened it. Meta may
    ask the user to accept the Non-discrimination policy for system users.
 2. **Assign assets:**
@@ -217,8 +217,8 @@ Verified end to end on TEST on 2026-10-27. Concepts and the scope table: `docs/M
 |---|---|
 | `/channels?error=oauth_failed` | Read the instance log line starting with `[oauth/`. It quotes Meta's error. |
 | Log: `long-lived exchange failed … "Unsupported request - method type: get"` | The Instagram account has no accepted **Instagram Tester** role (step 8). |
-| "Invalid Scopes: publish_video" on the Facebook dialog | Older versions of PostStack requested this live-video scope, which apps created with use cases cannot add. Update PostStack and retry connecting the Page. |
-| `/channels?error=no_pages` although you picked a Page | Older versions of PostStack did not request `business_management`, so `/me/accounts` could omit Pages owned by a business portfolio. Update PostStack, verify this permission in step 3, and reconnect, selecting the business portfolio and Page in the consent dialog. |
+| "Invalid Scopes: publish_video" on the Facebook dialog | Older versions of Upsome requested this live-video scope, which apps created with use cases cannot add. Update Upsome and retry connecting the Page. |
+| `/channels?error=no_pages` although you picked a Page | Older versions of Upsome did not request `business_management`, so `/me/accounts` could omit Pages owned by a business portfolio. Update Upsome, verify this permission in step 3, and reconnect, selecting the business portfolio and Page in the consent dialog. |
 | "That channel needs a PRO license" | FREE allows one channel per Meta platform. Remove an old channel or add a license. |
 | "The callback URL or verify token couldn't be validated" | The instance isn't reachable over HTTPS at `/api/webhooks/meta`, or its `META_WEBHOOK_VERIFY_TOKEN` differs. |
 | Webhook "Test" arrives but real DMs don't | The app isn't Live (step 9), or the IG channel was connected through Facebook only (use step 7). |

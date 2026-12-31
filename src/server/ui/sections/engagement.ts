@@ -1,3 +1,4 @@
+import { BRAND } from "@/lib/brand";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html } from "hono/html";
 import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
@@ -86,13 +87,13 @@ async function postDetail(workspaceId: string, key: PostKey, chans: Channel[]) {
     recentReactors(workspaceId, key, WHO_LIMIT),
   ]);
   if (!facts) return undefined;
-  // Ours: built from our rows. Only a post made outside PostStack is read (once) from the platform.
+  // Ours: built from our rows. Only a post made outside Upsome is read (once) from the platform.
   const card = (linked?.deliveryId && await deliveryPostCard(workspaceId, linked.deliveryId))
     || (linked ? { platform: channel.platform, channelName: channelName(channel), text: linked.text, imageUrl: null, video: false, url: null, at: null } : await externalPostCard(workspaceId, channel.id, key.postId));
   if (card) card.url ??= safeUrl(linked?.url) ?? (channel.platform === "facebook" ? `https://www.facebook.com/${key.postId}` : null);
   const others = facts.total - who.length;
   return {
-    title: linked ? "Post published with PostStack" : "Post made outside PostStack",
+    title: linked ? `Post published with ${BRAND.name}` : `Post made outside ${BRAND.name}`,
     body: html`${card ? postPreview(card) : ""}<dl class="dl-facts">
         <dt>Reactions</dt><dd>${fmtCount(facts.total)}</dd>
         <dt>Breakdown</dt><dd>${breakdown(facts)}</dd>

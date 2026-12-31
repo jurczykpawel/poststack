@@ -22,6 +22,8 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   IMAGE: ghcr.io/jurczykpawel/poststack
+  NEW_IMAGE: ghcr.io/jurczykpawel/upsome
+  NEW_WORKER_IMAGE: ghcr.io/jurczykpawel/upsome-worker
   WORKER_IMAGE: ghcr.io/jurczykpawel/poststack-worker
 
 jobs:
@@ -78,7 +80,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Decide image tags (pre-releases never move :latest)
         id: image-tags
-        run: scripts/ci/image-tags.sh "$GITHUB_REF_NAME" "$IMAGE" "$WORKER_IMAGE" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/image-tags.sh "$GITHUB_REF_NAME" "$IMAGE" "$WORKER_IMAGE" "$NEW_IMAGE" "$NEW_WORKER_IMAGE" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build and push web

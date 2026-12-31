@@ -1,3 +1,4 @@
+import { BRAND } from "@/lib/brand";
 import { registerTikTokConfirmation } from "./tiktok-confirmation";
 import { rescheduleForm } from "../components/reschedule";
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -276,6 +277,6 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
     const { seenStatus, seenAttempts } = await c.req.parseBody();
     return retryPost(id, ws, seenStatus ? { status: String(seenStatus), attempts: Number(seenAttempts) } : undefined);
   }, () => "Post re-queued"));
-  r.post("/queue/:id/delete", guard, action((ws, id) => deleteUnknownPublication(id, ws), () => "Post deleted from PostStack"));
+  r.post("/queue/:id/delete", guard, action((ws, id) => deleteUnknownPublication(id, ws), () => `Post deleted from ${BRAND.name}`));
   r.post("/queue/:id/cancel", guard, action((ws, id) => cancelDelivery(id, ws), () => "Post canceled"));
 }

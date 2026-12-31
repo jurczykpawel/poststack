@@ -147,12 +147,12 @@ test("Problem alerts card lives in Webhooks → Outgoing, saves in place, and is
   await gotoOk(page, "/webhooks#outgoing");
   const card = page.locator(".card").filter({ has: page.getByRole("heading", { name: "Problem alerts" }) });
   await expect(card).toContainText("a token is nearing expiry");
-  await card.getByLabel("Webhook URL", { exact: true }).fill("https://hooks.example.com/poststack-alerts");
+  await card.getByLabel("Webhook URL", { exact: true }).fill("https://hooks.example.com/upsome-alerts");
   await card.getByText("Advanced: headers and message template").click();
   await card.getByLabel(/Custom headers/).fill("Authorization: Bearer e2e-secret");
   await card.getByRole("button", { name: "Save", exact: true }).click();
   await expect(card.getByText("Alert webhook saved.")).toBeVisible();
-  await expect(card.locator("code").first()).toHaveText("https://hooks.example.com/poststack-alerts");
+  await expect(card.locator("code").first()).toHaveText("https://hooks.example.com/upsome-alerts");
   await expect(card).toContainText("1 custom header(s)");
   await expect(card).not.toContainText("e2e-secret");
   for (const [width, theme] of [[1440, "dark"], [390, "light"]] as const) {

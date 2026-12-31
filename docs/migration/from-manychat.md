@@ -1,13 +1,13 @@
 # Migrating from ManyChat (and Chatfuel)
 
-ManyChat charges a subscription that grows with your contact count. PostStack is self-hosted: your
+ManyChat charges a subscription that grows with your contact count. Upsome is self-hosted: your
 subscribers, tags, and automations live on your own server with no per-contact fee. This guide covers what
 to bring over and how.
 
 Migration from ManyChat has three parts:
 
 1. **Subscribers & tags** — exportable as CSV, brought into your CRM.
-2. **Automations / flows** — *not* exportable; rebuilt as PostStack rules & sequences (see
+2. **Automations / flows** — *not* exportable; rebuilt as Upsome rules & sequences (see
    [rebuild-automations.md](rebuild-automations.md)).
 3. **Conversation history** — not migratable (ManyChat exports the current contact state, not full threads).
 
@@ -30,7 +30,7 @@ Anna K,annak_design,anna@example.com,true,"customer,vip",Warsaw
 
 ## 2. Field mapping
 
-| CSV column | PostStack target | Notes |
+| CSV column | Upsome target | Notes |
 |------------|------------------|-------|
 | Name | `contacts.display_name` | |
 | Email | `contacts.email` | |
@@ -105,18 +105,18 @@ node docs/migration/import-contacts.mjs path/to/audience.csv
 
 This is the part people worry about most, and it's usually quick. See
 [rebuild-automations.md](rebuild-automations.md) for a side-by-side of common ManyChat flow patterns
-(keyword → DM, comment → DM, story reply) and how to express each as a PostStack rule or sequence.
+(keyword → DM, comment → DM, story reply) and how to express each as an Upsome rule or sequence.
 
 ## 6. Stay in sync with your other tools (webhooks)
 
 If you pipe new subscribers into a CRM, an email tool, or a spreadsheet, you don't have to poll. Register
-an outbound webhook (`webhooks:write` scope, Pro) and PostStack will POST you a signed event the moment a
+an outbound webhook (`webhooks:write` scope, Pro) and Upsome will POST you a signed event the moment a
 new contact is created — whether from an import, a fresh DM, or a comment:
 
 ```bash
 curl -s -X POST https://your-instance/api/v1/webhooks \
   -H "Authorization: Bearer sk_live_your_key" -H "Content-Type: application/json" \
-  -d '{ "url": "https://your-app.example.com/hooks/poststack", "event_types": ["contact.created"] }'
+  -d '{ "url": "https://your-app.example.com/hooks/upsome", "event_types": ["contact.created"] }'
 # → { "data": { "id": "…", "secret": "whsec_…", "event_types": ["contact.created"], "active": true } }
 ```
 

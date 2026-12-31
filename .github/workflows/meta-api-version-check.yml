@@ -101,7 +101,7 @@ jobs:
         run: |
           BODY_FILE="$RUNNER_TEMP/issue-body.md"
           {
-            echo "Meta Graph API ${NEXT} is available; PostStack remains on ${CURRENT}."
+            echo "Meta Graph API ${NEXT} is available; Upsome remains on ${CURRENT}."
             echo
             echo "No version-bump PR was created. Run **Meta API Version Check** manually with"
             echo "confirm_live_probe=true after configuring the dedicated test-asset secrets documented"
@@ -160,7 +160,7 @@ jobs:
         continue-on-error: true
         run: npm test
 
-      - name: Probe every live Meta API surface used by PostStack
+      - name: Probe every live Meta API surface used by Upsome
         if: steps.version.outputs.exists == 'true' && steps.existing.outputs.skip != 'true' && steps.mode.outputs.strict == 'true'
         id: probe
         continue-on-error: true
@@ -211,7 +211,7 @@ jobs:
             echo "### Before merging (mandatory)"
             echo "- [ ] Deploy to TEST and send one real Instagram DM from a connected account (the probe"
             echo "      only checks the IG send contract against an unknown recipient)."
-            echo "- [ ] Review the changelog sections below and confirm none affects PostStack."
+            echo "- [ ] Review the changelog sections below and confirm none affects Upsome."
             echo
             cat "$RUNNER_TEMP/changelog-digest.md"
             if [ -n "$ISSUE_NUMBER" ]; then echo; echo "Closes #${ISSUE_NUMBER}"; fi

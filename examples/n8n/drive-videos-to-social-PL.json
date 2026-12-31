@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Wideo z Drive → posty social media",
+  "name": "Upsome: Wideo z Drive → posty social media",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 720,
         "height": 460,
-        "content": "## Publikuj nowe wideo z Google Drive w social mediach z podpisem od AI, przez PostStacka\n\n### Jak to działa\nWrzucasz gotowe wideo do folderu na Drive i odchodzisz od biurka: trigger łapie nowy plik, workflow udostępnia go publicznym linkiem (PostStack pobiera plik raz, od razu), OpenAI pisze caption + hashtagi z nazwy pliku w Twoim brand voice, a wideo jest publikowane przez [PostStacka](https://poststack.techskills.academy) - self-hostowaną platformę publikacji social media - na każdy wskazany kanał, jednym API.\n\n### Konfiguracja\n1. W PostStacku utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja PostStack Pro.\n2. Skopiuj id kanałów z **Channels** (kanały wspierające wideo: Facebook, Instagram Reels).\n3. Uzupełnij **Configuration (EDIT ME)**: adres PostStacka, klucz API, id kanałów po przecinku i brand voice.\n4. Podłącz konto Google w **Watch the Folder** i **Share the Video**, wskaż obserwowany folder, i podłącz OpenAI w **Write the Caption**.\n5. Aktywuj - i nazywaj pliki wideo opisowo (caption powstaje z nazwy pliku).\n\n### Możliwości modyfikacji\nChcesz bogatsze podpisy? Wepnij transkrypcję (OpenAI Whisper) między **Share the Video** a **Write the Caption** i podaj transkrypt do promptu. Krok udostępniania nadaje dostęp anyone-with-link - podmień na własny hosting, jeśli to nieakceptowalne."
+        "content": "## Publikuj nowe wideo z Google Drive w social mediach z podpisem od AI, przez Upsome\n\n### Jak to działa\nWrzucasz gotowe wideo do folderu na Drive i odchodzisz od biurka: trigger łapie nowy plik, workflow udostępnia go publicznym linkiem (Upsome pobiera plik raz, od razu), OpenAI pisze caption + hashtagi z nazwy pliku w Twoim brand voice, a wideo jest publikowane przez [Upsome](https://upsome.app) - self-hostowaną platformę publikacji social media - na każdy wskazany kanał, jednym API.\n\n### Konfiguracja\n1. W Upsome utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja Upsome Pro.\n2. Skopiuj id kanałów z **Channels** (kanały wspierające wideo: Facebook, Instagram Reels).\n3. Uzupełnij **Configuration (EDIT ME)**: adres Upsome, klucz API, id kanałów po przecinku i brand voice.\n4. Podłącz konto Google w **Watch the Folder** i **Share the Video**, wskaż obserwowany folder, i podłącz OpenAI w **Write the Caption**.\n5. Aktywuj - i nazywaj pliki wideo opisowo (caption powstaje z nazwy pliku).\n\n### Możliwości modyfikacji\nChcesz bogatsze podpisy? Wepnij transkrypcję (OpenAI Whisper) między **Share the Video** a **Write the Caption** i podaj transkrypt do promptu. Krok udostępniania nadaje dostęp anyone-with-link - podmień na własny hosting, jeśli to nieakceptowalne."
       }
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "id": "sticky-publish",
-      "name": "Section: Publish via PostStack",
+      "name": "Section: Publish via Upsome",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -62,7 +62,7 @@
         "color": 7,
         "width": 1420,
         "height": 220,
-        "content": "## Publikacja przez PostStacka\nRozwiązuje Twoje kanały, tworzy jeden post wideo na kanał i publikuje każdy."
+        "content": "## Publikacja przez Upsome\nRozwiązuje Twoje kanały, tworzy jeden post wideo na kanał i publikuje każdy."
       }
     },
     {
@@ -100,8 +100,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -129,7 +129,7 @@
           "stripBinary": false
         }
       },
-      "notes": "channelIds: comma-separated ids from PostStack -> Channels (video-capable)."
+      "notes": "channelIds: comma-separated ids from Upsome -> Channels (video-capable)."
     },
     {
       "id": "share-1",
@@ -156,7 +156,7 @@
         },
         "options": {}
       },
-      "notes": "Grants anyone-with-link read access so PostStack can ingest the file. Revoke later if you like - PostStack stores its own copy at publish time."
+      "notes": "Grants anyone-with-link read access so Upsome can ingest the file. Revoke later if you like - Upsome stores its own copy at publish time."
     },
     {
       "id": "ai-1",
@@ -201,7 +201,7 @@
       "parameters": {
         "jsCode": "const out = $input.first().json;\nlet text = (out.message && out.message.content) || out.output || out.text || (out.choices && out.choices[0] && out.choices[0].message.content) || '';\nif (typeof text !== 'string') text = JSON.stringify(text);\n\nlet caption = '';\nlet hashtags = '';\ntry {\n  const match = text.match(/\\{[\\s\\S]*\\}/);\n  const parsed = JSON.parse(match ? match[0] : text);\n  caption = String(parsed.caption || '').trim();\n  hashtags = String(parsed.hashtags || '').trim();\n} catch (e) {\n  caption = text.trim();\n}\nif (!caption) throw new Error('The model returned no caption');\n\nconst file = $('Watch the Folder').first().json;\nreturn [{ json: { caption, hashtags, videoUrl: `https://drive.google.com/uc?export=download&id=${file.id}` } }];"
       },
-      "notes": "The uc?export=download link serves the raw file for public files - what PostStack's media ingest needs."
+      "notes": "The uc?export=download link serves the raw file for public files - what Upsome's media ingest needs."
     },
     {
       "id": "channels-1",
@@ -214,7 +214,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Configuration (EDIT ME)').item.json.postStackUrl }}/api/v1/channels",
+        "url": "={{ $('Configuration (EDIT ME)').item.json.upsomeUrl }}/api/v1/channels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -243,12 +243,12 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Parse the Draft').first().json;\nconst channels = $input.first().json.data || [];\n\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in PostStack - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    videoUrl: draft.videoUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Parse the Draft').first().json;\nconst channels = $input.first().json.data || [];\n\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in Upsome - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    videoUrl: draft.videoUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
       }
     },
     {
       "id": "create-1",
-      "name": "Create Post in PostStack",
+      "name": "Create Post in Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -278,7 +278,7 @@
           "timeout": 120000
         }
       },
-      "notes": "videoUrl instead of mediaUrl - PostStack ingests and stores the video at create/publish time."
+      "notes": "videoUrl instead of mediaUrl - Upsome ingests and stores the video at create/publish time."
     },
     {
       "id": "prep-1",
@@ -290,7 +290,7 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
       },
       "notes": "Pairs each created post with its target channel. URLs built here - n8n template validation dislikes multi-part expressions in URL fields."
     },
@@ -400,14 +400,14 @@
       "main": [
         [
           {
-            "node": "Create Post in PostStack",
+            "node": "Create Post in Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Create Post in PostStack": {
+    "Create Post in Upsome": {
       "main": [
         [
           {
@@ -436,6 +436,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

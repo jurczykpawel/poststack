@@ -430,7 +430,7 @@ export async function deletePost(id: string, workspaceId: string): Promise<boole
   return db.transaction((tx) => deletePostTx(id, workspaceId, tx));
 }
 
-/** Removes an unconfirmed publication from PostStack: every post sharing it, then the publication itself. */
+/** Removes an unconfirmed publication from Upsome: every post sharing it, then the publication itself. */
 export async function deleteUnknownPublication(deliveryId: string, workspaceId: string): Promise<void> {
   await db.transaction(async (tx) => {
     const linked = await tx.select({ id: posts.id }).from(posts)

@@ -25,7 +25,7 @@ const META_HOSTS = ["facebook.com", "fbcdn.net"];
 /**
  * PSA10: debug_token MUST use this app's token (`app_id|app_secret`), never the master token itself.
  * Without app creds the only option would be to echo the master token, and then debug_token merely
- * confirms it's *a* valid Meta token — ANY Meta token from ANY app would pass and PostStack would mint
+ * confirms it's *a* valid Meta token — ANY Meta token from ANY app would pass and Upsome would mint
  * + persist Page tokens from it. So we hard-require app creds for the managed connection.
  */
 async function debugTokenAccessToken(): Promise<string> {

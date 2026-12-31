@@ -17,11 +17,11 @@ describe("instance public pages", () => {
   it.each(["/", "/about"])("identifies the developer only on standard %s", async path => {
     const render = async () => (await landingRoutes.request(path)).text();
     const standard = await render();
-    expect(standard).toContain('PostStack is developed by <a href="https://techskills.academy">TechSkills Academy</a>.');
+    expect(standard).toContain('Upsome is developed by <a href="https://techskills.academy">TechSkills Academy</a>.');
     const custom = await withBrand({ ...DEFAULT_BRAND, name: "Orchard", footer: "Orchard workspace" }, render);
     expect(custom).not.toContain("TechSkills Academy");
     if (path === "/") {
-      for (const tag of ["title", "h1"]) expect(standard).toContain(`<${tag}>PostStack: publishing workspace for creators</${tag}>`);
+      for (const tag of ["title", "h1"]) expect(standard).toContain(`<${tag}>Upsome: publishing workspace for creators</${tag}>`);
       expect(custom).toContain("<title>Your publishing workspace · Orchard</title>");
       expect(custom).toContain("<h1>Your publishing workspace</h1>");
     }
@@ -29,7 +29,7 @@ describe("instance public pages", () => {
 
   it("presents a product illustration and instance access guidance without a tall bare capture", async () => {
     const home = await (await landingRoutes.request("/")).text();
-    expect(home.match(/src="\/favicon.svg" alt="PostStack"/g)).toHaveLength(2);
+    expect(home.match(/src="\/favicon.svg" alt="Upsome"/g)).toHaveLength(2);
     expect(home).toContain('class="workspace-illustration"');
     expect(home).toContain('Example workflow');
     expect(home).toContain('Access to this instance');
@@ -100,7 +100,7 @@ describe("instance public pages", () => {
     const body = await withBrand({ ...DEFAULT_BRAND, name: 'Orchard <Studio>', contactEmail: 'help@orchard.example', publicUrl: 'https://orchard.example' }, async () => (await landingRoutes.request('/features')).text());
     expect(body).toContain('Orchard &lt;Studio&gt;');
     expect(body).toContain('http://localhost:3000/features');
-    expect(body).not.toContain('PostStack');
+    expect(body).not.toContain('Upsome');
     expect(body).not.toMatch(/TikTok|Facebook|Instagram|YouTube|LinkedIn|Gmail|Threads/);
     expect(body).toContain('Telegram');
     expect(body).not.toContain('help@orchard.example');
@@ -188,7 +188,7 @@ describe("instance public pages", () => {
       for (const value of ["YouTube data", "Orchard uses YouTube API Services", "kept for up to 30 days", "within 7 days", 'href="https://www.google.com/policies/privacy"', 'href="https://security.google.com/settings/security/permissions"', 'href="/contact"']) expect(privacy).toContain(value);
       const terms = await (await landingRoutes.request("/terms")).text();
       expect(terms).toContain('href="https://www.youtube.com/t/terms"');
-      for (const body of [privacy, terms]) expect(body).not.toContain("PostStack");
+      for (const body of [privacy, terms]) expect(body).not.toMatch(/PostStack|Upsome/);
     });
   });
   it("uses APP_URL for canonical, social and discovery addresses", async () => {

@@ -1,3 +1,4 @@
+import { BRAND } from "@/lib/brand";
 import { EDITABLE_STATUSES } from "@/lib/deliveries/service";
 import { ApiError } from "@/lib/api/response";
 import { html, raw } from "hono/html";
@@ -74,7 +75,7 @@ export const retryConfirm = (status: string) => status === "unknown"
 export const retrySeen = (p: { status: string; attempts: number }) =>
   html`<input type="hidden" name="seenStatus" value="${p.status}"><input type="hidden" name="seenAttempts" value="${p.attempts}">`;
 export const deleteConfirm = (linkedPosts: number) =>
-  `${linkedPosts > 1 ? `Delete the ${linkedPosts} posts that share this publication` : "Delete this post"} from PostStack? It may still be published on the platform. Deleting it here does not remove it there.`;
+  `${linkedPosts > 1 ? `Delete the ${linkedPosts} posts that share this publication` : "Delete this post"} from ${BRAND.name}? It may still be published on the platform. Deleting it here does not remove it there.`;
 
 /** One visible action and a menu; everything else lives in the post's panel. */
 function rowActions(r: QueueRow, st: ListState): Html | string {

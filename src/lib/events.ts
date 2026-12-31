@@ -23,7 +23,7 @@ export async function notifyRealtime(
 /**
  * The internal event bus. Writes a workspace-scoped row to `events`; consumers (the realtime NOTIFY
  * hub — Phase 1 Task 12, and outbound webhook delivery — added later) read from it. Ported from
- * PostStack's webhooks/events, trimmed to the bus write: the webhook-dispatch job is wired when the
+ * Upsome's webhooks/events, trimmed to the bus write: the webhook-dispatch job is wired when the
  * outbound-webhook subsystem lands (it reconciles with RS's alert-webhook).
  */
 export const EVENT_TYPES = [

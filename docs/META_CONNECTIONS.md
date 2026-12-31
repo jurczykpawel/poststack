@@ -1,9 +1,9 @@
 # Meta Connections — every way to connect Facebook/Instagram, and how their tokens live and die
 
-PostStack has **five** distinct ways to connect a Facebook Page or Instagram account. They share
+Upsome has **five** distinct ways to connect a Facebook Page or Instagram account. They share
 one Graph API and one webhook endpoint, but differ in which app credentials they use, which host
 they talk to, what they unlock, and — the thing that actually causes support tickets — how long
-their tokens last and whether PostStack refreshes them automatically.
+their tokens last and whether Upsome refreshes them automatically.
 
 This document is the map. It doesn't repeat setup steps that already live elsewhere — it tells you
 which path you're looking at and links to the page with the actual click-by-click instructions.
@@ -130,14 +130,14 @@ deliberately doesn't duplicate those steps.
 
 ## Token lifetimes and refresh
 
-| Path | Token | Lifetime | Refreshed by PostStack? |
+| Path | Token | Lifetime | Refreshed by Upsome? |
 |---|---|---|---|
 | A, B (Page side), D (Page token) | Page `access_token` | Does not expire (inherits the ~90-day data-access wall of the user who minted it, but the token string itself has no death clock) | N/A — never refreshed, `requiresTokenRefresh()` is `false` for Facebook |
 | B | IG user token (`user_access_token`, stored alongside the Page token; its `expires_at` is what the channel tracks) | 60 days (long-lived) | Yes — hourly `token-refresh-scan` refreshes it ~10 days before expiry (`InstagramProvider.refreshBufferSeconds()`), via `fb_exchange_token`. The Page `access_token` itself is untouched by this refresh (it doesn't expire either way) |
 | C | IG-Login messaging token (`messaging_token`, IGQW) | 60 days, **on its own clock**, tracked by the plaintext `messaging_token_expires_at` column | Yes — independently of the Page/user token above, refreshed via `refreshMessagingToken` (`ig_refresh_token` on `graph.instagram.com`) when a channel's `messaging_token_expires_at` is inside the buffer. Runs even for a channel whose Facebook side is a pasted/manual token |
 | D | Pasted Page token | Same as A | Never — `connection_mode: "manual_token"` is skipped unconditionally by the refresh worker, before any provider-level check |
 | D | Pasted User/System User token | Enumerated once at paste time. On Facebook the master token itself isn't kept — only the resulting Page tokens are. On Instagram it's persisted in every resulting channel's token blob as `user_access_token`, but that's dead weight: the field exists for the OAuth-refresh path, and a `manual_token` channel never reaches it | N/A — `connection_mode: "manual_token"` is skipped before any refresh call; reconnect means pasting again |
-| E | Master User token | PostStack tracks only the **~90-day data-access wall** (`data_access_expires_at`, from Meta's `debug_token`) — it does not store or watch a separate token-life expiry for a source at all (unlike path B's `expires_at`). Meta's own long-lived user token also carries its usual ~60-day token life underneath, but nothing in this codebase reads or reacts to it for `account_sources` | **Not refreshed.** PostStack only re-enumerates (`source-sync-sweep`, daily) and proactively **alerts** (`managed-expiry-scan`, daily → `token_expiring`, `EXPIRY_WARNING_DAYS = 7`) before the data-access wall hits. A token refresh alone cannot reset that wall — the operator must re-paste a freshly logged-in token |
+| E | Master User token | Upsome tracks only the **~90-day data-access wall** (`data_access_expires_at`, from Meta's `debug_token`) — it does not store or watch a separate token-life expiry for a source at all (unlike path B's `expires_at`). Meta's own long-lived user token also carries its usual ~60-day token life underneath, but nothing in this codebase reads or reacts to it for `account_sources` | **Not refreshed.** Upsome only re-enumerates (`source-sync-sweep`, daily) and proactively **alerts** (`managed-expiry-scan`, daily → `token_expiring`, `EXPIRY_WARNING_DAYS = 7`) before the data-access wall hits. A token refresh alone cannot reset that wall — the operator must re-paste a freshly logged-in token |
 | E | Master System User token | Permanent — no expiry, no data-access wall (Meta reports no `expires_at` and no `data_access_expires_at`) | N/A — nothing to refresh, this is the set-and-forget shape |
 
 A final one-time reminder (`channel_reauth_urgent`) fires ~24h before an OAuth channel's hard
@@ -200,10 +200,10 @@ webhook.
 | Instagram Business Login: C | The Instagram Login token | `graph.instagram.com` | `instagram_business_manage_insights` (together with `instagram_business_basic`) |
 
 - **User vs Page-only.** A Page access token alone cannot read Instagram account statistics. A channel that only has one (path A, or a Page-only paste) shows "Connect an Instagram Business Login or a Meta User managed connection first".
-- **Grants are not shared.** Granting statistics access on the Facebook Login does not grant it on the Instagram Business Login and the other way round. For a channel connected both ways PostStack uses the credential it has a confirmed grant for, and reconnecting a login re-checks that login's grant. A refused or missing grant never affects publishing, comments or DMs.
+- **Grants are not shared.** Granting statistics access on the Facebook Login does not grant it on the Instagram Business Login and the other way round. For a channel connected both ways Upsome uses the credential it has a confirmed grant for, and reconnecting a login re-checks that login's grant. A refused or missing grant never affects publishing, comments or DMs.
 - **Granting** is done from **Insights → Grant Insights access**, which starts the platform's login dialog with only the additional permission. It is never started from the API.
 - **Who can grant it (access levels).** While your app is in Standard Access the permission works for Instagram accounts that have a role in your own app (administrator, developer, Instagram Tester, depending on the login), the same as the other permissions in [Meta Access Levels](../README.md#meta-access-levels--what-needs-app-review-and-what-doesnt). Accounts of people outside your app need Advanced Access, which means Meta App Review for the Insights permission. Without it their grant is refused and the channel stays on "Insights needs additional access".
-- **No promises.** Whether a given account can obtain the permission depends on your app, its review status and Meta's current rules; PostStack reports what the platform answers and cannot grant access Meta does not give you. Insights is a PRO feature and is off until you turn it on per channel.
+- **No promises.** Whether a given account can obtain the permission depends on your app, its review status and Meta's current rules; Upsome reports what the platform answers and cannot grant access Meta does not give you. Insights is a PRO feature and is off until you turn it on per channel.
 
 ## Known limitation
 

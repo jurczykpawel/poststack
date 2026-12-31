@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: DM Leads → Listmonk",
+  "name": "Upsome: DM Leads → Listmonk",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 700,
         "height": 440,
-        "content": "## Save Instagram and Facebook DM leads to Listmonk\n\n### How it works\n[PostStack](https://poststack.techskills.academy) - a self-hosted social media automation platform (publishing, auto-replies, contact CRM) - can ask a contact for their email right inside an Instagram or Facebook DM (auto-reply rules with email capture). Whenever a contact is created or updated, PostStack POSTs a signed webhook. This workflow verifies the `X-PostStack-Signature` header, fetches the full contact from the PostStack REST API (the event only carries the contact's id), and - if an email was captured - subscribes the lead to a [Listmonk](https://listmonk.app) list with the platform and username stored as attributes. A fully self-hosted lead pipeline: no ManyChat, no Mailchimp.\n\n### Setup\n1. In PostStack open **Webhooks → Outbound webhooks**, click **Add endpoint** with this workflow's Production URL (the **PostStack Webhook** node) and copy the signing secret. Outbound webhooks and API access are PostStack Pro features.\n2. Create an API key in PostStack (**Settings → API keys**) with the `contacts:read` scope.\n3. In Listmonk create an API user (**Admin → Settings → Users**) and note the target list's id.\n4. Fill in **Configuration (EDIT ME)**: PostStack URL, API key, webhook secret, Listmonk URL, API user, token and list id.\n5. See the red note on **Verify Signature** for one required n8n environment setting.\n\n### Customization tips\nDouble opt-in stays on by default - flip `preconfirm_subscriptions` to `true` in **Add Subscriber to Listmonk** to skip the confirmation email. The `attribs` object (source, platform, username) is queryable in Listmonk for segmentation."
+        "content": "## Save Instagram and Facebook DM leads to Listmonk\n\n### How it works\n[Upsome](https://upsome.app) - a self-hosted social media automation platform (publishing, auto-replies, contact CRM) - can ask a contact for their email right inside an Instagram or Facebook DM (auto-reply rules with email capture). Whenever a contact is created or updated, Upsome POSTs a signed webhook. This workflow verifies the `X-PostStack-Signature` header, fetches the full contact from the Upsome REST API (the event only carries the contact's id), and - if an email was captured - subscribes the lead to a [Listmonk](https://listmonk.app) list with the platform and username stored as attributes. A fully self-hosted lead pipeline: no ManyChat, no Mailchimp.\n\n### Setup\n1. In Upsome open **Webhooks → Outbound webhooks**, click **Add endpoint** with this workflow's Production URL (the **Upsome Webhook** node) and copy the signing secret. Outbound webhooks and API access are Upsome Pro features.\n2. Create an API key in Upsome (**Settings → API keys**) with the `contacts:read` scope.\n3. In Listmonk create an API user (**Admin → Settings → Users**) and note the target list's id.\n4. Fill in **Configuration (EDIT ME)**: Upsome URL, API key, webhook secret, Listmonk URL, API user, token and list id.\n5. See the red note on **Verify Signature** for one required n8n environment setting.\n\n### Customization tips\nDouble opt-in stays on by default - flip `preconfirm_subscriptions` to `true` in **Add Subscriber to Listmonk** to skip the confirmation email. The `attribs` object (source, platform, username) is queryable in Listmonk for segmentation."
       }
     },
     {
@@ -30,7 +30,7 @@
         "color": 7,
         "width": 1120,
         "height": 380,
-        "content": "## Receive & Verify\nAccepts the PostStack webhook and checks its HMAC signature before trusting the payload."
+        "content": "## Receive & Verify\nAccepts the Upsome webhook and checks its HMAC signature before trusting the payload."
       }
     },
     {
@@ -62,7 +62,7 @@
         "color": 7,
         "width": 520,
         "height": 220,
-        "content": "## Fetch the Contact\nThe event only carries the contact's id - fetch the full record (email, name, channels) from the PostStack API."
+        "content": "## Fetch the Contact\nThe event only carries the contact's id - fetch the full record (email, name, channels) from the Upsome API."
       }
     },
     {
@@ -99,7 +99,7 @@
     },
     {
       "id": "webhook-1",
-      "name": "PostStack Webhook",
+      "name": "Upsome Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -114,7 +114,7 @@
           "rawBody": true
         }
       },
-      "notes": "Paste this node's Production URL into PostStack → Webhooks → Outbound webhooks → Add endpoint.",
+      "notes": "Paste this node's Production URL into Upsome → Webhooks → Outbound webhooks → Add endpoint.",
       "onError": "continueRegularOutput"
     },
     {
@@ -131,8 +131,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -254,7 +254,7 @@
         "respondWith": "json",
         "responseBody": "{\"status\":\"ok\"}"
       },
-      "notes": "Acknowledge before processing - PostStack retries deliveries that don't get a 2xx within 10s."
+      "notes": "Acknowledge before processing - Upsome retries deliveries that don't get a 2xx within 10s."
     },
     {
       "id": "switch-contact",
@@ -308,13 +308,13 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst event = $input.first().json.body;\n\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nreturn [{ json: {\n  url: `${baseUrl}/api/v1/contacts/${event.data.id}`,\n  contactId: event.data.id,\n  eventType: event.type,\n  occurredAt: event.created_at,\n} }];"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst event = $input.first().json.body;\n\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nreturn [{ json: {\n  url: `${baseUrl}/api/v1/contacts/${event.data.id}`,\n  contactId: event.data.id,\n  eventType: event.type,\n  occurredAt: event.created_at,\n} }];"
       },
       "notes": "The URL is assembled here because n8n template validation dislikes multi-part expressions in HTTP URL fields."
     },
     {
       "id": "http-contact",
-      "name": "Get Contact from PostStack",
+      "name": "Get Contact from Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -397,7 +397,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ email: $json.data.email, name: $json.data.display_name || '', status: 'enabled', lists: [Number($('Configuration (EDIT ME)').item.json.listmonkListId)], preconfirm_subscriptions: false, attribs: { source: 'poststack-dm', platform: $json.data.contact_channels && $json.data.contact_channels[0] ? $json.data.contact_channels[0].channel.platform : '', username: $json.data.contact_channels && $json.data.contact_channels[0] ? ($json.data.contact_channels[0].platform_username || '') : '', contact_id: $json.data.id } }) }}",
+        "jsonBody": "={{ JSON.stringify({ email: $json.data.email, name: $json.data.display_name || '', status: 'enabled', lists: [Number($('Configuration (EDIT ME)').item.json.listmonkListId)], preconfirm_subscriptions: false, attribs: { source: 'upsome-dm', platform: $json.data.contact_channels && $json.data.contact_channels[0] ? $json.data.contact_channels[0].channel.platform : '', username: $json.data.contact_channels && $json.data.contact_channels[0] ? ($json.data.contact_channels[0].platform_username || '') : '', contact_id: $json.data.id } }) }}",
         "options": {
           "response": {
             "response": {
@@ -424,7 +424,7 @@
     }
   ],
   "connections": {
-    "PostStack Webhook": {
+    "Upsome Webhook": {
       "main": [
         [
           {
@@ -501,14 +501,14 @@
       "main": [
         [
           {
-            "node": "Get Contact from PostStack",
+            "node": "Get Contact from Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Get Contact from PostStack": {
+    "Get Contact from Upsome": {
       "main": [
         [
           {
@@ -544,6 +544,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

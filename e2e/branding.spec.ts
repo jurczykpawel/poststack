@@ -86,7 +86,7 @@ test.describe.serial("instance branding", () => {
       await gotoOk(page, "/overview");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
       expect(await page.locator("html").evaluate((el) => getComputedStyle(el).getPropertyValue("--accent").trim())).toBe("#4263d5");
-      expect(await page.content()).not.toContain("PostStack");
+      expect(await page.content()).not.toMatch(/PostStack|Upsome/);
       await page.screenshot({ path: testInfo.outputPath(`dashboard-${width}.png`), fullPage: true });
 
       const context = await browser.newContext({ viewport: { width, height: 950 }, storageState: { cookies: [], origins: [] } });
@@ -98,7 +98,7 @@ test.describe.serial("instance branding", () => {
           expect(new URL(publicPage.url()).pathname).toBe(path);
           if (path === "/") await expect(publicPage.locator("main h1")).toHaveText("Your publishing workspace");
           await expect(publicPage).toHaveTitle(/Orchard Social/);
-          expect(await publicPage.content()).not.toContain("PostStack");
+          expect(await publicPage.content()).not.toMatch(/PostStack|Upsome/);
           await expect(publicPage.locator('link[rel="icon"]')).toHaveAttribute("href", "/instance-favicon.svg");
           await expect(publicPage.getByRole("link", { name: "Privacy", exact: true }).first()).toBeVisible();
           await expect(publicPage.getByRole("link", { name: "Terms", exact: true }).first()).toBeVisible();
@@ -112,8 +112,8 @@ test.describe.serial("instance branding", () => {
       expect(errors).toEqual([]);
       await gotoOk(page, "/settings/integrations/branding");
       await page.getByRole("button", { name: "Reset stored branding" }).click();
-      await expect(page).toHaveTitle(/PostStack/);
-      await expect(page.getByLabel("Product name")).toHaveValue("PostStack");
+      await expect(page).toHaveTitle(/Upsome/);
+      await expect(page.getByLabel("Product name")).toHaveValue("Upsome");
     });
   }
 });

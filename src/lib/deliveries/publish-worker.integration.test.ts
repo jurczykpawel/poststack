@@ -1360,7 +1360,7 @@ describe("TikTok delivery lifecycle", () => {
 
 
   // ── PROVFIX1: real provider code on recorded Graph responses (no provider mock) ───────────────
-  // The handle PostStack stores must be what the first-comment job comments on AND what Facebook's
+  // The handle Upsome stores must be what the first-comment job comments on AND what Facebook's
   // comment webhook reports as post_id, or per-post auto-replies never fire.
   describe("recorded Facebook publish → stored handle drives first comment and auto-reply (PROVFIX1)", () => {
     const cases = [

@@ -298,7 +298,7 @@ describe("publishPost — text-only, no media [LIPUB1]", () => {
       .returning();
     const [p] = await db
       .insert(schema.posts)
-      .values({ workspace_id: WS, platform, description: "Hello from PostStack", status: "planned", ...postOverrides })
+      .values({ workspace_id: WS, platform, description: "Hello from Upsome", status: "planned", ...postOverrides })
       .returning();
     return { channelId: ch!.id, postId: p!.id };
   }
@@ -311,7 +311,7 @@ describe("publishPost — text-only, no media [LIPUB1]", () => {
     expect(delivery.status).toBe("scheduled");
     expect(delivery.format).toBe("text");
     expect((delivery.payload as { media?: unknown[] }).media).toEqual([]);
-    expect((delivery.payload as { caption?: string }).caption).toBe("Hello from PostStack");
+    expect((delivery.payload as { caption?: string }).caption).toBe("Hello from Upsome");
     expect(post.status).toBe("scheduled");
     expect(post.delivery_id).toBe(delivery.id);
   });

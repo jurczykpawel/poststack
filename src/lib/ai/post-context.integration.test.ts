@@ -106,7 +106,7 @@ describe.skipIf(!TEST_DB)("resolveLocalPostCaption", () => {
     expect(caption).toBe("Issue 47 announcement");
   });
 
-  it("returns undefined when no local post matches (published outside PostStack)", async () => {
+  it("returns undefined when no local post matches (published outside Upsome)", async () => {
     expect(await resolveLocalPostCaption(WS, "not-a-known-post-id")).toBeUndefined();
   });
 

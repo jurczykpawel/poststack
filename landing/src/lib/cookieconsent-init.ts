@@ -188,7 +188,7 @@ export async function initCookieConsent() {
               {
                 title: "How we use cookies",
                 description:
-                  "We only use cookies for two purposes: anonymous analytics so we can see what works, and ad measurement so PostStack ads stay relevant. You decide.",
+                  "We only use cookies for two purposes: anonymous analytics so we can see what works, and ad measurement so Upsome ads stay relevant. You decide.",
               },
               {
                 title: "Strictly necessary",
@@ -205,7 +205,7 @@ export async function initCookieConsent() {
               {
                 title: "Marketing",
                 description:
-                  "Meta Pixel via server-side Conversions API. Stores `_fbp` (90 days) and `_fbc` (90 days) for measuring ad performance and reaching people who already showed interest in PostStack.",
+                  "Meta Pixel via server-side Conversions API. Stores `_fbp` (90 days) and `_fbc` (90 days) for measuring ad performance and reaching people who already showed interest in Upsome.",
                 linkedCategory: "marketing",
               },
               {

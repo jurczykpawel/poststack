@@ -192,7 +192,7 @@ describe("queue section", () => {
     for (const out of await views(id)) {
       expect(out).not.toContain(`/queue/${id}/cancel`);
       expect(out).toMatch(new RegExp(`<form[^>]*action="/queue/${id}/retry"[^>]*hx-confirm="This post may already be published[^"]*second time`));
-      expect(out).toMatch(new RegExp(`<form[^>]*action="/queue/${id}/delete"[^>]*hx-confirm="Delete this post from PostStack\\? It may still be published`));
+      expect(out).toMatch(new RegExp(`<form[^>]*action="/queue/${id}/delete"[^>]*hx-confirm="Delete this post from Upsome\\? It may still be published`));
     }
   });
 
@@ -311,7 +311,7 @@ describe("queue section", () => {
     if (!TEST_DB) return;
     const { id } = await seedDelivery("unknown");
     const linked = await seedPosts(id, 3);
-    for (const out of await views(id)) expect(out).toMatch(/hx-confirm="Delete the 3 posts that share this publication from PostStack\?/);
+    for (const out of await views(id)) expect(out).toMatch(/hx-confirm="Delete the 3 posts that share this publication from Upsome\?/);
     expect((await app.request(`/queue/${id}/delete`, { method: "POST", headers: htmx() })).status).toBe(200);
     expect(await postsLeft(linked)).toEqual([]);
     expect(await statusOf(id)).toBe("canceled");

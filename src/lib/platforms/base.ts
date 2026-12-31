@@ -232,8 +232,8 @@ export abstract class SocialProvider {
 
   /**
    * Resolve a post/media id to its caption/message text. Used to give the AI-draft model context
-   * about what a comment is replying to when the post has no local PostStack record (it was
-   * published outside PostStack, so there's no `posts` row to read a caption from). Optional —
+   * about what a comment is replying to when the post has no local Upsome record (it was
+   * published outside Upsome, so there's no `posts` row to read a caption from). Optional —
    * unlike {@link getPostUrl}, there's no way to construct caption text without a call, so every
    * platform that supports comment auto-reply implements it. Best-effort at the call site: a failed
    * fetch must not block draft generation.
@@ -241,7 +241,7 @@ export abstract class SocialProvider {
    */
   getPostText?(tokens: TokenData, postId: string): Promise<string | null>;
 
-  /** Text, picture, permalink and date of a post made outside PostStack. Throws on an API error. */
+  /** Text, picture, permalink and date of a post made outside Upsome. Throws on an API error. */
   getPostPreview?(tokens: TokenData, postId: string): Promise<PostPreviewData>;
 
   /**

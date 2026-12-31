@@ -126,7 +126,7 @@ export function renderPage(o: PageOpts): Html {
     <script defer src="${assetUrl("filter-bar.js")}"></script>
     <script defer src="${assetUrl("data-list.js")}"></script>
   </head>
-  <body x-data hx-history="false">
+  <body data-brand-name="${BRAND.name}" x-data hx-history="false">
     ${iconSprite()}
     <a class="skip-link" href="#main">Skip to content</a>
     <!-- REALTIME1 · R4: one SSE connection for the whole shell; sections declare live regions with

@@ -115,10 +115,10 @@ const envSchema = z.object({
   // override it (DB takes precedence over this env var).
   LICENSE_KEY: z.string().default(""),
   // Product slug(s) the token must match (claims.product) — guards against another
-  // product's token from the same seller unlocking PostStack. Comma-separated allowlist:
+  // product's token from the same seller unlocking Upsome. Comma-separated allowlist:
   // a single install can accept several products (e.g. annual + lifetime PRO variants and
   // the business tier), each a distinct Sellf product, all valid here.
-  // Default accepts the whole PostStack product family so a self-hosted install validates a license
+  // Default accepts the whole Upsome product family so a self-hosted install validates a license
   // from any of them out of the box: the annual (poststack-pro) and lifetime (poststack-lifetime)
   // PRO variants, the legacy `poststack` product, and the pre-rebrand `replystack-*` slugs that earlier
   // customers' tokens still carry. An operator can override to narrow/extend this.

@@ -170,7 +170,7 @@ describe.skipIf(!TEST_DB)("/webhooks/outbound dashboard", () => {
     const body = await res.text();
     expect(body).not.toContain("secret123"); // value never rendered back
     expect(body).toContain("Authorization"); // name hint in the edit form
-    expect(body).toContain('"source": "poststack"'); // not secret — prefilled for editing
+    expect(body).toContain('&quot;source&quot;: &quot;poststack&quot;'); // not secret — prefilled for editing
 
     const made = (await endpoints.listEndpoints(workspaceId)).find((r) => r.url === "https://hooks.example.com/hdr");
     expect(made!.headers).toEqual({ Authorization: "Bearer secret123" });

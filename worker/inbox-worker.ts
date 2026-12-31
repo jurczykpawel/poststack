@@ -1,5 +1,5 @@
 /**
- * PostStack worker (graphile-worker)
+ * Upsome worker (graphile-worker)
  *
  * Run with: npm run worker
  * In production: separate Docker container using Dockerfile.worker
@@ -44,7 +44,7 @@ async function main() {
   });
 
   console.log(
-    `[worker] PostStack worker started. Tasks: ${Object.keys(taskList).join(", ")}`
+    `[worker] Upsome worker started. Tasks: ${Object.keys(taskList).join(", ")}`
   );
 
   // Anonymous usage telemetry: log the enabled notice and fire a debounced boot send (fire-and-forget,

@@ -440,7 +440,7 @@ describe("evaluateRules (real Postgres)", () => {
       expect((await aiDraftJobs()).length).toBe(0);
     });
 
-    // ADCTX1: when the comment's parent post was published through PostStack (a local `posts` row
+    // ADCTX1: when the comment's parent post was published through Upsome (a local `posts` row
     // matches its platform post id), its caption rides along as `job.context` — otherwise the model
     // sees only the bare comment text.
     it("prepends the parent post's caption as context when the post has a local record", async () => {
@@ -478,7 +478,7 @@ describe("evaluateRules (real Postgres)", () => {
       expect(jobs[0].context).toBe("Post caption: We shipped a new feature today!");
     });
 
-    it("has no context when the comment's post has no local record (published outside PostStack)", async () => {
+    it("has no context when the comment's post has no local record (published outside Upsome)", async () => {
       if (!TEST_DB) return;
       await enableAiDraft({ public: true });
       const res = await evaluateRules({

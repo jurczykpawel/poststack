@@ -307,7 +307,7 @@ describe("isNonDeploymentHost", () => {
   it("allows a real deployment domain to report", async () => {
     const { isNonDeploymentHost } = await loadSend({});
     for (const url of [
-      "https://poststack.techskills.academy",
+      "https://upsome.app",
       "https://poststack.tojest.dev",
       "https://social.example.com",
     ]) {

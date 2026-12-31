@@ -374,7 +374,7 @@ export class InstagramProvider extends SocialProvider {
     return data.permalink ?? null;
   }
 
-  /** The IG media's caption text (ADCTX2 — AI-draft context for a post published outside PostStack). */
+  /** The IG media's caption text (ADCTX2 — AI-draft context for a post published outside Upsome). */
   override async getPostText(tokens: TokenData, mediaId: string): Promise<string | null> {
     const { base, token } = this.contentTransport(tokens);
     const res = await fetch(

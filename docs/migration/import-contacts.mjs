@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reference importer: a ManyChat / Chatfuel audience CSV -> PostStack contacts.
+// Reference importer: a ManyChat / Chatfuel audience CSV -> Upsome contacts.
 // Maps each row to a contact (handle as placeholder sender id), batches them through
 // POST /api/v1/contacts (idempotent: re-runs update, never duplicate), and reports per-row failures.
 //

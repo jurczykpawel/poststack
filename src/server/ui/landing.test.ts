@@ -18,7 +18,7 @@ const app = new Hono()
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "landing-fixture-"));
   process.env.LANDING_DIST_DIR = dir;
-  writeFileSync(join(dir, "index.html"), "<!doctype html><h1>PostStack landing</h1>");
+  writeFileSync(join(dir, "index.html"), "<!doctype html><h1>Upsome landing</h1>");
   writeFileSync(join(dir, "robots.txt"), "User-agent: *\nAllow: /\n");
   mkdirSync(join(dir, "_astro"));
   writeFileSync(join(dir, "_astro", "app.123abc.css"), "body{color:red}");
@@ -34,7 +34,7 @@ describe("serveLandingFile", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(res.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
-    expect(await res.text()).toContain("PostStack landing");
+    expect(await res.text()).toContain("Upsome landing");
   });
 
   it("serves fingerprinted _astro assets immutable with correct type", async () => {
@@ -80,8 +80,8 @@ describe("runtime instance discovery documents", () => {
       const body = await response.text();
       expect(body, path).toContain("https://preview.example");
       expect(body, path).not.toContain("https://orchard.example");
-      expect(body, path).not.toContain("PostStack");
-      expect(body, path).not.toContain("poststack.techskills.academy");
+      expect(body, path).not.toMatch(/PostStack|Upsome/);
+      expect(body, path).not.toContain("upsome.app");
       expect(body, path).not.toContain("License checkout");
       if (path === "llms.txt") expect(body).toContain("# Orchard");
     }

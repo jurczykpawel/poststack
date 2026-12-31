@@ -87,7 +87,7 @@ describe("dispatchAlert", () => {
       expect(payload.subject).toBe("Orchard: token_expiring");
       expect(payload.reply_to).toBe("help@orchard.example");
       expect(payload.text).toBe("Orchard team — https://orchard.example");
-      expect(String(init.body)).not.toContain("PostStack");
+      expect(String(init.body)).not.toMatch(/PostStack|Upsome/);
     } finally { spy.mockRestore(); }
   });
 
@@ -118,7 +118,7 @@ describe("dispatchAlert", () => {
         brand: "tsa",
         template: "contact",
         to: "op@example.com",
-        subject: "[PostStack] {{type}} — {{display_name}}",
+        subject: "[Upsome] {{type}} — {{display_name}}",
         message: "{{days_left}} day(s) left — reconnect before {{expires_at}}",
       },
     });
@@ -145,7 +145,7 @@ describe("dispatchAlert", () => {
     expect(body.expires_at).toBe("2026-08-12T13:00:00.000Z");
     expect(body.days_left).toBe(1);
     // {{placeholder}} substitution into the mail subject/message + fixed recipient
-    expect(body.subject).toBe("[PostStack] channel_reauth_urgent — Paweł Jurczyk");
+    expect(body.subject).toBe("[Upsome] channel_reauth_urgent — Paweł Jurczyk");
     expect(body.message).toBe("1 day(s) left — reconnect before 2026-08-12T13:00:00.000Z");
     expect(body.to).toBe("op@example.com");
   });

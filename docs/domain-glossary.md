@@ -1,4 +1,4 @@
-# PostStack domain glossary
+# Upsome domain glossary
 
 Use these terms in code, UI and discussions. English identifiers and the explanatory translations used in conversation refer to the same concepts; do not introduce alternative entity names. “Forbidden” below means forbidden **as a synonym for that row**, not forbidden as a distinct concept elsewhere.
 
@@ -8,8 +8,8 @@ The definitions are read from the linked implementation. Existing API/DB spellin
 
 | Canonical term | One-sentence definition | Forbidden synonyms / confusion | Implementation evidence |
 | --- | --- | --- | --- |
-| PostStack | The self-hosted product combining publishing, inbox replies, automation and CRM in this repository. | ReplyStack as the current product name; ReelStack as this product. | [BRAND.name](../src/lib/brand.ts); [license product aliases](../src/lib/env.ts). |
-| ReelStack | The external media producer whose signed completion webhook can register media in PostStack. | PostStack, ReplyStack, TakeOS or Reel Studio as names for this integration. | [integration route](../src/server/routes/integrations.ts): `/integrations/reelstack/webhook`; [registerKnownMedia](../src/lib/media/service.ts). |
+| Upsome | The self-hosted product combining publishing, inbox replies, automation and CRM in this repository. | PostStack or ReplyStack as the current product name; ReelStack as this product. | [BRAND.name](../src/lib/brand.ts); [license product aliases](../src/lib/env.ts). |
+| ReelStack | The external media producer whose signed completion webhook can register media in Upsome. | Upsome, ReplyStack, TakeOS or Reel Studio as names for this integration. | [integration route](../src/server/routes/integrations.ts): `/integrations/reelstack/webhook`; [registerKnownMedia](../src/lib/media/service.ts). |
 | workspace | The tenant boundary that owns operational data and scopes API access. | brand, instance, user. | [schema](../src/db/schema.ts): `workspaces`, `workspace_id`. |
 | instance operator | A user session allowed to administer shared instance credentials and licensing, selected by `INSTANCE_ADMIN_EMAILS` or the earliest existing user. | workspace owner, API key. | [operator policy](../src/lib/auth/instance-operator.ts). |
 | instance branding | The operator-managed product identity shared by every workspace on an installation, enabled by the `white_label` entitlement. | content brand, workspace branding. | [instance identity](../src/lib/brand.ts); [settings](../src/server/ui/branding.ts). |
@@ -84,7 +84,7 @@ The definitions are read from the linked implementation. Existing API/DB spellin
 
 | Canonical term | One-sentence definition | Forbidden synonyms / confusion | Implementation evidence |
 | --- | --- | --- | --- |
-| Insights | The PRO feature (`insights`, publishing area) that collects a platform's account statistics into the database and shows them on one screen and in the REST API; see the [guide](INSIGHTS.md). | `webhook_insights` (aggregate counts of inbound webhook events), Engagement (comments, reactions, replies on content), telemetry, analytics of PostStack itself. | [feature gate](../src/lib/license/features.ts): `insights`; [screen](../src/server/ui/sections/insights.ts); [API](../src/lib/api/openapi.ts): `/channels/{channelId}/insights`. |
+| Insights | The PRO feature (`insights`, publishing area) that collects a platform's account statistics into the database and shows them on one screen and in the REST API; see the [guide](INSIGHTS.md). | `webhook_insights` (aggregate counts of inbound webhook events), Engagement (comments, reactions, replies on content), telemetry, analytics of Upsome itself. | [feature gate](../src/lib/license/features.ts): `insights`; [screen](../src/server/ui/sections/insights.ts); [API](../src/lib/api/openapi.ts): `/channels/{channelId}/insights`. |
 | insights connector | The optional per-platform adapter, a capability of the publishing `Provider`, that fetches and normalizes account statistics; a channel reports separately whether its platform supports it and whether it has access now. | Publishing or inbox adapters (`Provider`, `SocialProvider`) as the same contract; “supported” as “connected”. | [InsightsConnector and InsightAccess](../src/lib/insights/types.ts); [Instagram connector](../src/lib/insights/instagram/transport.ts). |
 | metric | One named statistic with fixed semantics from the platform's catalog (label, unit, period, aggregation, whether it is additive and chartable). | The same key on another platform; a stored value. | [metric catalog](../src/lib/insights/metric-catalog.ts); [Instagram catalog](../src/lib/insights/instagram/catalog.ts). |
 | observation | One stored value of one metric for one subject and window (a provider day, a snapshot or a range), kept as an exact decimal with its provenance and fetch time; absence of a row means no data. | A zero (`"0"` is an observed zero), a total, a post or media item. | [schema](../src/db/schema.ts): `insightObservations`; [storage](../src/lib/insights/repository.ts). |
@@ -98,7 +98,7 @@ Measured 2026-10-20: occurrences include comments and string literals in `src`, 
 
 | Spellings and occurrences | Canonical usage and boundary |
 | --- | --- |
-| PostStack **115** / ReplyStack **5** (case-insensitive whole words) | **PostStack** dominates and is the default `BRAND.name`; ReplyStack is historical, retained in license product aliases and the worker heartbeat filename, not a second running product. |
+| PostStack **115** / ReplyStack **5** (case-insensitive whole words) | That count predates the rename to **Upsome**, the current default `BRAND.name`; ReplyStack is historical, retained in license product aliases and the worker heartbeat filename, not a second running product. |
 | `profile` **72** / `brand_key` **32** (case-sensitive whole identifiers) | `profile` dominates the raw count, but these span different contexts: retain **`content.profile`** for the editorial contract and **`channels.brand_key`** for channel assignment; both carry `brands.key`, while `BRAND` names the product. |
 | `autoReply` **9** / `auto_reply` **9** (case-sensitive whole identifiers) | Tied count; retain **`autoReply`** in post input and **`auto_reply`** in DB rows, mapped by the existing service, with no global winner. |
 | `SocialProvider` **20** / `Provider` **35**; `getProvider` **69** (case-sensitive whole identifiers) | These are **different contracts**, not competing names for one type; qualify the module (`platforms` for inbox, `providers` for publishing) when the context is ambiguous. |
