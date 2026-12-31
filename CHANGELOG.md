@@ -22,6 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Inbox: a held reply whose sending starts while old held replies are being expired keeps its real state instead of being marked expired. <!-- docs: none, corrects a rare wrong state that no document describes -->
 - Fresh installations can queue manual replies before the worker starts, and health checks now verify queue readiness. <!-- docs: README.md docs/DEPLOY.md src/lib/api/openapi.ts -->
 - Inbox shows a failed private reply and the reason when a platform refuses an automatic reply to a comment. <!-- docs: none, restores existing Inbox failure reporting -->
+- Removing a YouTube channel keeps Google access when any connected YouTube or Gmail channel or the removed channel lacks a Google account ID. <!-- docs: README.md src/server/ui/public-site/locales/en.ts -->
 
 ## [0.36.0] - 2026-12-31
 
