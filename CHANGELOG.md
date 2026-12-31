@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Serve API and MCP on additional addresses with `ADDITIONAL_APP_ORIGINS`. <!-- docs: docs/DEPLOY.md -->
+
 ## [0.37.0] - 2026-12-31
 
 ### Added
