@@ -49,10 +49,11 @@ publicRoutes.get("/static/*", (c) => serveAsset(c, c.req.path.replace(/^\/static
 
 publicRoutes.get("/api/health", async (c) => {
   try {
-    await db.execute(sql`SELECT 1`);
+    // Resolve both queue objects without scanning jobs or enqueueing a probe.
+    await db.execute(sql`SELECT 'graphile_worker.jobs'::regclass, 'graphile_worker.add_job'::regproc`);
     return c.json({ status: "ok", timestamp: new Date().toISOString() });
   } catch {
-    return c.json({ status: "error", message: "Database unreachable" }, 503);
+    return c.json({ status: "error", message: "Database or job queue unavailable" }, 503);
   }
 });
 

@@ -117,6 +117,47 @@ describe("subscribing", () => {
     expect((await connect()).status).toBe(201);
     expect((await channel()).last_error).toBeNull();
   });
+  it("keeps a live webhook when another workspace connects during the last removal", async () => {
+    await connect();
+    const [first, last] = await channelRows();
+    await api(`/channels/${first!.id}`, { method: "DELETE" });
+    const answer = http.getMockImplementation() as typeof fetch;
+    const deleting = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    http.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (init.method === "DELETE") {
+        deleting.resolve();
+        await release.promise;
+      }
+      return answer(url, init);
+    });
+    const removal = api(`/channels/${last!.id}`, { method: "DELETE" });
+    await deleting.promise;
+    let finished = false;
+    const connecting = Promise.resolve(connect(KEY2)).finally(() => { finished = true; });
+    try {
+      // Let B finish or reach the lock held by A before completing the provider DELETE.
+      await vi.waitFor(async () => {
+        if (finished) return;
+        const { rows } = await db.execute(sql`select 1 from pg_locks where locktype = 'advisory' and not granted`);
+        expect(rows.length).toBeGreaterThan(0);
+      }, { timeout: 3000 });
+    } finally {
+      release.resolve();
+    }
+    expect((await removal).ok).toBe(true);
+    expect((await connecting).status).toBe(201);
+    const id = ((await channel(WS2)).metadata as { zernioWebhookId: string }).zernioWebhookId;
+    expect(hooks).toContainEqual(expect.objectContaining({ id }));
+  });
+  it("disconnects even if the provider refuses webhook removal", async () => {
+    await connect();
+    const answer = http.getMockImplementation() as typeof fetch;
+    http.mockImplementation(async (url: string, init: RequestInit = {}) =>
+      init.method === "DELETE" ? Response.json({}, { status: 403 }) : answer(url, init));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const row of await channelRows()) expect((await api(`/channels/${row.id}`, { method: "DELETE" })).ok).toBe(true);
+    expect((await channelRows()).every(row => row.deleted_at)).toBe(true);
+  });
   it("removes the webhook with the last channel of the key", async () => {
     await connect();
     const [first, second] = await channelRows();

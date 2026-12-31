@@ -1,6 +1,6 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { authenticateSession } from "@/lib/auth";
 import { generateOAuthState, OAUTH_FLOWS } from "@/lib/oauth/state";
-import { env } from "@/lib/env";
 import { getConfig } from "@/lib/settings/config";
 import { ApiErrors } from "@/lib/api/response";
 import { googleAuthUrl } from "@/lib/youtube/client";
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     return new Response(null, { status: 302, headers: { Location: "/channels?error=youtube_not_configured" } });
   }
   const { state, setCookie } = generateOAuthState(auth, OAUTH_FLOWS.youtube);
-  const redirectUri = `${env.APP_URL}/api/oauth/youtube/callback`;
+  const redirectUri = oauthRedirectUri("youtube");
   const url = googleAuthUrl({ clientId, redirectUri, state });
   return new Response(null, { status: 302, headers: { Location: url, "Set-Cookie": setCookie } });
 }

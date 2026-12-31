@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { LinkedInLimitError } from "@/lib/providers/errors";
 import { env } from "@/lib/env";
 import { clearOAuthStateCookie, clearPkceCookie, connectOAuthFlow } from "@/lib/oauth/state";
@@ -44,7 +45,7 @@ export async function GET(request: Request, platform: string): Promise<Response>
   const { auth, purpose } = callbackAuth;
 
   try {
-    const redirectUri = `${env.APP_URL}/api/oauth/connect/${platform}/callback`;
+    const redirectUri = oauthRedirectUri(`connect/${platform}`);
     const args = { platform, code, state, cookieHeader: request.headers.get("cookie"), redirectUri, auth };
     if (purpose.kind === "connect" && purpose.subAccounts) {
       const { cookies } = await beginSubAccountPick(args);

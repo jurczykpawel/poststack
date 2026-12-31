@@ -11,7 +11,7 @@ import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { apiKeys, oauthClients, oauthGrants, oauthRefreshTokens, workspaceMembers, workspaces } from "@/db/schema";
-import { env } from "@/lib/env";
+import { publicOrigin } from "@/lib/public-origin";
 import { generateApiKey } from "@/lib/auth";
 import { API_SCOPE_PRESETS, API_SCOPES, isInstanceScope } from "@/lib/auth/scopes";
 import { safeFetch } from "@/lib/net/safe-fetch";
@@ -22,7 +22,7 @@ const REFRESH_TTL_MS = 30 * 86_400_000;
 const UNUSED_CLIENT_TTL_MS = 30 * 86_400_000;
 const METADATA_CACHE_MS = 5 * 60_000;
 
-export const issuer = (): string => env.APP_URL.replace(/\/+$/, "");
+export const issuer = publicOrigin;
 export const mcpResource = (): string => `${issuer()}/mcp`;
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 const newSecret = (): string => randomBytes(32).toString("base64url");

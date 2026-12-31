@@ -17,6 +17,14 @@ afterEach(() => {
 });
 
 describe("addJob", () => {
+  it("retries initialization after a failed connection", async () => {
+    const { addJob } = await import("./client");
+    mockMakeWorkerUtils.mockRejectedValueOnce(new Error("offline"));
+    await expect(addJob("incoming-message", {} as never)).rejects.toThrow("offline");
+    await addJob("incoming-message", {} as never);
+    expect(mockUtilsAddJob).toHaveBeenCalledTimes(1);
+  });
+
   it("delegates to WorkerUtils.addJob with task name, payload, and the computed spec", async () => {
     const { addJob } = await import("./client");
     const payload = { channelId: "c1", conversationId: "cv1" };

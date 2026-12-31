@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { runMigrations } from "graphile-worker";
 import { Pool } from "pg";
 import { loggable } from "../src/lib/redact";
 
@@ -50,6 +51,8 @@ try {
     }
     console.log(`[migrate] reconcile ${file} ok`);
   }
+  step = "queue migrations";
+  await runMigrations({ connectionString });
 } catch (error) {
   console.error(`[migrate] ${step} failed:`, loggable(error));
   process.exitCode = 1;

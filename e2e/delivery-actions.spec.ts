@@ -23,7 +23,9 @@ test("Queue publishes now and cancels with matching editorial API state", async 
     }
     await page.goto(`/queue?open=${ids[0]}`);
     await page.locator(".dl-detail").getByRole("button", { name: "Publish now", exact: true }).click();
+    const answered = page.waitForEvent("requestfinished", request => request.url().endsWith(`/queue/${ids[0]}/publish-now`));
     await page.getByRole("alertdialog").getByRole("button", { name: "Publish now", exact: true }).click();
+    await answered;
     await expect.poll(async () => (await client.query("select scheduled_at<=now() as due from deliveries where id=$1", [ids[0]])).rows[0].due).toBe(true);
     expect((await client.query("select count(*)::int as n from graphile_worker.jobs where key=$1", [`publish:${ids[0]}`])).rows[0].n).toBe(1);
     const before = await (await page.request.get(`/api/v1/content/${contentId}`)).json();

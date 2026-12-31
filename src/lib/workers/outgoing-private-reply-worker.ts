@@ -8,7 +8,7 @@ import { decryptChannelToken } from "@/lib/channels/tokens";
 import { normalizeOutgoingAttachments } from "@/lib/messages/attachments";
 import { getProvider } from "@/lib/platforms/registry";
 import { ensureConversation, DM_THREAD } from "./resolve-contact";
-import { runDelivery, threadExists, type DeliveryChannel, type Executor } from "./delivery";
+import { recordFailedReply, runDelivery, threadExists, type DeliveryChannel, type Executor } from "./delivery";
 
 /**
  * Send a private reply to a comment (comment-to-DM, addressed by comment_id). Works for
@@ -65,8 +65,9 @@ export async function processOutgoingPrivateReply(
     return { heldMessageId: m.id };
   };
 
-  await runDelivery({
-    deliveryKey: idempotencyKey ?? `job:${helpers.job.id}`,
+  const deliveryKey = idempotencyKey ?? `job:${helpers.job.id}`;
+  const outcome = await runDelivery({
+    deliveryKey,
     channelId,
     taskName: "outgoing-private-reply",
     payload: payload as unknown as Record<string, unknown>,
@@ -115,6 +116,15 @@ export async function processOutgoingPrivateReply(
         .where(and(eq(commentLogs.platform_comment_id, commentId), eq(commentLogs.channel_id, channelId)));
     },
   });
+
+  if (outcome === "dropped_policy") {
+    await recordFailedReply({
+      deliveryKey,
+      taskName: "outgoing-private-reply",
+      payload: { ...payload, conversationId: dmConversationId },
+      entry: { text, attachments: normalizeOutgoingAttachments(messageContent), sent_by_rule_id: sentByRuleId ?? null },
+    });
+  }
 
   helpers.logger.info(`private reply processed for comment=${commentId}`);
 }

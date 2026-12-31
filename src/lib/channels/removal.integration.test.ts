@@ -355,7 +355,7 @@ describe("YouTube channel removal", () => {
   }
 
   it.each(["service", "dashboard", "rest"])("%s revokes the Google access once, with the refresh token in the body", async path => {
-    const own = await add("youtube");
+    const own = await add("youtube", { google_account_id: "account-1" });
     const fetchSpy = google();
     try {
       if (path === "service") await svc.deleteChannel(ws, own.id);
@@ -374,35 +374,41 @@ describe("YouTube channel removal", () => {
     expect(Object.fromEntries(init.body as URLSearchParams)).toEqual({ token: "1//refresh+/=token" });
   });
 
-  it("revokes when Gmail is connected only in another workspace or was removed here", async () => {
-    await add("gmail", { workspaceId: otherWs });
-    await add("gmail", { status: "disabled", deleted_at: new Date() });
-    const own = await add("youtube");
+  it.each([
+    ["gmail", "account-1", null],
+    ["youtube", "account-1", null],
+    ["gmail", null, "account-2"],
+    ["youtube", null, "account-2"],
+    ["gmail", null, null],
+    ["youtube", "account-1", ""],
+  ] as const)("keeps access with %s elsewhere and Google accounts %s / %s", async (platform, mine, theirs) => {
+    await add(platform, { workspaceId: otherWs, google_account_id: theirs });
+    const own = await add("youtube", { google_account_id: mine });
     const fetchSpy = google();
     await remove(own.id);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it.each(["active", "needs_reauth", "paused", "disabled"] as const)("keeps the Google access while the workspace has a %s Gmail channel", async status => {
     await add("gmail", { status });
-    const own = await add("youtube");
+    const own = await add("youtube", { google_account_id: "account-1" });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const fetchSpy = google();
     await remove(own.id);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`Kept the Google access.*${own.id}.*Gmail`)));
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`Kept the Google access.*${own.id}.*unknown`)));
   });
 
   it("keeps the Google access while the same channel is connected elsewhere", async () => {
-    const own = await add("youtube", { status: "disabled" });
-    await add("youtube", { workspaceId: otherWs, platformId: own.platform_id });
+    const own = await add("youtube", { status: "disabled", google_account_id: "account-1" });
+    await add("youtube", { workspaceId: otherWs, platformId: own.platform_id, google_account_id: "account-2" });
     const fetchSpy = google();
     await remove(own.id);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("sends nothing without a refresh token", async () => {
-    const own = await add("youtube", { tokens: { access_token: "access" } });
+    const own = await add("youtube", { google_account_id: "account-1", tokens: { access_token: "access" } });
     const fetchSpy = google();
     await remove(own.id);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -412,7 +418,7 @@ describe("YouTube channel removal", () => {
     ["answers 400", () => Response.json({ error: "invalid_token", error_description: "1//refresh+/=token is not valid" }, { status: 400 })],
     ["does not answer", () => { throw new DOMException("timed out on 1//refresh+/=token", "TimeoutError"); }],
   ] as const)("still removes the channel when Google %s", async (_, answer) => {
-    const own = await add("youtube");
+    const own = await add("youtube", { google_account_id: "account-1" });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     google(answer);
     await remove(own.id);
@@ -439,7 +445,7 @@ describe("YouTube channel removal", () => {
   it("revokes when another workspace has only other Google accounts, and clears the account id", async () => {
     await add("gmail", { workspaceId: otherWs, google_account_id: "account-2" });
     await add("youtube", { workspaceId: otherWs, google_account_id: "account-2" });
-    await add("gmail", { workspaceId: otherWs });
+    await add("gmail", { status: "disabled", deleted_at: new Date() });
     const own = await add("youtube", { google_account_id: "account-1" });
     const fetchSpy = google();
     await remove(own.id);

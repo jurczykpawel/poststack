@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { isZernioChannel } from "@/lib/channels/health-sweep";
 import { BRAND } from "@/lib/brand";
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -43,7 +44,6 @@ import { listBrands, assignChannelBrand, type BrandRow } from "@/lib/brands/serv
 import { ApiError } from "@/lib/api/response";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { proMessage, type Feature } from "@/lib/license/features";
-import { env } from "@/lib/env";
 import { renderPage } from "../layout";
 import { statusBadge, pill, dot, type Tone } from "../components/status";
 import { platformCell, platformLabel, platformColor, platformGlyph } from "../components/platform";
@@ -145,7 +145,7 @@ export function lastErrorNote(ch: PublicChannel): Html {
  *  regardless of connection method. Includes a durable self-host Meta-app setup walkthrough as a
  *  visually subordinate nested sub-section. Reuses the `guide-*`/`notice-*` styling + `pill`; UI-only. */
 export function instagramLoginInstructions(): Html {
-  const redirectUri = `${env.APP_URL.replace(/\/$/, "")}/api/oauth/instagram-login/callback`;
+  const redirectUri = oauthRedirectUri("instagram-login");
   return html`<details class="guide-panel" style="margin-top:.75rem">
     <summary class="guide-summary">Which Instagram option should I use?</summary>
     <div class="guide-body">

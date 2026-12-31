@@ -139,14 +139,18 @@ export async function drainChannel(channelId: string, now: Date = new Date()): P
         // Expire the ledger row AND its linked inbox row in one transaction, so a failure can't
         // leave the delivery `expired` (terminal) while the message stays `held` — which would
         // peg the channel's held-count badge at a stale non-zero forever.
-        await db.transaction(async (tx) => {
+        // A send that has already claimed the row (held → sending) owns its outcome: leave both alone.
+        const changed = await db.transaction(async (tx) => {
+          // updated_at is stamped by the column's $onUpdate, like the messages update below.
+          const rows = await tx.update(outboundDeliveries).set({ status: "expired" })
+            .where(and(eq(outboundDeliveries.id, d.id), eq(outboundDeliveries.status, "held"))).returning({ id: outboundDeliveries.id });
+          if (!rows.length) return false;
           if (typeof payload.heldMessageId === "string") {
             await tx.update(messages).set({ status: "expired" }).where(eq(messages.id, payload.heldMessageId));
           }
-          // updated_at is stamped by the column's $onUpdate, like the messages update above.
-          await tx.update(outboundDeliveries).set({ status: "expired" }).where(eq(outboundDeliveries.id, d.id));
+          return true;
         });
-        expired++;
+        if (changed) expired++;
         continue;
       }
 

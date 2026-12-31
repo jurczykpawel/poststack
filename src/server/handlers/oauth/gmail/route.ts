@@ -1,7 +1,7 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { authenticateSession } from "@/lib/auth";
 import { getProvider } from "@/lib/platforms/registry";
 import { generateOAuthState, OAUTH_FLOWS } from "@/lib/oauth/state";
-import { env } from "@/lib/env";
 import { ApiErrors } from "@/lib/api/response";
 import { resolveGoogleApp } from "@/lib/platforms/google-oauth";
 
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   }
   const { state, setCookie } = generateOAuthState(auth, OAUTH_FLOWS.gmail);
   const provider = getProvider("gmail");
-  const redirectUri = `${env.APP_URL}/api/oauth/gmail/callback`;
+  const redirectUri = oauthRedirectUri("gmail");
   const url = await provider.generateAuthUrl(state, redirectUri);
 
   return new Response(null, { status: 302, headers: { Location: url, "Set-Cookie": setCookie } });

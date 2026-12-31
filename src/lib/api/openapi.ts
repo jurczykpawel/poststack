@@ -848,7 +848,7 @@ export const openApiSpec = {
       get: {
         tags: ["System"],
         summary: "Health check",
-        description: "Liveness + database reachability. Returns a raw object (no { data, error } envelope).",
+        description: "Checks database connectivity and queue schema readiness. Returns a raw object (no { data, error } envelope).",
         security: [],
         responses: {
           "200": {
@@ -866,14 +866,14 @@ export const openApiSpec = {
             },
           },
           "503": {
-            description: "Database unreachable",
+            description: "Database or queue schema unavailable",
             content: {
               "application/json": {
                 schema: {
                   type: "object",
                   properties: {
                     status: { type: "string", example: "error" },
-                    message: { type: "string", example: "Database unreachable" },
+                    message: { type: "string", example: "Database or job queue unavailable" },
                   },
                 },
               },
@@ -1141,7 +1141,8 @@ export const openApiSpec = {
           { type: "object", required: ["platform"], description: "Not accepted: answered with 400. Connect Gmail in the dashboard (Channels → Gmail tile); a token issued by another Google client cannot be refreshed by this instance", properties: { platform: { type: "string", enum: ["gmail"] } } },
         ] } } } },
         responses: {
-          "201": { description: "Connected; data contains only the connected account count" },
+          "201": { description: "data.connected counts connected accounts. For a key that gives access to several TikTok accounts, data.skipped is an array of account names already connected to another workspace on this instance. Omitted when none were skipped." },
+          "409": { description: "All TikTok accounts accessible with the key are already connected to other workspaces on this instance." },
           "400": { description: "Token validation failed, or platform gmail (dashboard connect flow only)" },
           "401": { $ref: "#/components/responses/Unauthorized" },
           "402": { $ref: "#/components/responses/ProRequired" },

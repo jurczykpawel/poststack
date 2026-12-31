@@ -187,8 +187,17 @@ export async function patchContent(id: string, workspaceId: string, patch: Parti
 }
 
 export async function deleteContent(id: string, workspaceId: string): Promise<boolean> {
-  const rows = await db.delete(contentTable).where(and(eq(contentTable.id, id), eq(contentTable.workspace_id, workspaceId))).returning({ id: contentTable.id });
-  return rows.length > 0;
+  return db.transaction(async (tx) => {
+    // Reschedule, cancel and delete lock content if needed (NO KEY UPDATE allows FK checks),
+    // then affected posts by id, then deliveries. Only upgrade to DELETE after locking the posts.
+    const target = and(eq(contentTable.id, id), eq(contentTable.workspace_id, workspaceId));
+    const [parent] = await tx.select({ id: contentTable.id }).from(contentTable).where(target).for("no key update");
+    if (!parent) return false;
+    await tx.select({ id: posts.id }).from(posts)
+      .where(and(eq(posts.workspace_id, workspaceId), eq(posts.content_id, id))).orderBy(posts.id).for("update");
+    await tx.delete(contentTable).where(target);
+    return true;
+  });
 }
 
 // ── editorial posts (workspace-scoped) ────────────────────────────────────────────

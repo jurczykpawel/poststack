@@ -179,3 +179,21 @@ it("treats empty optional parameters as absent", async () => {
   const failed = await m.parseAuthorizeRequest({ ...base, state: "", scope: "nope" });
   expect("redirect" in failed && new URL(failed.redirect).searchParams.has("state")).toBe(false);
 });
+
+it("keeps the configured issuer when no additional addresses are set", async () => {
+  const { withRequestOrigin } = await import("@/lib/public-origin");
+  expect(withRequestOrigin("old.example", m.issuer)).toBe("https://ps.example.com");
+});
+
+it.each(["old.example", "https://old.example/path", "https://old.example,", "https://a.example,http://a.example"])(
+  "rejects invalid ADDITIONAL_APP_ORIGINS at startup (%s)", async (value) => {
+    vi.stubEnv("ADDITIONAL_APP_ORIGINS", value);
+    vi.resetModules();
+    try {
+      await expect(import("@/lib/env")).rejects.toThrow("ADDITIONAL_APP_ORIGINS");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  },
+);

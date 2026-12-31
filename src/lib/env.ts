@@ -1,3 +1,4 @@
+import { PUBLISHING_OAUTH } from "@/lib/settings/publishing-oauth";
 import { z } from "zod";
 import { isSafeAlertWebhookUrl } from "@/lib/notifications/webhook-url";
 
@@ -11,6 +12,39 @@ export const historyRetentionField = z.coerce
   .refine((n) => n === 0 || n >= 30, "HISTORY_RETENTION_DAYS must be 0 (off) or >= 30");
 
 export const operatorEmailField = z.union([z.literal(""), z.email().max(254)]).default("");
+
+const callbackProviders = new Set(["*", "facebook", "instagram", "instagram-login", "gmail", ...Object.keys(PUBLISHING_OAUTH)]);
+
+const originPattern = /^https?:\/\/[^/?#@\\\s]+\/?$/;
+
+function additionalOrigins(value: string) {
+  const origins = new Map<string, string>();
+  if (!value.trim()) return origins;
+  for (const entry of value.split(",")) {
+    const address = entry.trim();
+    const url = URL.parse(address);
+    if (!url || !originPattern.test(address) || address.replace(/\/$/, "").endsWith(":") || origins.has(url.host)) {
+      throw new Error("Invalid ADDITIONAL_APP_ORIGINS: expected comma-separated HTTP(S) origins with distinct hosts");
+    }
+    origins.set(url.host, url.origin);
+  }
+  return origins;
+}
+
+function callbackOrigins(value: string) {
+  const origins = new Map<string, string>();
+  if (!value.trim()) return origins;
+  for (const entry of value.split(",")) {
+    const [key, address, extra] = entry.trim().split("=");
+    const url = address && URL.parse(address);
+    if (!key || !callbackProviders.has(key) || origins.has(key) || extra !== undefined ||
+        !url || !originPattern.test(address)) {
+      throw new Error("Invalid OAUTH_CALLBACK_ORIGINS: expected provider=https://host or *=https://host");
+    }
+    origins.set(key, url.origin);
+  }
+  return origins;
+}
 
 const envSchema = z.object({
   // Database
@@ -33,6 +67,8 @@ const envSchema = z.object({
 
   // App
   APP_URL: z.string().url(),
+  ADDITIONAL_APP_ORIGINS: z.string().default("").transform(additionalOrigins),
+  OAUTH_CALLBACK_ORIGINS: z.string().default("").transform(callbackOrigins),
   OPERATOR_EMAIL: operatorEmailField,
 
   // Reverse-proxy trust. "" (default) = only trust X-Real-IP / the rightmost

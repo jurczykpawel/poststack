@@ -91,6 +91,7 @@
     function open() {
       if (select.disabled) return;
       closeAll(wrap);
+      trigger.focus();
       wrap.classList.add("open");
       trigger.setAttribute("aria-expanded", "true");
       position();
