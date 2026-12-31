@@ -15,6 +15,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - In Safari, dropdowns opened with a click now respond to arrow keys, Enter and Escape. <!-- docs: none, keyboard handling only -->
 - Content cards: when an article URL is refused, the cursor goes to the Article URL field instead of Description. <!-- docs: none, focus position only, no documented behaviour -->
 - Deleting content while rescheduling a post no longer causes a server error. <!-- docs: none, existing scheduling and deletion behavior is unchanged -->
+- Inbox: a held reply whose sending starts while old held replies are being expired keeps its real state instead of being marked expired. <!-- docs: none, corrects a rare wrong state that no document describes -->
 
 ## [0.36.0] - 2026-12-31
 
