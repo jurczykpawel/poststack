@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Content cards: when an article URL is refused, the cursor goes to the Article URL field instead of Description. <!-- docs: none, focus position only, no documented behaviour -->
 - Deleting content while rescheduling a post no longer causes a server error. <!-- docs: none, existing scheduling and deletion behavior is unchanged -->
 - Inbox: a held reply whose sending starts while old held replies are being expired keeps its real state instead of being marked expired. <!-- docs: none, corrects a rare wrong state that no document describes -->
+- Fresh installations can queue manual replies before the worker starts, and health checks now verify queue readiness. <!-- docs: README.md docs/DEPLOY.md src/lib/api/openapi.ts -->
 
 ## [0.36.0] - 2026-12-31
 
