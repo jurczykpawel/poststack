@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Inbox shows a failed private reply and the reason when a platform refuses an automatic reply to a comment. <!-- docs: none, restores existing Inbox failure reporting -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed

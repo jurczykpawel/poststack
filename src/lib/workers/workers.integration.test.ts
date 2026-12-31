@@ -12,7 +12,7 @@ const provider = {
   sendMessage: vi.fn(async () => ({ platformMessageId: "PMID-1" })),
   sendComment: vi.fn(async () => ({ platformMessageId: "CMT-PMID" })),
   commentOnPost: vi.fn(async () => ({ platformMessageId: "FIRST-PMID" })),
-  sendPrivateReply: vi.fn(async () => ({ platformMessageId: "PR-PMID" })),
+  sendPrivateReply: vi.fn<import("@/lib/platforms/facebook").FacebookProvider["sendPrivateReply"]>(async () => ({ platformMessageId: "PR-PMID" })),
   checkFollowsBusiness: vi.fn(async () => true),
   getPostUrl: vi.fn(async (_t: unknown, postId: string) => `https://www.instagram.com/reel/${postId}/`),
   getUserProfile: vi.fn(async () => ({ name: "Jan Testowy", profilePicture: "https://x/a.jpg" })),
@@ -2023,6 +2023,42 @@ describe("typed held parking + replay", () => {
     // The parked inbox row was flipped in place — no duplicate sent row.
     const sent = await db.select().from(s.messages).where(and(eq(s.messages.conversation_id, CONV), eq(s.messages.status, "sent")));
     expect(sent.length).toBe(1);
+  });
+
+  it.each([false, true])("shows a refused private reply once in the DM thread (held first: %s)", async (held) => {
+    if (!TEST_DB) return;
+    const { FacebookProvider } = await import("@/lib/platforms/facebook");
+    const [comment] = await db.insert(s.conversations).values({
+      workspace_id: WS, channel_id: CH, contact_id: CONTACT, platform: "facebook", thread_type: "comment", thread_ref: "POST-R",
+    }).returning();
+    const key = "refused-private";
+    const job = { channelId: CH, conversationId: comment.id, contactId: CONTACT, commentId: "CMT-R", text: "via DM", idempotencyKey: key };
+    let parkedId: string | undefined;
+    if (held) {
+      await db.update(s.channels).set({ status: "needs_reauth" }).where(eq(s.channels.id, CH));
+      await w.processOutgoingPrivateReply(job, helpers);
+      const parked = await heldDelivery(key);
+      expect(parked?.status).toBe("held");
+      parkedId = (parked!.payload as { heldMessageId: string }).heldMessageId;
+      expect(parkedId).toBeTruthy();
+      await db.update(s.channels).set({ status: "active" }).where(eq(s.channels.id, CH));
+    }
+    const graph = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ error: { code: 10 } }, { status: 400 }));
+    onTestFinished(() => { graph.mockRestore(); });
+    const facebook = new FacebookProvider();
+    provider.sendPrivateReply.mockImplementationOnce(facebook.sendPrivateReply.bind(facebook));
+    const payload = { ...job, heldMessageId: parkedId };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await w.processOutgoingPrivateReply(payload, helpers);
+      expect(graph).toHaveBeenCalledTimes(1);
+      expect(provider.sendPrivateReply).toHaveBeenCalledTimes(1);
+      expect((await heldDelivery(key))?.status).toBe("expired");
+      const rows = await db.select().from(s.messages).where(eq(s.messages.text, job.text));
+      expect(rows).toMatchObject([{
+        ...(held ? { id: parkedId } : {}), conversation_id: CONV, direction: "outbound", status: "failed",
+        failure_reason: "Facebook private reply: rejected by platform private-reply policy",
+      }]);
+    }
   });
 
   it("replays a parked comment as a comment, exactly once", async () => {

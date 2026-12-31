@@ -107,7 +107,7 @@ export async function recordFailedReply({ deliveryKey, taskName, payload, entry,
   deliveryKey: string;
   taskName: DeliveryTaskName;
   payload: { channelId: string; contactId?: string; conversationId?: string; heldMessageId?: string };
-  entry: Pick<typeof messages.$inferInsert, "text" | "attachments" | "sent_by_user_id">;
+  entry: Pick<typeof messages.$inferInsert, "text" | "attachments" | "sent_by_user_id" | "sent_by_rule_id">;
   thrown?: unknown;
 }): Promise<void> {
   const failure = { status: "failed" as const, failure_reason: await deliveryFailureReason(deliveryKey, thrown) };
