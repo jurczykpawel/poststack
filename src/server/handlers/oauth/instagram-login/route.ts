@@ -1,7 +1,7 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { beginInsightConsent } from "@/lib/insights/consent";
 import { authenticateSession } from "@/lib/auth";
 import { generateOAuthState, OAUTH_FLOWS } from "@/lib/oauth/state";
-import { env } from "@/lib/env";
 import { ApiErrors } from "@/lib/api/response";
 import { getConfig } from "@/lib/settings/config";
 import { buildInstagramLoginAuthUrl } from "@/lib/platforms/instagram-login";
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   }
 
   const { state, setCookie } = generateOAuthState(auth, OAUTH_FLOWS.instagramLogin);
-  const redirectUri = `${env.APP_URL}/api/oauth/instagram-login/callback`;
+  const redirectUri = oauthRedirectUri("instagram-login");
   const url = await buildInstagramLoginAuthUrl(state, redirectUri);
 
   return new Response(null, { status: 302, headers: { Location: url, "Set-Cookie": setCookie } });

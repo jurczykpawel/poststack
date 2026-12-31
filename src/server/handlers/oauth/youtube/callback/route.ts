@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { clearOAuthStateCookie, OAUTH_FLOWS } from "@/lib/oauth/state";
 import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth/callback";
 import { upsertChannels, assertChannelsAllowed } from "@/lib/channels/upsert";
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
   const { auth } = callbackAuth;
 
   try {
-    const redirectUri = `${env.APP_URL}/api/oauth/youtube/callback`;
+    const redirectUri = oauthRedirectUri("youtube");
     const app = { clientId: await getConfig("GOOGLE_CLIENT_ID"), clientSecret: await getConfig("GOOGLE_CLIENT_SECRET") };
     const { accessToken, refreshToken, expiresAt, scope, googleAccountId } = await exchangeGoogleCode({ code, ...app, redirectUri });
     // Google lets the user untick a permission and still returns a code.

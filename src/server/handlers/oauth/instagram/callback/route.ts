@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { declineInsightConsent, finishInsightConsent, insightConsentPath } from "@/lib/insights/consent";
 import { getProvider } from "@/lib/platforms/registry";
 import { clearOAuthStateCookie, OAUTH_FLOWS } from "@/lib/oauth/state";
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
 
   try {
     const provider = getProvider("instagram");
-    const redirectUri = `${env.APP_URL}/api/oauth/instagram/callback`;
+    const redirectUri = oauthRedirectUri("instagram");
     const accounts = await provider.authenticate(code, redirectUri);
     if (ref) {
       await finishInsightConsent(ref, auth, accounts, state);

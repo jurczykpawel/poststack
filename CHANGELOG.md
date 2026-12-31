@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Keep a provider's registered OAuth callback address when the instance moves with `OAUTH_CALLBACK_ORIGINS`. <!-- docs: docs/DEPLOY.md .env.example -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed

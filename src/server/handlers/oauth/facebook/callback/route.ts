@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { getProvider } from "@/lib/platforms/registry";
 import { clearOAuthStateCookie, OAUTH_FLOWS } from "@/lib/oauth/state";
 import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth/callback";
@@ -33,7 +34,7 @@ export async function GET(request: Request) {
 
   try {
     const provider = getProvider("facebook");
-    const redirectUri = `${env.APP_URL}/api/oauth/facebook/callback`;
+    const redirectUri = oauthRedirectUri("facebook");
     const accounts = await provider.authenticate(code, redirectUri);
 
     if (accounts.length === 0) return redirect("/channels?error=no_pages");

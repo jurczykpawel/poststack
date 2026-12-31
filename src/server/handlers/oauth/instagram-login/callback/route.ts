@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { declineInsightConsent, finishInsightConsent, insightConsentPath } from "@/lib/insights/consent";
 import { clearOAuthStateCookie, OAUTH_FLOWS } from "@/lib/oauth/state";
 import { authenticateOAuthCallback, oauthCallbackFailurePath } from "@/lib/oauth/callback";
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const redirectUri = `${env.APP_URL}/api/oauth/instagram-login/callback`;
+    const redirectUri = oauthRedirectUri("instagram-login");
     const { igUserId, username, messagingToken, expiresAt } = await exchangeInstagramLoginCode(code, redirectUri);
 
     // The IG business account id is the channel platform_id. The token blob here is a placeholder —
