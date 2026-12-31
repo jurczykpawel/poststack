@@ -13,6 +13,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Serve API and MCP on additional addresses with `ADDITIONAL_APP_ORIGINS`. <!-- docs: docs/DEPLOY.md -->
 
+### Fixed
+
+- The submit button in Compose shows "Scheduling…", "Publishing…" or "Creating…" from the click until the answer arrives. <!-- docs: none, button label while waiting only -->
+
 ## [0.37.0] - 2026-12-31
 
 ### Added
