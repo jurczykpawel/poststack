@@ -332,4 +332,30 @@ describe("license-aware dashboard UI", () => {
       expect(pro.match(/hx-post=/g)).toHaveLength(2);
     }
   });
+
+  it("Overview asks for PRO below PRO and for Replies on a PRO plan without them", async () => {
+    if (!TEST_DB) return;
+    const [ch] = await db.insert(s.channels).values({ workspace_id: WS, platform: "facebook", platform_id: "FB-OV", token_encrypted: "x", webhook_secret: "s", status: "active" }).returning();
+    await db.insert(s.outboundDeliveries).values({ delivery_key: "ov-396", workspace_id: WS, channel_id: ch.id, task_name: "outgoing-message", status: "sent", payload: {} });
+    const main = async () => { const body = await (await get("/overview")).text(); return body.slice(body.indexOf("<h1>Overview</h1>")); };
+    const prompts = (body: string) => body.match(/class="pro-link"/g)?.length ?? 0;
+
+    for (const body of [await main(), (await licenseInstance("registered", ["publishing"]), await main())]) {
+      expect(prompts(body)).toBe(2);
+      expect(body).toContain("Replying to conversations by hand is <a");
+      expect(body).toContain("upgrade to PRO</a>");
+      expect(body).not.toContain("plan that includes Replies");
+    }
+
+    await licenseInstance("pro", ["publishing"]);
+    const publishing = await main();
+    expect(prompts(publishing)).toBe(0);
+    expect(publishing).toContain("Replying to conversations by hand needs a plan that includes Replies");
+    expect(publishing).toContain("To see who you talked to, you need a plan that includes Replies.");
+
+    await licenseInstance();
+    const full = await main();
+    expect(prompts(full)).toBe(0);
+    expect(full).not.toContain("plan that includes Replies");
+  });
 });

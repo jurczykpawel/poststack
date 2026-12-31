@@ -44,14 +44,14 @@ import { timeAgo } from "../ui/components/time";
 import { proLink } from "../ui/components/pro-link";
 import { addJobTx } from "@/lib/queue/client";
 import { PLATFORM_LABELS, platformCell, platformColor, platformGlyph, platformGlyphString, platformLabel } from "../ui/components/platform";
-import { getInstanceLicense } from "@/lib/license/gate";
+import { getInstanceLicense, type LicenseState } from "@/lib/license/gate";
+import { meetsTier } from "@/lib/license/tiers";
 import { configStatus } from "@/lib/settings/config";
 import { getAlertWebhook, saveAlertWebhook, deleteAlertWebhook } from "@/lib/notifications/alert-webhook";
 import { INVALID_WEBHOOK_HOST, WEBHOOK_URL_CREDENTIALS, webhookUrlError } from "@/lib/webhooks/safe-target";
 import { keepsStoredUrl } from "@/lib/notifications/webhook-url";
 import { parseHeaderLines } from "@/lib/webhooks/header-map";
 import { buildDraftContext } from "@/lib/ai/draft-context";
-import type { Feature } from "@/lib/license/features";
 import { loadOverview } from "@/lib/stats/overview";
 import { getResponseTimeStats, formatLatencyMs, DEFAULT_WINDOW_DAYS, type ResponseTimeStats } from "@/lib/metrics/response-times";
 import * as channelConnectToken from "@/server/handlers/v1/channels/connect-token/route";
@@ -1213,7 +1213,8 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
   app.get("/overview", guard, async (c) => {
     const a = await auth(c);
     if (!a) return c.redirect("/login");
-    const { features, upgradeUrl, products } = await getInstanceLicense();
+    const license = await getInstanceLicense();
+    const { features, products } = license;
     const timeZone = await resolveZone(getCookie(c, "ps_tz"));
     const [ov, responseTimes] = await Promise.all([
       loadOverview(a.workspaceId, { timeZone }),
@@ -1231,7 +1232,7 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
           return { attention, attentionTotal: await attentionTotal(a.workspaceId, attention), upcoming, recent };
         })()
       : null;
-    return c.html(dashboardDoc("Overview", "/overview", renderOverview(ov, features, upgradeUrl, pub, responseTimes, timeZone), features, products));
+    return c.html(dashboardDoc("Overview", "/overview", renderOverview(ov, license, pub, responseTimes, timeZone), features, products));
   });
 
   // Inbox — READING incoming conversations is free (basic info; rules auto-reply for free). Only the
@@ -2495,14 +2496,15 @@ function relTimeShort(at: Date): string {
   return ms >= 0 ? `in ${v}` : `${v} ago`;
 }
 
-function renderOverview(ov: Awaited<ReturnType<typeof loadOverview>>, features: Set<Feature>, upgradeUrl: string, pub: OverviewPublishing | null = null, responseTimes: ResponseTimeStats | null = null, timeZone = "UTC"): Html {
+function renderOverview(ov: Awaited<ReturnType<typeof loadOverview>>, { features, tier, upgradeUrl }: LicenseState, pub: OverviewPublishing | null = null, responseTimes: ResponseTimeStats | null = null, timeZone = "UTC"): Html {
   const locked = !features.has("contacts_crm");
+  const needsReplies = locked && meetsTier(tier, "pro"); // already PRO: an upgrade link would lead to the plan they have
   const rt = responseTimes?.overall;
   // Only meaningful once we've handled something; otherwise the tiles would read "0% / —".
   const showRt = rt != null && rt.total_count > 0;
   return html`<div class="page" data-view-tz="${timeZone}">
     <h1>Overview</h1>
-    <p class="section-intro">Your automation at a glance.${locked ? html` Replying to conversations by hand is ${proLink(upgradeUrl, "PRO")} — your rules auto-reply for free.` : html``}</p>
+    <p class="section-intro">Your automation at a glance.${locked ? html` Replying to conversations by hand ${needsReplies ? "needs a plan that includes Replies" : html`is ${proLink(upgradeUrl, "PRO")}`} — your rules auto-reply for free.` : html``}</p>
     <div class="kpis" style="margin:14px 0">
       ${kpi({ label: "Sent today", value: ov.today, tone: "neutral", sub: "Queued today, now sent", href: "/activity?source=sent&range=today" })}
       ${kpi({ label: "Sent (all time)", value: ov.sent, tone: "ok", href: "/activity?source=sent" })}
@@ -2530,7 +2532,7 @@ function renderOverview(ov: Awaited<ReturnType<typeof loadOverview>>, features: 
                 </tr>`,
               )}
             </tbody></table></div>
-          ${locked ? html`<p class="section-intro" style="margin-top:.75rem">This log shows what was sent, without client details. To see who you talked to, ${proLink(upgradeUrl, "upgrade to PRO")}.</p>` : html``}`}
+          ${locked ? html`<p class="section-intro" style="margin-top:.75rem">This log shows what was sent, without client details. To see who you talked to, ${needsReplies ? "you need a plan that includes Replies" : proLink(upgradeUrl, "upgrade to PRO")}.</p>` : html``}`}
     </section>
   </div>`;
 }

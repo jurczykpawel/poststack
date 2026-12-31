@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - E-mail addresses in dashboard views that load without a full page reload stay readable behind Cloudflare Email Address Obfuscation. <!-- docs: none, response header only, no setting to change -->
 - Compose restores unfinished posts after Back, Forward or reload. Other dashboard forms keep displayed choices and saved values in sync. <!-- docs: none, restores existing form behavior after browser navigation -->
+- Overview on a PRO plan without Replies says that manual replies need a plan that includes Replies, instead of asking to upgrade to PRO. <!-- docs: none, corrects a hint, plans and features are unchanged -->
 
 ## [0.38.0] - 2026-12-31
 
