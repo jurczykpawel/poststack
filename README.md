@@ -148,7 +148,7 @@ Start only the databases, run the app with hot-reload:
 ```bash
 docker compose up postgres         # database only
 npm install
-npm run db:migrate                 # create tables (drizzle-kit)
+npm run db:migrate                 # prepare application tables and the job queue
 npm run dev                        # Hono web server (Bun, terminal 1)
 npm run worker                     # graphile-worker (Bun, terminal 2)
 ```

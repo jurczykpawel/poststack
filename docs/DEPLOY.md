@@ -245,6 +245,10 @@ already applied migration, so existing databases also need the corresponding sch
 The startup runner (`scripts/migrate.ts`, also available as `npm run db:migrate:deploy`) applies all
 `drizzle/reconcile/*.sql` files in filename order **after** the regular Drizzle migrations, under the
 same advisory lock. Each file runs in its own transaction on every invocation and must be idempotent.
+The runner then migrates the Graphile Worker queue under the same lock before web starts serving.
+`/api/health` returns 503 if the queue view or enqueue function is missing. A healthy web process
+can accept messages while the worker is offline. Delivery starts when the worker runs.
+
 This works identically on TEST, PROD and self-hosted instances, including fresh databases. The SQL
 files ship in the app image; no private scripts or manual SQL step are required.
 

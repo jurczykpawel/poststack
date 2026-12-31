@@ -14,7 +14,10 @@ function getWorkerUtils(): Promise<WorkerUtils> {
   if (!workerUtilsPromise) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is required");
-    workerUtilsPromise = makeWorkerUtils({ connectionString });
+    workerUtilsPromise = makeWorkerUtils({ connectionString }).catch((error) => {
+      workerUtilsPromise = null;
+      throw error;
+    });
   }
   return workerUtilsPromise;
 }

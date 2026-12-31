@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit",
     "worker": "bun worker/inbox-worker.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "bun scripts/migrate.ts",
     "db:migrate:deploy": "bun scripts/migrate.ts",
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push",

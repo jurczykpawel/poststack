@@ -848,7 +848,7 @@ export const openApiSpec = {
       get: {
         tags: ["System"],
         summary: "Health check",
-        description: "Liveness + database reachability. Returns a raw object (no { data, error } envelope).",
+        description: "Checks database connectivity and queue schema readiness. Returns a raw object (no { data, error } envelope).",
         security: [],
         responses: {
           "200": {
@@ -866,7 +866,7 @@ export const openApiSpec = {
             },
           },
           "503": {
-            description: "Database unreachable",
+            description: "Database or queue schema unavailable",
             content: {
               "application/json": {
                 schema: {

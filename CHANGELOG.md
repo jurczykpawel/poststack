@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Fresh installations can queue manual replies before the worker starts, and health checks now verify queue readiness. <!-- docs: README.md docs/DEPLOY.md src/lib/api/openapi.ts -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed
