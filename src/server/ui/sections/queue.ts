@@ -19,7 +19,7 @@ import { icon } from "../components/icons";
 import { urlLink, safeHttpUrl } from "../components/url";
 import { relTime, localTime } from "../components/format";
 import { isHtmx, toastHeader } from "../components/toast";
-import { deleteUnknownPublication, editDeliveryText } from "@/lib/content/service";
+import { TEXT_CHANGED, deleteUnknownPublication, editDeliveryText } from "@/lib/content/service";
 import { getQueueItem, isPending, linkedPostCount, resolveZone, type QueueItem } from "./queue-data";
 import { currentListUrl, deleteConfirm, renderQueue, retryConfirm, cancelConfirm, storyStarted, retrySeen } from "./queue-list";
 import { and, eq } from "drizzle-orm";
@@ -242,6 +242,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
         if (err.status !== 409 || !isHtmx(c)) {
           toastHeader(c, "warn", err.message);
           c.header("HX-Reswap", "none"); // the screen and the typed text stay
+          if (err.message === TEXT_CHANGED) return c.text(`${err.message}\n\n${(await c.req.parseBody()).text ?? ""}`, 409);
           return c.text(err.message, err.status as 400);
         }
         conflict = err;
@@ -271,7 +272,7 @@ export function registerQueue(r: Hono, guard: MiddlewareHandler): void {
   r.post("/queue/:id/publish-now", guard, action((ws, id) => publishDeliveryNow(id, ws), () => "Post re-queued for publishing now"));
   r.post("/queue/:id/text", guard, action(async (ws, id, c) => {
     const form = await c.req.parseBody();
-    return editDeliveryText(id, ws, String(form.text ?? ""));
+    return editDeliveryText(id, ws, String(form.text ?? ""), form.seenText?.toString());
   }, (post) => post.status === "failed" ? "Text saved. Use Retry to send it." : "Text saved."));
   r.post("/queue/:id/retry", guard, action(async (ws, id, c) => {
     const { seenStatus, seenAttempts } = await c.req.parseBody();

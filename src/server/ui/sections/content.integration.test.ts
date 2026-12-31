@@ -320,6 +320,62 @@ describe("content cockpit", () => {
   const escapedHtml = "new &lt;b&gt;caption&lt;/b&gt; &quot;quoted&quot;";
   const notChanged = "Publishing has already started for this post, so the description was not changed.";
 
+  async function editablePost() {
+    const ids = await seedDelivery("scheduled");
+    const [file] = await db.insert(media).values({ workspace_id: workspaceId, checksum: `f${Math.random()}`, storage_key: "f", url: "https://cdn/x.mp4", kind: "video" }).returning();
+    await db.update(deliveries).set({ payload: { format: "reel", media: [{ mediaId: file!.id }], caption: "weak llm caption", options: {} } }).where(eq(deliveries.id, ids.deliveryId));
+    return ids;
+  }
+  const marker = async (res: Response) => (await res.text()).match(/name="seenText" value="([^"]+)"/)?.[1] ?? "";
+  const queueUrl = (id: string) => `/queue?open=${id}`;
+  const queueSave = (id: string, text: string, seenText: string) => app.request(`/queue/${id}/text`, {
+    method: "POST", headers: { ...htmx, "HX-Current-URL": "http://localhost" + queueUrl(id) }, body: new URLSearchParams({ text, seenText }),
+  });
+
+  it.each(["Queue", "Content"])("keeps the newer caption when a stale %s form saves", async (tab) => {
+    if (!TEST_DB) return;
+    const ids = await editablePost();
+    const queue = await marker(await app.request(queueUrl(ids.deliveryId), { headers: { cookie } }));
+    const card = await marker(await app.request(`/content/${ids.contentId}/posts/${ids.postId}/edit`, { headers: htmx }));
+    const submit = (where: string, text: string) => where === "Queue"
+      ? queueSave(ids.deliveryId, text, queue) : save(ids, { description: text, seenText: card });
+    expect((await submit(tab === "Queue" ? "Content" : "Queue", "newer")).status).toBe(200);
+    const stale = await submit(tab, "my draft");
+    expect(stale.status).toBe(409);
+    expect(queue && card).toBeTruthy();
+    const out = await stale.text();
+    expect(out).toContain("This post changed in the meantime");
+    expect(out).toContain("my draft");
+    expect(out).toMatch(/<textarea[^>]*>newer<\/textarea>/);
+    expect((await stored(ids.postId)).description).toBe("newer");
+  });
+
+  it("protects the article URL even when the description is unchanged", async () => {
+    if (!TEST_DB) return;
+    const ids = await seedArticle();
+    const seenText = await marker(await app.request(`/content/${ids.contentId}/posts/${ids.postId}/edit`, { headers: htmx }));
+    expect((await save(ids, { description: "intro", articleUrl: "https://example.com/new" })).status).toBe(200);
+    expect((await save(ids, { description: "draft", articleUrl: "", seenText })).status).toBe(409);
+    expect((await stored(ids.postId)).article_url).toBe("https://example.com/new");
+  });
+
+  it("refreshes the Queue marker after each save and ignores schedule changes", async () => {
+    if (!TEST_DB) return;
+    const { deliveryId, postId } = await editablePost();
+    const seen = await marker(await app.request(queueUrl(deliveryId), { headers: { cookie } }));
+    const patch = (body: object) => app.request(`/api/v1/posts/${postId}`, {
+      method: "PATCH", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await patch({ scheduledDate: new Date(Date.now() + 7200000).toISOString() })).status).toBe(200);
+    const first = await queueSave(deliveryId, "first", seen);
+    expect(first.status).toBe(200);
+    const next = await marker(first);
+    expect(next).not.toBe(seen);
+    expect((await queueSave(deliveryId, "second", next)).status).toBe(200);
+    expect((await patch({ description: "api" })).status).toBe(200);
+    expect((await stored(postId)).description).toBe("api");
+  });
+
   it.each(["sending", "sent"] as const)("explains why a description is not saved once the delivery is %s and keeps the typed text", async (status) => {
     if (!TEST_DB) return;
     const ids = await seedDelivery(status);

@@ -1,4 +1,5 @@
 import { BRAND } from "@/lib/brand";
+import { textMarker } from "@/lib/content/service";
 import { EDITABLE_STATUSES } from "@/lib/deliveries/service";
 import { ApiError } from "@/lib/api/response";
 import { html, raw } from "hono/html";
@@ -203,6 +204,7 @@ async function panel(workspaceId: string, st: ListState, unsaved?: UnsavedText):
         ${noComment ? html`<p class="muted q-hint-line">First comment not posted: Threads did not return the ID of this post.</p>` : ""}
         ${editable
           ? html`<form class="q-edit" method="post" action="${act}/text" hx-post="${act}/text" ${STAY} hx-disabled-elt="find button">
+              <input type="hidden" name="seenText" value="${textMarker(text)}">
               <label class="dl-label" for="q-text">Text</label>
               <textarea class="textarea" id="q-text" name="text" rows="6">${text}</textarea>
               ${linked?.hashtags ? html`<p class="muted q-hint-line">Published with: ${linked.hashtags}</p>` : ""}

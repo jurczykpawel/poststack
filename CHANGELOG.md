@@ -9,13 +9,21 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Upsome is the new name of PostStack. Existing installations, API keys, webhooks and licenses keep working. Docker images are published under both names in `ghcr.io/jurczykpawel` (`poststack`, `poststack-worker`, `upsome`, `upsome-worker`). <!-- docs: README.md docs/domain-glossary.md -->
+
+## [0.38.0] - 2026-12-31
+
 ### Added
 
 - Serve API and MCP on additional addresses with `ADDITIONAL_APP_ORIGINS`. <!-- docs: docs/DEPLOY.md -->
 
-### Changed
+### Fixed
 
-- Upsome is the new name of PostStack. Existing installations, API keys, webhooks and licenses keep working. Docker images are published under both names in `ghcr.io/jurczykpawel` (`poststack`, `poststack-worker`, `upsome`, `upsome-worker`). <!-- docs: README.md docs/domain-glossary.md -->
+- The submit button in Compose shows "Scheduling…", "Publishing…" or "Creating…" from the click until the answer arrives. <!-- docs: none, button label while waiting only -->
+- Inbox keeps text typed while a reply is sending and shows the unsent reply alongside any error if the draft changed. <!-- docs: none, restores expected reply box behavior without changing the workflow -->
+- Queue and Content keep newer post edits and show the draft from an outdated tab for copying. <!-- docs: none, existing edit forms now handle conflicting saves -->
 
 ## [0.37.0] - 2026-12-31
 

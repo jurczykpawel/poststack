@@ -248,6 +248,23 @@ describe("queue section", () => {
     expect(await statusOf(id)).toBe("failed");
   });
 
+  it("accepts only one concurrent edit of a standalone delivery", async () => {
+    if (!TEST_DB) return;
+    const { id } = await seedDelivery("scheduled");
+    await db.update(deliveries).set({ format: "text", payload: { format: "text", media: [], caption: "old" } }).where(eq(deliveries.id, id));
+    await db.update(channels).set({ platform: "facebook" }).where(eq(channels.workspace_id, workspaceId));
+    const panel = await (await app.request(`/queue?open=${id}`, { headers: { cookie } })).text();
+    const seenText = panel.match(/name="seenText" value="([^"]+)"/)?.[1];
+    expect(seenText).toBeTruthy();
+    const drafts = ["one", "two"];
+    const results = await Promise.all(drafts.map(text => app.request(`/queue/${id}/text`, {
+      method: "POST", headers: htmx(), body: new URLSearchParams({ text, seenText: seenText! }),
+    })));
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const row = await db.query.deliveries.findFirst({ where: eq(deliveries.id, id) });
+    expect(row?.payload).toMatchObject({ caption: drafts[results.findIndex(r => r.status === 200)] });
+  });
+
   const retry = (id: string, seenStatus?: string, seenAttempts?: number) => app.request(`/queue/${id}/retry`, {
     method: "POST", headers: htmx(),
     body: seenStatus ? new URLSearchParams({ seenStatus, seenAttempts: String(seenAttempts) }).toString() : "",

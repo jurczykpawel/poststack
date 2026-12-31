@@ -40,6 +40,45 @@
       // The reply field arrives after native form restoration, in the thread fragment.
       if (window.location.pathname === "/inbox") {
         var field = function () { return document.querySelector('#thread textarea[id^="reply-text-"]'); };
+        // A Send response replaces the reply box. Ignore it if another thread is open.
+        window.addEventListener("htmx:beforeSwap", function (event) {
+          var request = event.detail.requestConfig;
+          if (event.target.id !== "thread" || !request?.elt?.matches("form.reply-bar")) return;
+          var reply = field(), sent = request.formData.get("text");
+          if (!reply || reply.id !== request.elt.elements.text.id) {
+            event.detail.shouldSwap = false;
+            var answer = new window.DOMParser().parseFromString(event.detail.serverResponse || "", "text/html");
+            var failure = answer.querySelector(".notice-err"), to = answer.querySelector(".th-nm");
+            if (failure && to) {
+              failure.setAttribute("role", "alert");
+              failure.append(" Unsent reply to " + to.textContent + ": " + sent);
+              event.target.prepend(failure);
+            }
+            return;
+          }
+          if (reply.value === sent || !event.detail.shouldSwap) return;
+          var start = reply.selectionStart, end = reply.selectionEnd, direction = reply.selectionDirection;
+          var focused = document.activeElement === reply;
+          event.target.addEventListener("htmx:afterSwap", function () {
+            var next = field();
+            if (next?.id !== reply.id) {
+              // The composer locked meanwhile: keep what was typed readable.
+              var locked = document.querySelector("#thread .reply-locked textarea");
+              if (!locked) return;
+              locked.value = [locked.value, reply.value].filter(Boolean).join("\n\n");
+              locked.readOnly = true;
+              locked.disabled = false;
+              return;
+            }
+            next.value = reply.value;
+            if (focused) {
+              next.focus();
+              next.setSelectionRange(start, end, direction);
+            }
+            var error = document.getElementById("reply-error");
+            if (error) error.append(" Unsent reply: " + sent);
+          }, { once: true });
+        });
         window.addEventListener("pagehide", function () {
           var reply = field();
           if (!reply) return;
@@ -168,7 +207,7 @@
       form.setAttribute("action", withAccount(form.getAttribute("action") || window.location.href));
       if (submitter?.name) form.append(Object.assign(document.createElement("input"), { type: "hidden", name: submitter.name, value: submitter.value }));
       window.HTMLFormElement.prototype.submit.call(form);
-    }, function () { form.psChecking = false; });
+    }, function () { form.psChecking = false; form.dispatchEvent(new window.CustomEvent("ps:not-sent")); });
   });
   // Links that start connecting a channel.
   ["click", "auxclick", "contextmenu"].forEach(function (type) {
