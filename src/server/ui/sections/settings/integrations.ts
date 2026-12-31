@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { listProviders as listAiProviders } from "@/lib/ai/provider-store";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
@@ -38,20 +39,20 @@ interface Service {
 
 const SERVICES: readonly Service[] = [
   { id: "meta", name: "Meta", sub: "Facebook & Instagram", group: "Channels", platform: "facebook", where: "developers.facebook.com/apps",
-    urls: [["OAuth redirect (Facebook Login → Settings)", "/api/oauth/facebook/callback"], ["OAuth redirect (Instagram)", "/api/oauth/instagram/callback"],
-      ["OAuth redirect (Instagram Business Login → API setup with Instagram login)", "/api/oauth/instagram-login/callback"], ["Webhook callback (Messenger + Instagram products)", "/api/webhooks/meta"]],
+    urls: [["OAuth redirect (Facebook Login → Settings)", oauthRedirectUri("facebook")], ["OAuth redirect (Instagram)", oauthRedirectUri("instagram")],
+      ["OAuth redirect (Instagram Business Login → API setup with Instagram login)", oauthRedirectUri("instagram-login")], ["Webhook callback (Messenger + Instagram products)", `${env.APP_URL}/api/webhooks/meta`]],
     keys: ["META_APP_ID", "META_APP_SECRET", "META_WEBHOOK_VERIFY_TOKEN", "INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"], required: ["META_APP_ID", "META_APP_SECRET"] },
   { id: "google", name: "Google", sub: "YouTube & Gmail", group: "Channels", platform: "youtube", where: "Google Cloud Console → Credentials",
-    urls: [["Authorized redirect URI (YouTube)", "/api/oauth/youtube/callback"], ["Authorized redirect URI (Gmail)", "/api/oauth/gmail/callback"], ["Redirect URI (YouTube direct publishing)", "/api/oauth/connect/youtube/callback"]],
+    urls: [["Authorized redirect URI (YouTube)", oauthRedirectUri("youtube")], ["Authorized redirect URI (Gmail)", oauthRedirectUri("gmail")], ["Redirect URI (YouTube direct publishing)", oauthRedirectUri("connect/youtube")]],
     keys: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", ...PUBLISHING_OAUTH.youtube.keys], required: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"], alternatives: [PUBLISHING_OAUTH.youtube.keys] },
   { id: "tiktok", name: "TikTok", sub: "Publishing", group: "Channels", platform: "tiktok", where: "developers.tiktok.com → Login Kit",
-    urls: [["Redirect URI", "/api/oauth/connect/tiktok/callback"]], keys: [...PUBLISHING_OAUTH.tiktok.keys, "TIKTOK_CONFIRM_AT_SEND"], required: PUBLISHING_OAUTH.tiktok.keys },
+    urls: [["Redirect URI", oauthRedirectUri("connect/tiktok")]], keys: [...PUBLISHING_OAUTH.tiktok.keys, "TIKTOK_CONFIRM_AT_SEND"], required: PUBLISHING_OAUTH.tiktok.keys },
   { id: "linkedin", name: "LinkedIn", sub: "Publishing", group: "Channels", platform: "linkedin", where: "LinkedIn Developers → Auth → Authorized redirect URLs",
-    urls: [["Authorized redirect URL", "/api/oauth/connect/linkedin/callback"]], keys: PUBLISHING_OAUTH.linkedin.keys, required: PUBLISHING_OAUTH.linkedin.keys },
+    urls: [["Authorized redirect URL", oauthRedirectUri("connect/linkedin")]], keys: PUBLISHING_OAUTH.linkedin.keys, required: PUBLISHING_OAUTH.linkedin.keys },
   { id: "x", name: "X", sub: "Publishing", group: "Channels", platform: "x", where: "X developer portal → User authentication settings",
-    urls: [["Callback URI", "/api/oauth/connect/x/callback"]], keys: PUBLISHING_OAUTH.x.keys, required: PUBLISHING_OAUTH.x.keys },
+    urls: [["Callback URI", oauthRedirectUri("connect/x")]], keys: PUBLISHING_OAUTH.x.keys, required: PUBLISHING_OAUTH.x.keys },
   { id: "threads", name: "Threads", sub: "Publishing", group: "Channels", platform: "threads", where: "developers.facebook.com → Threads app → Redirect Callback URLs",
-    urls: [["Redirect callback URL", "/api/oauth/connect/threads/callback"]], keys: PUBLISHING_OAUTH.threads.keys, required: PUBLISHING_OAUTH.threads.keys },
+    urls: [["Redirect callback URL", oauthRedirectUri("connect/threads")]], keys: PUBLISHING_OAUTH.threads.keys, required: PUBLISHING_OAUTH.threads.keys },
   { id: "ai", name: "AI provider", sub: "Drafts and rephrasing", group: "Other", ai: true, keys: [], required: ["AI_API_KEY"] },
   { id: "reelstack", name: "ReelStack", sub: "Inbound media webhook", group: "Other", keys: ["REELSTACK_WEBHOOK_SECRET"], required: ["REELSTACK_WEBHOOK_SECRET"] },
   { id: "security", name: "Login protection", sub: "Proof-of-work captcha", group: "Other", keys: ["ALTCHA_HMAC_KEY"], required: ["ALTCHA_HMAC_KEY"] },
@@ -118,8 +119,8 @@ async function detail(s: Service, status: ConfigStatus[], whiteLabel: boolean, m
     <div class="int-detail-head"><h2>${s.name}</h2><span class="muted">${s.sub}</span>${stateMark(s, "head", st.tone, `${st.label}${st.via ? ` via ${st.via}` : ""}`)}</div>
     ${msg ? html`<div class="notice notice-ok" role="status">${msg}</div>` : ""}
     ${s.branding ? (whiteLabel ? brandingForm() : html`<p class="muted">A Business license enables custom branding.</p><p class="muted">Custom name, logo and footer across the whole installation.</p>`) : ""}
-    ${s.urls ? html`${step(html`Paste these into ${s.where}`)}${s.urls.map(([label, path]) => html`<div class="int-url-label">${label}</div>
-      <div class="int-url"><code>${env.APP_URL}${path}</code>${copyBtn(`${env.APP_URL}${path}`)}</div>`)}` : ""}
+    ${s.urls ? html`${step(html`Paste these into ${s.where}`)}${s.urls.map(([label, url]) => html`<div class="int-url-label">${label}</div>
+      <div class="int-url"><code>${url}</code>${copyBtn(url)}</div>`)}` : ""}
     ${s.ai ? await renderProviderList(null) : ""}
     ${fields.length ? html`${step("Enter your keys")}
       <form hx-post="/settings/integrations/${s.id}" hx-ext="json-enc" hx-target="#int-grid" hx-swap="outerHTML">

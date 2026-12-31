@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Keep a provider's registered OAuth callback address when the instance moves with `OAUTH_CALLBACK_ORIGINS`. <!-- docs: docs/DEPLOY.md .env.example -->
+
 ### Fixed
 
 - The Compose schedule field has a screen reader label, and locked channel descriptions are easier to read in both themes. <!-- docs: none, accessible name and contrast only -->

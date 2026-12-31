@@ -1,3 +1,4 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { createHmac } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { accountSources, channels, insightConnections } from "@/db/schema";
@@ -12,7 +13,6 @@ import type { ConnectedAccount } from "@/lib/platforms/base";
 import { buildInstagramLoginAuthUrl } from "@/lib/platforms/instagram-login";
 import { getConfig } from "@/lib/settings/config";
 import { addJobTx } from "@/lib/queue/client";
-import { env } from "@/lib/env";
 import { resolveInsightCredential } from "./credentials";
 import { getInsightStatus, setCollectionMode } from "./service";
 import { enqueueInsights } from "./schedule";
@@ -68,7 +68,7 @@ export async function beginInsightConsent(ref: ChannelRef, auth: SessionAuthCont
   if (!appId || !appSecret) return err("not_configured","Configure the selected Instagram login before enabling Insights",422);
   const purpose: OAuthPurpose = {kind:"insights",channelId:ref.channelId,transport};
   const {state,setCookie} = generateOAuthState(auth,flow,purpose);
-  const redirectUri = `${env.APP_URL}/api/oauth/${flow}/callback`;
+  const redirectUri = oauthRedirectUri(flow);
   const url = transport === "facebook" ? await getProvider("instagram").generateAuthUrl(state,redirectUri,purpose) : await buildInstagramLoginAuthUrl(state,redirectUri,purpose);
   await setCollectionMode(ref,"on");
   await db.transaction(async tx=>{

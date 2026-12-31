@@ -31,6 +31,7 @@ beforeAll(async () => {
   process.env.JWT_SECRET = "test-secret-at-least-32-characters-long";
   process.env.APP_URL = "http://localhost:3000";
   process.env.CRON_SECRET = "test-cron-secret-at-least-32-characters-long";
+  process.env.OAUTH_CALLBACK_ORIGINS = "tiktok=https://old.example";
   process.env.TIKTOK_CLIENT_KEY = "tt-key";
   process.env.TIKTOK_CLIENT_SECRET = "tt-secret";
   process.env.LINKEDIN_CLIENT_ID = "li-id";
@@ -460,7 +461,7 @@ describe("Threads permissions", () => {
   });
 });
 
-describe("Google account on connect (real handlers)", () => {
+describe("OAuth connections (real handlers)", () => {
   const UPLOAD = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
   const PATHS = [
     { name: "YouTube in Channels", platform: "youtube", start: "/api/oauth/youtube", scopes: ["https://www.googleapis.com/auth/youtube.force-ssl"] },
@@ -493,6 +494,22 @@ describe("Google account on connect (real handlers)", () => {
   afterAll(async () => {
     if (!TEST_DB) return;
     await (await import("@/lib/queue/client")).closeQueue();
+  });
+
+  it("keeps the registered TikTok callback during a move", async () => {
+    if (!TEST_DB) return;
+    mockTikTok();
+    const path = "/api/oauth/connect/tiktok";
+    const start = await app.request(path, { headers: { cookie: session } });
+    const params = new URL(start.headers.get("location")!).searchParams;
+    const cookie = [session, ...start.headers.getSetCookie().map(c => c.split(";")[0])].join("; ");
+    const query = new URLSearchParams({ state: params.get("state")!, code: "C" });
+    const result = await app.request(`${path}/callback?${query}`, { headers: { cookie } });
+    const token = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/oauth/token"));
+    const expected = "https://old.example/api/oauth/connect/tiktok/callback";
+    expect(params.get("redirect_uri")).toBe(expected);
+    expect(new URLSearchParams(String(token?.[1]?.body)).get("redirect_uri")).toBe(expected);
+    expect(result.headers.get("location")).toBe("http://localhost:3000/channels?connected=tiktok&count=1");
   });
 
   type Google = {
