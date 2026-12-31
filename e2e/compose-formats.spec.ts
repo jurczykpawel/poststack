@@ -159,10 +159,13 @@ test("an article Draft gets its URL in the post card and can then be scheduled",
     await expect(page.locator(".toast-msg").filter({ hasText: "Add the article URL before publishing" })).toBeVisible();
 
     await card.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(card.getByLabel("Description")).toBeFocused();
+    await expect(card).not.toHaveClass(/htmx-settling/);
     await card.getByLabel("Article URL").fill("ftp://example.com/article");
     await card.getByRole("button", { name: "Save", exact: true }).click();
     await expect(card.getByRole("alert")).toHaveText("Article URL must be an http(s) address without a username or password.");
     await expect(card.getByLabel("Article URL")).toBeFocused();
+    await expect(card).not.toHaveClass(/htmx-settling/);
     await card.getByLabel("Article URL").fill("https://example.com/article");
     await card.getByRole("button", { name: "Save", exact: true }).click();
     await expect(card.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
