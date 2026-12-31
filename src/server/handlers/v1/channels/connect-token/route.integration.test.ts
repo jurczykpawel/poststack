@@ -173,17 +173,28 @@ it("explains a rejected key and never echoes it", async () => {
   expect(res.status).toBe(400); expect(body).toContain("API key"); expect(body).not.toContain(ZKEY);
   expect((await connect({ platform: "tiktok", zernio_api_key: "" })).status).toBe(422);
 });
-it("does not change another workspace's channel for the same key", async () => {
+it.each([1, 2])("connects only free TikTok accounts with %i taken", async (taken) => {
   zernioServer();
   expect((await connect(zernioInput)).status).toBe(201);
+  if (taken === 1) await db.delete(s.channels).where(eq(s.channels.id, (await zernioRows())[1]!.id));
   const before = await zernioRows();
   const other = randomUUID(), otherKey = `sk_live_zernio_other_${other}`;
   await db.insert(s.workspaces).values({ id: other, name: "Other", slug: other });
   await db.insert(s.apiKeys).values({ workspace_id: other, name: "other", key_hash: createHash("sha256").update(otherKey).digest("hex"), key_prefix: otherKey.slice(0, 12), scopes: ["channels:write"] });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  expect((await connect(zernioInput, otherKey)).status).toBeGreaterThanOrEqual(400);
+  const res = await connect(zernioInput, otherKey);
+  expect(res.status).toBe(taken === 1 ? 201 : 409);
+  const body = await res.json();
+  if (taken === 1) {
+    expect(body.data).toEqual({ connected: 1, skipped: [before[0]!.display_name] });
+    const audit = await db.query.auditLogs.findFirst({ where: eq(s.auditLogs.workspace_id, other) });
+    expect(audit?.metadata).toMatchObject({ connected: 1 });
+  } else {
+    expect(body.error.message).toContain(before[0]!.display_name);
+    expect(body.error.message).toContain("another workspace on this instance");
+  }
   expect(await zernioRows()).toEqual(before);
-  expect(await db.query.channels.findMany({ where: eq(s.channels.workspace_id, other) })).toEqual([]);
+  expect(await db.query.channels.findMany({ where: eq(s.channels.workspace_id, other) })).toHaveLength(2 - taken);
   expect(JSON.stringify(log.mock.calls)).not.toContain(ZKEY);
   await db.delete(s.workspaces).where(eq(s.workspaces.id, other));
 });
