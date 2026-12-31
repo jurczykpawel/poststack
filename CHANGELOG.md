@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- TikTok comments keep arriving when one workspace disconnects its last account while another connects with a key that gives access to several TikTok accounts. <!-- docs: none, restores existing comment delivery during concurrent channel changes -->
 - When you use a key that gives access to several TikTok accounts, available accounts connect and you see which ones were skipped. <!-- docs: src/lib/api/openapi.ts -->
 
 ## [0.36.0] - 2026-12-31
