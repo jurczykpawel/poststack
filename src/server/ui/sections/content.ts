@@ -278,7 +278,7 @@ function tiktokConfirmation(post: PostRow, value: string): Html {
     ${disclosure ? html`<p>Your photo/video will be labeled as '${disclosure}'</p>` : ""}
     <p>${TIKTOK_PROCESSING}</p>
     <p>${branded ? TIKTOK_BRANDED_AGREEMENT : TIKTOK_AGREEMENT}</p>
-    <label class="compose-toggle"><input type="checkbox" name="tiktokConsent" value="${value}" x-model="confirmed" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
+    <label class="compose-toggle"><input type="checkbox" name="tiktokConsent" value="${value}" autocomplete="off" x-model="confirmed" /><span>${TIKTOK_CONFIRM_LABEL}</span></label>
   </div>`;
 }
 
@@ -307,7 +307,7 @@ function publishControl(contentId: string, v: PostView): Html {
   return html`<div class="card-publish" x-init="needs['${post.id}'] = '${value}'">
     ${value ? tiktokConfirmation(post, value) : ""}
     <label class="pub-pick">
-      <input type="checkbox" class="pub-check" name="postIds" value="${post.id}" x-model="selected" />
+      <input type="checkbox" class="pub-check" name="postIds" value="${post.id}" autocomplete="off" x-model="selected" />
       <span class="pub-target">→ ${v.channelLabel}</span>
     </label>
     <button type="button" class="btn btn-primary btn-sm"
@@ -405,7 +405,7 @@ function publishPanel(contentId: string, views: PostView[]): Html {
           <button type="button" class="seg-btn" :class="mode==='now' ? 'on' : ''" @click="mode='now'">Now</button>
           <button type="button" class="seg-btn" :class="mode==='schedule' ? 'on' : ''" @click="mode='schedule'">Schedule</button>
         </div>
-        <input type="datetime-local" class="when-at" x-show="mode==='schedule'" x-model="atLocal" :min="minLocal" aria-label="Schedule time" />
+        <input type="datetime-local" class="when-at" x-show="mode==='schedule'" autocomplete="off" x-model="atLocal" :min="minLocal" aria-label="Schedule time" />
       </div>
       ${canPublish
         ? html`<label class="select-all"><input type="checkbox" :checked="allSelected" @change="toggleAll($event.target.checked)" /> Select all</label>

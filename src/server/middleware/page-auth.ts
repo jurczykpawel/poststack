@@ -22,6 +22,7 @@ export const requireSession: MiddlewareHandler = async (c, next) => {
       ? await c.res.text() : undefined;
     c.res = await c.html(await withPageAccount(auth, () => panelErrorPage(status, message)), status);
   }
-  const noTransform = c.res.headers.get("Cache-Control")?.includes("no-transform");
+  // A proxy that rewrites HTML, e.g. to mask addresses, relies on a script that runs on page load only.
+  const noTransform = c.req.header("HX-Request") === "true" || c.res.headers.get("Cache-Control")?.includes("no-transform");
   c.res.headers.set("Cache-Control", `private, no-store${noTransform ? ", no-transform" : ""}`);
 };

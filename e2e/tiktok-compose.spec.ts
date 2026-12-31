@@ -70,6 +70,26 @@ test("TikTok inherited caption and explicit audience choices", async ({ page }) 
   console.log("TTCAP1 audience measurement", await privacy.evaluate(el => ({ value: (el as HTMLSelectElement).value, selectedIndex: (el as HTMLSelectElement).selectedIndex, options: Array.from((el as HTMLSelectElement).options, o => o.value) })));
 });
 
+test("Back keeps TikTok choices and asks for consent again", async ({ page }) => {
+  await creatorToken("available");
+  await openComposer(page);
+  const privacy = page.getByLabel("TikTok privacy");
+  const consent = page.getByLabel("I confirm this TikTok submission with these settings.");
+  const submit = page.locator('button[type="submit"]');
+  await page.getByRole("button", { name: "Publish now", exact: true }).click();
+  await privacy.selectOption("SELF_ONLY");
+  await consent.check();
+  await expect(submit).toBeEnabled();
+  await page.goto("/settings/license");
+  await page.goBack();
+  await expect(privacy).toHaveValue("SELF_ONLY");
+  await expect(page.getByLabel("TikTok caption", { exact: true })).toHaveValue("Reviewed TikTok caption");
+  await expect(consent).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await consent.check();
+  await expect(submit).toBeEnabled();
+});
+
 test("public TikTok composer preview", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 3200 });
   const dir = mkdtempSync(join(tmpdir(), "poststack-demo-"));

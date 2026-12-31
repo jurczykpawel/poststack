@@ -131,7 +131,7 @@ function storyTemplateField(brand: BrandRow): Html {
   const cur = brand.story_template ?? "";
   return html`<div class="brand-fld">
     <span>Auto-Story template <small>(card style when this brand auto-posts a Story about a post)</small></span>
-    <select name="story_template" aria-label="Auto-Story template" x-model="tpl">
+    <select name="story_template" aria-label="Auto-Story template" autocomplete="off" x-model="tpl">
       <option value=""${cur === "" ? raw(" selected") : raw("")}>Default (framed)</option>
       ${Object.keys(STORY_TEMPLATES).map((id) => html`<option value="${id}"${cur === id ? raw(" selected") : raw("")}>${STORY_TEMPLATE_LABELS[id] ?? id}</option>`)}
     </select>
@@ -159,7 +159,7 @@ function aiDisclosureField(brand: BrandRow): Html {
   const cur = brand.default_ai_disclosure ?? "";
   return html`<div class="brand-fld" x-data>
     <span>AI disclosure <small>(default for posts on this brand that don't set their own)</small></span>
-    <select name="default_ai_disclosure" aria-label="Default AI disclosure" x-model="disc">
+    <select name="default_ai_disclosure" aria-label="Default AI disclosure" autocomplete="off" x-model="disc">
       ${DISCLOSURE_LABELS.map(([v, label]) => html`<option value="${v}"${cur === v ? raw(" selected") : raw("")}>${label}</option>`)}
     </select>
     <input name="default_ai_disclosure_note" value="${brand.default_ai_disclosure_note ?? ""}"
@@ -303,7 +303,7 @@ async function brandsPage(c: Context, notice?: string, status = 200, failedEdit?
         <div class="bm-tools">
           <p class="section-intro">Which channel posts for each brand. Pick one channel per platform.</p>
           ${composing ? html`<a class="btn btn-primary btn-sm" href="/compose">Back to Compose</a>` : ""}
-          <input type="search" x-model="q" placeholder="Search ${brands.length} brand${brands.length === 1 ? "" : "s"}…" aria-label="Search brands" />
+          <input type="search" autocomplete="off" x-model="q" placeholder="Search ${brands.length} brand${brands.length === 1 ? "" : "s"}…" aria-label="Search brands" />
           <div x-data><button type="button" class="btn btn-primary btn-sm" @click="$refs.newDlg.showModal()">${icon("plus", "ico", 14)}Add brand</button>
           <dialog class="sheet" x-ref="newDlg"${c.req.query("new") === "1" ? raw(` x-init="$el.showModal()"`) : ""} @click="if ($event.target === $el) $el.close()" aria-label="New brand">
             <div class="sheet-h"><h4>New brand</h4>

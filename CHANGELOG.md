@@ -13,6 +13,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Upsome is the new name of PostStack. Existing installations, API keys, webhooks and licenses keep working. Docker images are published under both names in `ghcr.io/jurczykpawel` (`poststack`, `poststack-worker`, `upsome`, `upsome-worker`). <!-- docs: README.md docs/domain-glossary.md -->
 
+### Fixed
+
+- E-mail addresses in dashboard views that load without a full page reload stay readable behind Cloudflare Email Address Obfuscation. <!-- docs: none, response header only, no setting to change -->
+- Compose restores unfinished posts after Back, Forward or reload. Other dashboard forms keep displayed choices and saved values in sync. <!-- docs: none, restores existing form behavior after browser navigation -->
+
 ## [0.38.0] - 2026-12-31
 
 ### Added
