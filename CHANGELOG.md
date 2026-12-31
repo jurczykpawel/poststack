@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Deleting content while rescheduling a post no longer causes a server error. <!-- docs: none, existing scheduling and deletion behavior is unchanged -->
 - Inbox: a held reply whose sending starts while old held replies are being expired keeps its real state instead of being marked expired. <!-- docs: none, corrects a rare wrong state that no document describes -->
 - Fresh installations can queue manual replies before the worker starts, and health checks now verify queue readiness. <!-- docs: README.md docs/DEPLOY.md src/lib/api/openapi.ts -->
+- Inbox shows a failed private reply and the reason when a platform refuses an automatic reply to a comment. <!-- docs: none, restores existing Inbox failure reporting -->
 
 ## [0.36.0] - 2026-12-31
 
