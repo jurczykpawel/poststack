@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The Compose schedule field has a screen reader label, and locked channel descriptions are easier to read in both themes. <!-- docs: none, accessible name and contrast only -->
 - In Safari, dropdowns opened with a click now respond to arrow keys, Enter and Escape. <!-- docs: none, keyboard handling only -->
 - Content cards: when an article URL is refused, the cursor goes to the Article URL field instead of Description. <!-- docs: none, focus position only, no documented behaviour -->
 
