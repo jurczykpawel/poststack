@@ -25,10 +25,10 @@ it.each([false, true])("checks a plain form once while waiting for the answer (r
   const window = {
     addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; },
     localStorage: { removeItem: vi.fn() }, location: { href: "http://app.test/compose", origin: "http://app.test" },
-    fetch: send, URL, Headers, HTMLFormElement: { prototype: { submit } }, document,
+    fetch: send, URL, Headers, CustomEvent, HTMLFormElement: { prototype: { submit } }, document,
   };
   runInNewContext(readFileSync("src/server/ui/static/dashboard-session.js", "utf8"), { window, document });
-  const form = { getAttribute: (name: string) => name === "method" ? "post" : "/compose", setAttribute: vi.fn(), append: vi.fn() };
+  const form = { getAttribute: (name: string) => name === "method" ? "post" : "/compose", setAttribute: vi.fn(), append: vi.fn(), dispatchEvent: vi.fn() };
   const click = () => listeners.submit({ target: form, defaultPrevented: false, preventDefault: vi.fn() });
   const settle = () => new Promise(resolve => setTimeout(resolve));
   click();
@@ -37,6 +37,7 @@ it.each([false, true])("checks a plain form once while waiting for the answer (r
   answers[0]();
   await settle();
   expect(submit).toHaveBeenCalledTimes(refused ? 0 : 1);
+  expect(form.dispatchEvent).toHaveBeenCalledTimes(refused ? 1 : 0);
   if (!refused) return;
   click();
   expect(send).toHaveBeenCalledTimes(2);

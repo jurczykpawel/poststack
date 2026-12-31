@@ -329,10 +329,10 @@ function composeScript(): Html {
           catch (e) { this.mediaNotice = e.message; } finally { this.mediaBusy = false; }
         },
         brand: "", title: "", language: "", type: "video", mediaUrl: "", coverUrl: "", baseDescription: "", baseHashtags: "",
-        sel: {}, publishMode: "draft", scheduleAt: "", capTab: "base", pvTab: "",
+        sel: {}, publishMode: "draft", sending: false, scheduleAt: "", capTab: "base", pvTab: "",
         minAt() { var d = new Date(Date.now() + 60000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); },
         get scheduleNotice() { return this.publishMode === "schedule" ? window.psScheduleTime(this.scheduleAt).notice : ""; },
-        submitLabel() { return this.publishMode === "now" ? "Publish to " + this.selectedPlatforms().length : this.publishMode === "schedule" ? "Schedule" : "Create & open"; },
+        submitLabel() { if (this.sending) return { now: "Publishing…", schedule: "Scheduling…" }[this.publishMode] || "Creating…"; return this.publishMode === "now" ? "Publish to " + this.selectedPlatforms().length : this.publishMode === "schedule" ? "Schedule" : "Create & open"; },
         get availPlatforms() { return this.brand && this.brands[this.brand] ? this.brands[this.brand].platforms : []; },
         get hasBrands() { return this.brandList.length > 0; },
         STORY: { facebook: true, instagram: true },
@@ -493,6 +493,7 @@ function composeScript(): Html {
         onSubmit(e) {
           if (!this.canSubmit()) { e.preventDefault(); return; }
           this.$refs.payload.value = JSON.stringify(this.buildPayload());
+          this.sending = true;
         },
       };
     }
@@ -537,7 +538,7 @@ async function composePage(
     breadcrumb: "Create content",
     body: html`${error ? html`<div class="auth-error">${error}</div>` : ""}
       <div class="compose" x-data="psCompose()">
-        <form class="compose-form" method="post" action="/compose" @submit="onSubmit($event)">
+        <form class="compose-form" method="post" action="/compose" @submit="onSubmit($event)" @pageshow.window="sending = false" @ps:not-sent="sending = false">
           <input type="hidden" name="payload" x-ref="payload" />
           ${draftId ? html`<input type="hidden" name="draft" value="${draftId}" />` : ""}
 

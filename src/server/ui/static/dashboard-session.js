@@ -168,7 +168,7 @@
       form.setAttribute("action", withAccount(form.getAttribute("action") || window.location.href));
       if (submitter?.name) form.append(Object.assign(document.createElement("input"), { type: "hidden", name: submitter.name, value: submitter.value }));
       window.HTMLFormElement.prototype.submit.call(form);
-    }, function () { form.psChecking = false; });
+    }, function () { form.psChecking = false; form.dispatchEvent(new window.CustomEvent("ps:not-sent")); });
   });
   // Links that start connecting a channel.
   ["click", "auxclick", "contextmenu"].forEach(function (type) {
