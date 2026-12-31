@@ -243,3 +243,20 @@ describe("drainChannel (real Postgres) — park + drain end to end", () => {
     expect(jobs.rows[0].n).toBe(total);
   });
 });
+
+it.skipIf(!TEST_DB)("leaves a held message alone when its send starts while the backlog expires", async () => {
+  const { heldMessageId } = await seedHeld({ key: "race", task: "outgoing-message", payload: { conversationId: CONV }, withMessageRow: true });
+  await setAnchor(new Date(Date.now() - 25 * 3600_000));
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("update outbound_deliveries set status='sending' where delivery_key='race'");
+    const drained = drainChannel(CH);
+    await expect.poll(async () => (await pool.query("select count(*)::int n from pg_locks where not granted")).rows[0].n).toBeGreaterThan(0);
+    await client.query("commit");
+    await drained;
+  } finally { client.release(); }
+  const row = await db.query.outboundDeliveries.findFirst({ where: eq(outboundDeliveries.delivery_key, "race") });
+  const message = await db.query.messages.findFirst({ where: eq(messages.id, heldMessageId!) });
+  expect([row?.status, message?.status]).toEqual(["sending", "held"]);
+});

@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Inbox: a held reply whose sending starts while old held replies are being expired keeps its real state instead of being marked expired. <!-- docs: none, corrects a rare wrong state that no document describes -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed
