@@ -15,7 +15,7 @@ import { CHANNEL_REMOVED, getDelivery } from "@/lib/deliveries/service";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
 import { getInstanceLicense, hasFeature } from "@/lib/license/gate";
 import { instagramFields, instagramPatch } from "../components/instagram-fields";
-import { listContent, getContent, getPost, patchPost, shownStatus, UPLOAD_STARTED, type PostRow } from "@/lib/content/service";
+import { listContent, getContent, getPost, patchPost, postMarker, TEXT_CHANGED, shownStatus, UPLOAD_STARTED, type PostRow } from "@/lib/content/service";
 import { listBrands, getBrand, type BrandRow } from "@/lib/brands/service";
 import { resolveChannelForBrandPlatform, unmappedChannelReason } from "@/lib/brands/resolve";
 import { ARTICLE_URL_NEEDED, TIKTOK_TICK_CONSENT, publishPosts, type BatchConsent } from "@/lib/content/publish-batch";
@@ -343,6 +343,7 @@ function postCard(contentId: string, v: PostView, notice?: Html, focusEdit = fal
 }
 
 interface EditState {
+  seenText?: string;
   typed?: Partial<PostRow>;
   articleUrlError?: string;
   notice?: Html;
@@ -354,16 +355,20 @@ function articleUrlField(post: PostRow, error?: string): Html {
     ${error ? html`<div class="notice notice-err" role="alert" id="${errorId}">${error}</div>` : ""}`;
 }
 
-function postCardEdit(contentId: string, post: PostRow, contentType: string | null | undefined, licensed: boolean, { articleUrlError, notice }: EditState): Html {
+function postCardEdit(contentId: string, stored: PostRow, contentType: string | null | undefined, licensed: boolean, { articleUrlError, notice, typed, seenText }: EditState): Html {
+  const post = { ...stored, ...typed };
+  const instagram = instagramFields(post, contentType, licensed);
+  const fields = contentType === "article" ? "url," + instagram.fields : instagram.fields;
   const save = `/content/${contentId}/posts/${post.id}/description`;
   const cancel = `/content/${contentId}/posts/${post.id}/card`;
   return html`<article class="post-card post-card-editing" id="${cardId(post.id)}">
     <header class="post-card-head">${platformCell(post.platform)} ${statusBadge(post.status)}</header>
     ${notice ?? ""}
     <form method="post" action="${save}" hx-post="${save}" ${hxCard(post.id)}>
+      <input type="hidden" name="seenText" value="${seenText ?? postMarker(stored, fields)}">
       <textarea maxlength="${LIMITS.text}" name="description" class="card-edit-area" rows="5" aria-label="Description"${articleUrlError ? "" : " autofocus"}>${post.description ?? ""}</textarea>
       ${contentType === "article" ? articleUrlField(post, articleUrlError) : ""}
-      ${instagramFields(post, contentType, licensed)}
+      ${instagram.controls}
       <label class="fld"><span>Post language</span><select name="language" aria-label="Post language">
         <option value="" ${!post.language ? "selected" : ""}>Not set</option>
         <option value="pl" ${post.language === "pl" ? "selected" : ""}>Polski</option>
@@ -511,7 +516,7 @@ async function cardFragment(ws: string, contentId: string, postId: string, edit:
   const [view] = await resolvePosts(ws, content?.profile ?? null, [post]);
   // The card replaces the form that had the keyboard focus.
   if (!edit) return postCard(contentId, view!, notice, true);
-  return postCardEdit(contentId, { ...view!.post, ...edit.typed }, content?.content_type, await hasFeature("instagram_collaborators"), edit);
+  return postCardEdit(contentId, view!.post, content?.content_type, await hasFeature("instagram_collaborators"), edit);
 }
 
 /** The signed-in person and the TikTok confirmations they ticked. */
@@ -578,6 +583,7 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
     if (!a) return c.body(null, 401, { "HX-Redirect": "/login" });
     const { id, postId } = c.req.param();
     const form = await c.req.parseBody();
+    const seenText = form.seenText?.toString();
     const typed = {
       description: String(form.description ?? ""),
       ...(form.language !== undefined ? { language: String(form.language) } : {}),
@@ -591,39 +597,40 @@ export function registerContent(r: Hono, guard: MiddlewareHandler): void {
       ...("instagramAltTexts" in instagram ? { instagram_alt_texts: instagram.instagramAltTexts } : {}),
       ...("instagramTrialReel" in instagram ? { instagram_trial_reel: instagram.instagramTrialReel as PostRow["instagram_trial_reel"] } : {}) };
     const articleUrlFailure = async (articleUrlError: string) => {
-      const frag = await cardFragment(a.workspaceId, id, postId, { typed: { ...kept, article_url: articleUrl }, articleUrlError });
+      const frag = await cardFragment(a.workspaceId, id, postId, { seenText, typed: { ...kept, article_url: articleUrl }, articleUrlError });
       return frag ? c.html(frag) : c.text("not found", 404);
     };
     if (!parsed.success) {
       if (parsed.error.issues.every((issue) => issue.path[0] === "articleUrl")) return articleUrlFailure(ARTICLE_URL_INVALID);
       const instagramIssue = parsed.error.issues.find((issue) => String(issue.path[0]).startsWith("instagram"));
       const message = instagramIssue?.message ?? `Description must be at most ${LIMITS.text} characters`;
-      const frag = await cardFragment(a.workspaceId, id, postId, instagramIssue ? { typed: kept } : {});
+      const frag = await cardFragment(a.workspaceId, id, postId, instagramIssue ? { seenText, typed: kept } : {});
       if (!frag) return c.text("not found", 404);
       toastHeader(c, "warn", message);
       return c.html(html`<div class="notice notice-err" role="alert">${message.replace(/\.$/, "")}.</div>${frag}`);
     }
     let saved: PostRow | undefined;
     try {
-      saved = await patchPost(postId, a.workspaceId, parsed.data);
+      saved = await patchPost(postId, a.workspaceId, parsed.data, undefined, seenText);
     } catch (err) {
       // A pending article delivery cannot lose its URL.
       if (err instanceof ApiError && err.status === 422 && parsed.data.articleUrl === null) return articleUrlFailure(ARTICLE_URL_NEEDED);
       if (!(err instanceof ApiError)) throw err;
-      // 409: publishing has started, so the card has no form left to hold the typed text.
-      const started = err.status === 409;
-      const message = started && ![UPLOAD_STARTED, CHANNEL_REMOVED].includes(err.message) ? NOT_EDITABLE : err.message;
-      const explained = started ? `${message} Your text is below in case you want to copy it.` : message;
+      const stale = err.message === TEXT_CHANGED;
+      const conflict = err.status === 409;
+      const message = conflict && ![TEXT_CHANGED, UPLOAD_STARTED, CHANNEL_REMOVED].includes(err.message) ? NOT_EDITABLE : err.message;
+      const explained = conflict ? `${message} Your text is below in case you want to copy it.` : message;
       if (!isHtmx(c)) return c.text(`${explained}\n\n${typed.description}`, err.status as 400);
-      const notice = html`<div class="notice notice-err" role="alert">${explained}${started
+      const notice = html`<div class="notice notice-err" role="alert">${explained}${conflict
         ? html`<p style="white-space:pre-wrap;overflow-wrap:anywhere">${typed.description}</p>`
         : ""}</div>`;
-      const frag = started
-        ? await cardFragment(a.workspaceId, id, postId, false, notice)
-        : await cardFragment(a.workspaceId, id, postId, { typed: { ...kept, article_url: articleUrl }, notice });
+      const frag = conflict
+        ? await cardFragment(a.workspaceId, id, postId, stale ? { notice } : false, notice)
+        : await cardFragment(a.workspaceId, id, postId, { seenText, typed: { ...kept, article_url: articleUrl }, notice });
       if (!frag) return c.text("not found", 404);
       toastHeader(c, "warn", message);
-      return c.html(frag);
+      if (stale) c.header("HX-Reswap", "outerHTML");
+      return c.html(frag, stale ? 409 : 200);
     }
     const delivery = saved?.delivery_id ? await getDelivery(saved.delivery_id, a.workspaceId) : undefined;
     const unsent = delivery?.status === "failed"

@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Queue and Content keep newer post edits and show the draft from an outdated tab for copying. <!-- docs: none, existing edit forms now handle conflicting saves -->
+
 ## [0.37.0] - 2026-12-31
 
 ### Added
