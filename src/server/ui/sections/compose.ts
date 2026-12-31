@@ -737,7 +737,7 @@ async function composePage(
                               <label class="fld grow"><span>Sequence to enroll into</span>
                                 <select x-model="sel[p.platform].arSequenceId">
                                   <option value="">— pick a sequence —</option>
-                                  <template x-for="seq in sequences" :key="seq.id"><option :value="seq.id" x-text="seq.name"></option></template>
+                                  <template x-for="seq in sequences" :key="seq.id"><option :value="seq.id" :selected="seq.id === sel[p.platform].arSequenceId" x-text="seq.name"></option></template>
                                 </select>
                               </label>
                             </template>
