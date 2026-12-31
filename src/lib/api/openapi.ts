@@ -873,7 +873,7 @@ export const openApiSpec = {
                   type: "object",
                   properties: {
                     status: { type: "string", example: "error" },
-                    message: { type: "string", example: "Database unreachable" },
+                    message: { type: "string", example: "Database or job queue unavailable" },
                   },
                 },
               },

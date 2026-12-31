@@ -53,7 +53,7 @@ publicRoutes.get("/api/health", async (c) => {
     await db.execute(sql`SELECT 'graphile_worker.jobs'::regclass, 'graphile_worker.add_job'::regproc`);
     return c.json({ status: "ok", timestamp: new Date().toISOString() });
   } catch {
-    return c.json({ status: "error", message: "Database unreachable" }, 503);
+    return c.json({ status: "error", message: "Database or job queue unavailable" }, 503);
   }
 });
 
