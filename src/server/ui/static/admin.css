@@ -1186,6 +1186,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ct-tile b { display: block; font-size: var(--fs-body); }
 .ct-tile small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.35; }
 .ct-tile.is-locked { opacity: .75; }
+.ct-tile.is-locked small { color: var(--text-1); }
 .ct-lock { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; padding: 2px 7px; border-radius: var(--r-pill); border: 1px solid var(--border-strong); color: var(--text-2); white-space: nowrap; }
 .ct-av { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: white; font-weight: 700; border: 1px solid var(--border-strong); }
 .ct-tg.is-open { grid-column: 1 / -1; border: 1px solid var(--accent); border-radius: var(--r-card); background: var(--surface); }

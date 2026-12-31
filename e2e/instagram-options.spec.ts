@@ -98,6 +98,8 @@ test("Instagram options go from Compose to the saved post and back into Edit", a
 
     const card = page.locator(".post-card").filter({ hasText: "Instagram" });
     await card.getByRole("button", { name: "Edit" }).click();
+    await expect(card.getByLabel("Description")).toBeFocused();
+    await expect(card).not.toHaveClass(/htmx-settling/);
     await expect(card.getByLabel("Collaborator 1", { exact: true })).toHaveValue("other.brand");
     await expect(card.getByLabel("Alt text for image 1")).toHaveValue("Second picture");
     await expect(card.getByLabel("Alt text for image 2")).toHaveValue("First picture");
@@ -125,6 +127,8 @@ test("Instagram options go from Compose to the saved post and back into Edit", a
     await expect(page).toHaveURL(/\/content\/[0-9a-f-]+$/);
     expect(await saved("IG trial")).toMatchObject({ instagram_trial_reel: "performance" });
     await card.getByRole("button", { name: "Edit" }).click();
+    await expect(card.getByLabel("Description")).toBeFocused();
+    await expect(card).not.toHaveClass(/htmx-settling/);
     await expect(card.locator('select[name="instagramTrialReel"]')).toHaveValue("performance");
     expect(errors).toEqual([expect.stringContaining("422")]); // the refusal above, nothing else
 

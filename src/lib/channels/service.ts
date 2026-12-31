@@ -8,7 +8,7 @@
 // are computed (never stored) via channels/capabilities.
 import { viaZernio } from "./capabilities";
 import { repairZernioSubscription, unsubscribeZernio } from "./zernio-webhook";
-import { and, asc, desc, eq, isNull, isNotNull, ilike, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, isNotNull, ilike, ne, or } from "drizzle-orm";
 import { db, isUniqueViolation } from "@/lib/db";
 import { addJobTx } from "@/lib/queue/client";
 import { channels, channelRateState, insightConnections, type Platform } from "@/db/schema";
@@ -516,31 +516,35 @@ export async function deleteChannel(workspaceId: string, id: string): Promise<vo
 }
 
 /**
- * Google revokes per account for the whole project, so the access is kept while the same YouTube channel or
- * Google account is connected anywhere on the instance. A Gmail channel of the workspace also keeps it when
- * either account is unknown (connected before the account id was saved). Best effort: never blocks the removal.
+ * Google revokes access for the whole account. Keep it if the same YouTube channel or Google account
+ * remains connected, or if the removed channel or any live YouTube or Gmail channel on the instance
+ * has an unknown Google account. Revocation is best effort and never blocks removal.
  */
 async function revokeGoogleAccess(workspaceId: string, id: string, channel: { platform_id: string; token_encrypted: string; google_account_id: string | null }) {
+  const account = channel.google_account_id;
+  if (!account) {
+    console.log(`Kept the Google access of removed channel ${id}: its Google account is unknown`);
+    return;
+  }
   let token = "";
   try {
     token = String(decryptTokens(channel.token_encrypted, [`ws:${workspaceId}`, "channels.token_encrypted", "youtube", channel.platform_id]).refresh_token ?? "");
     if (!token) return;
-    const account = channel.google_account_id;
     // Held until Google answers: a connection of this account waits, then finds its token withdrawn.
     await db.transaction(async (tx) => {
       await lockChannelAccount(tx, "youtube", channel.platform_id, account);
       const inUse = await tx.query.channels.findFirst({
         where: and(isNull(channels.deleted_at), or(
           and(eq(channels.platform, "youtube"), eq(channels.platform_id, channel.platform_id)),
-          account ? eq(channels.google_account_id, account) : undefined,
-          and(eq(channels.workspace_id, workspaceId), eq(channels.platform, "gmail"), account ? isNull(channels.google_account_id) : undefined),
+          eq(channels.google_account_id, account),
+          and(inArray(channels.platform, ["youtube", "gmail"]), or(isNull(channels.google_account_id), eq(channels.google_account_id, ""))),
         )),
         columns: { platform: true, platform_id: true, google_account_id: true },
       });
       if (inUse) {
         const reason = inUse.platform === "youtube" && inUse.platform_id === channel.platform_id ? "the same YouTube channel is still connected"
-          : account && inUse.google_account_id === account ? "the same Google account is still connected"
-          : "the workspace has a Gmail channel";
+          : inUse.google_account_id === account ? "the same Google account is still connected"
+          : "a connected channel’s Google account is unknown";
         console.log(`Kept the Google access of removed channel ${id}: ${reason}`);
         return;
       }

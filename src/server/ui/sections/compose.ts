@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import { validateComposeCarousel } from "./compose-media";
 import { viaZernio } from "@/lib/channels/capabilities";
 import { TIKTOK_COMMENT_MAX } from "@/lib/platforms/tiktok";
@@ -767,7 +768,7 @@ async function composePage(
               <button type="button" :class="publishMode==='schedule' ? 'on' : ''" @click="publishMode='schedule'">Schedule</button>
             </div>
             <template x-if="publishMode==='schedule'">
-              <label class="when">${icon("clock", "ico", 15)}<input type="datetime-local" x-model="scheduleAt" :min="minAt()" /></label>
+              <label class="when">${icon("clock", "ico", 15)}<input type="datetime-local" aria-label="${t("compose.scheduleTime")}" x-model="scheduleAt" :min="minAt()" /></label>
             </template>
             <span class="pubbar-grow"></span>
             <button class="btn btn-primary" type="submit" x-bind:disabled="!canSubmit()" :title="isOn('tiktok') &amp;&amp; publishMode !== 'draft' ? tt.disclosureHint : ''" aria-describedby="compose-blockers"><span x-text="submitLabel()"></span>${icon("chevron", "ico", 14)}</button>

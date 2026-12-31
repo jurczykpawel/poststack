@@ -8,6 +8,8 @@ export const en = {
   "title.signIn": "Sign in · {brand}",
   "title.register": "Register · {brand}",
 
+  "compose.scheduleTime": "Schedule time",
+
   // Insights (/insights and the channel detail panel). Mirrors the accepted mockup copy.
   "insights.title": "Insights",
   "insights.intro": "Account statistics collected from the platform. One channel at a time.",

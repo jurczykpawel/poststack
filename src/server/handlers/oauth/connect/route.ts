@@ -1,6 +1,6 @@
+import { oauthRedirectUri } from "@/lib/public-origin";
 import { authenticateSession } from "@/lib/auth";
 import { sanitizeForLog } from "@/lib/api/safe-log";
-import { env } from "@/lib/env";
 import { ApiErrors } from "@/lib/api/response";
 import { startPublishOAuth } from "@/lib/oauth/connect";
 import { errorText, isDbError, publicErrorText } from "@/lib/redact";
@@ -16,7 +16,7 @@ export async function GET(request: Request, platform: string): Promise<Response>
   const auth = await authenticateSession(request).catch(() => null);
   if (!auth) return ApiErrors.unauthorized();
   try {
-    const redirectUri = `${env.APP_URL}/api/oauth/connect/${platform}/callback`;
+    const redirectUri = oauthRedirectUri(`connect/${platform}`);
     const query = new URL(request.url).searchParams;
     const { url, cookies } = await startPublishOAuth(platform, redirectUri, auth,
       { subAccounts: query.get("pages") === "1", ...(query.get("comments") === "1" ? { comments: true } : {}) });

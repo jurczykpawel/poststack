@@ -118,7 +118,7 @@ test("Compose schedules a Facebook text post with the Facebook limit", async ({ 
 
     await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
     const at = new Date(Date.now() + 300 * 86_400_000).toISOString().slice(0, 16);
-    await page.locator("input[type='datetime-local']").fill(at);
+    await page.getByLabel("Schedule time").fill(at);
     await page.locator("form.compose-form button[type='submit']").click();
     await expect.poll(async () => (await client.query("select format from deliveries where channel_id=$1", [channelId])).rows).toEqual([{ format: "text" }]);
     expect(errors).toEqual([]);
