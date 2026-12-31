@@ -362,7 +362,7 @@ test.describe("first visit from another time zone", () => {
   });
 });
 
-// The reply box belongs to the operator: only Send empties it.
+// The reply box belongs to the operator: only Send empties it, and only of the text it sent.
 for (const width of [1440, 390]) test(`the typed reply survives every refresh of its conversation at ${width}`, async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await setPro(page.request);
@@ -433,7 +433,7 @@ for (const width of [1440, 390]) test(`the typed reply survives every refresh of
     await expect(page.getByText("AI provider not configured").first()).toBeVisible();
     await expect(reply).toHaveValue("Reworded after the error");
 
-    // Send empties the box, also for text typed while the request was on its way.
+    // Text typed while a reply is on its way stays for the next one.
     let sends = 0;
     let release = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -444,10 +444,13 @@ for (const width of [1440, 390]) test(`the typed reply survives every refresh of
       release();
     });
     await sent;
-    await expect(reply).toHaveValue("");
+    await expect(reply).toHaveValue("Typed while sending");
     await after(/\/conversation$/, () => page.locator(".pause-row input").click());
-    await expect(reply).toHaveValue("");
+    await expect(reply).toHaveValue("Typed while sending");
     expect(sends).toBe(1);
+    await after(/\/reply$/, () => page.getByRole("button", { name: "Send", exact: true }).click());
+    await expect(reply).toHaveValue("");
+    expect(sends).toBe(2);
 
     // Another conversation has its own, empty box.
     await reply.fill("Only for the first conversation");
