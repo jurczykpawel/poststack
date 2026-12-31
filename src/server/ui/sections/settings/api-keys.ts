@@ -79,7 +79,7 @@ const resourceLabel = (r: string) => RESOURCE_LABELS[r] ?? r.charAt(0).toUpperCa
 
 function scopeMatrix(operator: boolean): Html {
   const cell = (scope: string | undefined, label: string) => scope
-    ? html`<td><input data-api-scope type="checkbox" value="${scope}" x-model="scopes" aria-label="${label}" /></td>`
+    ? html`<td><input data-api-scope type="checkbox" value="${scope}" autocomplete="off" x-model="scopes" aria-label="${label}" /></td>`
     : html`<td><span class="muted" aria-hidden="true">—</span></td>`;
   return html`<table class="scope-mx"><thead><tr><th scope="col">Resource</th><th scope="col">Read</th><th scope="col">Write</th></tr></thead><tbody>
     ${API_SCOPE_GROUPS.filter((g) => operator || g.id !== "instance").map((g) => {
@@ -117,7 +117,7 @@ function createSheet(operator: boolean): Html {
         <div class="label" id="api-key-access" style="margin-top:14px">What can this key do?</div>
         <div class="preset-cards" role="radiogroup" aria-labelledby="api-key-access">
           ${choices.map((p) => html`<label class="preset-card" :class="{ on: preset === '${p.id}' }">
-            <input type="radio" name="preset" value="${p.id}" x-model="preset" @change="${raw(p.id === "custom" ? "" : `scopes = [...presets['${p.id}']]`)}" />
+            <input type="radio" name="preset" value="${p.id}" autocomplete="off" x-model="preset" @change="${raw(p.id === "custom" ? "" : `scopes = [...presets['${p.id}']]`)}" />
             <b>${p.label}</b><span>${p.hint}</span></label>`)}
         </div>
         <div x-show="preset === 'custom'" x-cloak>
