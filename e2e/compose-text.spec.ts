@@ -151,13 +151,17 @@ test("Compose shows progress from the click until the answer arrives", async ({ 
   await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
   await expect(submit).toHaveText("Schedule"); // nothing was sent, so nothing is in progress
   await page.unroute("**/session/check*");
-  let answer = () => {};
-  const answered = new Promise<void>((resolve) => { answer = resolve; });
-  await page.route(/\/compose(\?|$)/, async (route) => { await answered; await route.fulfill({ contentType: "text/html", body: "<p>Answered</p>" }); });
-  await submit.click({ noWaitAfter: true });
+  // Playwright cannot read a page with a navigation under way, so the page notes its own label when it is left.
+  await submit.evaluate((button) => window.addEventListener("pagehide", () => sessionStorage.setItem("last-label", button.textContent!.trim())));
+  let checked = () => {};
+  const check = new Promise<void>((resolve) => { checked = resolve; });
+  await page.route("**/session/check*", async (route) => { await check; await route.continue(); });
+  await page.route(/\/compose(\?|$)/, (route) => route.fulfill({ contentType: "text/html", body: "<p>Answered</p>" }));
+  await submit.click();
   await expect(submit).toHaveText("Scheduling…");
-  answer();
+  checked();
   await expect(page.getByText("Answered")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("last-label"))).toBe("Scheduling…");
   await page.unroute(/\/compose(\?|$)/);
   await page.goBack();
   await expect(submit).toHaveText(/Schedule|Create & open/);
