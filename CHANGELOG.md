@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Removing a YouTube channel keeps Google access when any connected YouTube or Gmail channel or the removed channel lacks a Google account ID. <!-- docs: README.md src/server/ui/public-site/locales/en.ts -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed

@@ -558,7 +558,7 @@ To enable Gmail mailbox support, create a Google Cloud OAuth app:
 
 The same Google app can also serve **YouTube** (`youtube` platform) — just add the YouTube channel to the app and use the same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`. Connecting a YouTube channel in Channels requests `openid` and `https://www.googleapis.com/auth/youtube.force-ssl`; the publishing connection requests `openid`, `https://www.googleapis.com/auth/youtube.upload` and `https://www.googleapis.com/auth/youtube.readonly`. Tick the YouTube permissions on Google's consent screen, otherwise no channel is connected.
 
-Removing a YouTube channel revokes PostStack's access at Google, which applies to the whole Google account. The access is kept while the same YouTube channel or the same Google account is still connected on the instance. It is also kept while the workspace has a Gmail channel and either of the two accounts is not known yet. PostStack learns the Google account when a channel is connected: a channel connected before this was saved gets that protection after you reconnect it.
+Removing a YouTube channel normally prompts PostStack to revoke access for the entire Google account. PostStack keeps access if the same YouTube channel or Google account remains connected anywhere on the instance. It also keeps access if the removed channel or any connected YouTube or Gmail channel on the instance lacks a Google account ID. Reconnect older channels to save their account IDs. You can also revoke access in your [Google security settings](https://security.google.com/settings/security/permissions).
 
 ---
 
