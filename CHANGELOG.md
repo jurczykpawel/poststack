@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- E-mail addresses in dashboard views that load without a full page reload stay readable behind Cloudflare Email Address Obfuscation. <!-- docs: none, response header only, no setting to change -->
+
 ## [0.38.0] - 2026-12-31
 
 ### Added
