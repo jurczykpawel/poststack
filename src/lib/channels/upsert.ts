@@ -110,6 +110,7 @@ export async function upsertChannels(
   platform: Platform,
   accounts: ConnectedAccount[],
   opts: {
+    skipTakenTikTokAccounts?: boolean;
     connectionMode?: ChannelConnectionMode;
     linkedinMemberId?: string;
     grantedScopes?: string[];
@@ -145,6 +146,7 @@ export async function upsertChannels(
     return augmentMessagingTokens(workspaceId, platform, accounts, opts.augmentMessagingToken, connectionMode, opts.deferDrain);
   }
 
+  const sharedKey = platform === "tiktok" && connectionMode === "manual_token" && opts.skipTakenTikTokAccounts;
   const googleApp = await opts.googleApp?.();
 
   // One transaction for every account: either all channels are written or none is,
@@ -208,7 +210,7 @@ export async function upsertChannels(
         columns: { workspace_id: true },
       });
       if (live && live.workspace_id !== workspaceId) {
-        if (sourceId) continue;
+        if (sourceId || sharedKey) continue;
         throw new Error(`This ${platform} account is already connected to another workspace`);
       }
 
@@ -292,6 +294,10 @@ export async function upsertChannels(
       opts.onSaved?.(account.platformId, encryptedTokens);
       const recovered = await recovery.enqueue(channel.id);
       out.push({ platformId: account.platformId, channelId: channel.id, recovered, isNew: !live && recovery.status !== "disabled", displayName: account.displayName });
+    }
+    // Check only new channels after ownership filtering, before committing any writes.
+    if (sharedKey && out.some(row => row.isNew) && !(await hasFeature("non_meta_channels"))) {
+      throw new ProRequiredError("non_meta_channels");
     }
     return out;
   });

@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- When you use a key that gives access to several TikTok accounts, available accounts connect and you see which ones were skipped. <!-- docs: src/lib/api/openapi.ts -->
+
 ## [0.36.0] - 2026-12-31
 
 ### Changed

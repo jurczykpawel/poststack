@@ -71,11 +71,19 @@ export async function POST(request: Request) {
     return ApiErrors.badRequest("No pages or accounts are accessible with this token");
   }
 
-  await assertChannelsAllowed(auth.workspaceId, parsed.data.platform, accounts);
-  await upsertChannels(auth.workspaceId, parsed.data.platform, accounts, {
+  if (!zernio) await assertChannelsAllowed(auth.workspaceId, parsed.data.platform, accounts);
+  const saved = await upsertChannels(auth.workspaceId, parsed.data.platform, accounts, {
     connectionMode: "manual_token",
+    ...(zernio ? { skipTakenTikTokAccounts: true } : {}),
   });
-  if ("zernio_api_key" in parsed.data) await subscribeZernio(auth.workspaceId, parsed.data.zernio_api_key, accounts);
+  const skipped: string[] = [];
+  if ("zernio_api_key" in parsed.data) {
+    const ids = new Set(saved.savedPlatformIds);
+    for (const account of accounts) if (!ids.has(account.platformId)) skipped.push(account.displayName);
+    accounts = accounts.filter(account => ids.has(account.platformId));
+    if (!accounts.length) return ApiErrors.conflict(`TikTok account ${skipped[0]} is already connected to another workspace on this instance.`);
+    await subscribeZernio(auth.workspaceId, parsed.data.zernio_api_key, accounts);
+  }
   // Auto-subscribe to inbound webhook events, same path as the OAuth callbacks + the managed-connection
   // mint, so a pasted-token channel both publishes AND receives on one row (best-effort; flags any
   // that fail rather than failing the connect).
@@ -89,5 +97,5 @@ export async function POST(request: Request) {
     metadata: { platform: parsed.data.platform, mode: "manual_token", connected: accounts.length },
   });
 
-  return created({ connected: accounts.length });
+  return created({ connected: accounts.length, ...(skipped.length ? { skipped } : {}) });
 }
