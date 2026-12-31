@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - The submit button in Compose shows "Scheduling…", "Publishing…" or "Creating…" from the click until the answer arrives. <!-- docs: none, button label while waiting only -->
+- Inbox keeps text typed while a reply is sending and shows the unsent reply alongside any error if the draft changed. <!-- docs: none, restores expected reply box behavior without changing the workflow -->
 
 ## [0.37.0] - 2026-12-31
 
