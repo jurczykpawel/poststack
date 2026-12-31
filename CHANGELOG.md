@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Compose restores unfinished posts after Back, Forward or reload. Other dashboard forms keep displayed choices and saved values in sync. <!-- docs: none, restores existing form behavior after browser navigation -->
+
 ## [0.38.0] - 2026-12-31
 
 ### Added

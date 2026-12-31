@@ -203,10 +203,30 @@ function composeScript(): Html {
       try { seqCfg = JSON.parse(document.getElementById("ps-compose-seq").textContent); } catch (e) {}
       return {
         brands: data, articleUrl: "",
+        remember() {
+          this.tt.consent = false;
+          var state = { ...history.state };
+          if (this.sending) delete state.psCompose;
+          else {
+            // Keep unfinished inputs that the submission payload normalizes or omits.
+            var pick = (obj, keys) => Object.fromEntries(keys.split(" ").map(k => [k, obj[k]]));
+            state.psCompose = JSON.parse(JSON.stringify({
+              ...pick(this, "brand title language articleUrl mediaUrl coverUrl baseDescription baseHashtags"),
+              contentType: this.type, mediaUrls: [this.mediaUrl, ...this.extraMedia], publish: { mode: this.publishMode },
+              fields: pick(this, "scheduleAt addOpen additionalUrl mediaKinds mediaNames"),
+              channels: Object.fromEntries(this.availPlatforms.map(p => [p.platform, { id: p.channelId, input: this.sel[p.platform] }])),
+              yt: pick(this.yt, "privacy categoryId tags kids ai license embeddable stats notify language recordingDate chapters localizations"),
+              tt: pick(this.tt, "mode privacy allowComment allowDuet allowStitch disclosure brandYourBrand brandedContent"),
+            }));
+          }
+          history.replaceState(state, "");
+        },
         init() {
           var d = {};
           try { d = JSON.parse(document.getElementById("ps-compose-draft").textContent) || {}; } catch (e) {}
-          if (!d.draftId && (!d.brand || !data[d.brand])) return;
+          var saved = window.history?.state?.psCompose;
+          if (saved) d = saved;
+          else if (!d.draftId && (!d.brand || !data[d.brand])) return;
           if (data[d.brand]) { this.brand = d.brand; this.onBrandChange(); }
           this.articleUrl = d.articleUrl || "";
           this.title = d.title || ""; this.type = d.contentType || "video";
@@ -219,7 +239,17 @@ function composeScript(): Html {
             var at = new Date(d.publish.at);
             if (Number.isFinite(at.getTime())) this.scheduleAt = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
           }
-          if (d.posts) Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
+          if (saved) {
+            Object.assign(this, saved.fields);
+            this.availPlatforms.forEach(p => {
+              var previous = saved.channels[p.platform];
+              if (!previous || previous.id !== p.channelId) { this.sel[p.platform].on = false; return; }
+              Object.assign(this.sel[p.platform], previous.input);
+              if (p.platform === "youtube") Object.assign(this.yt, saved.yt);
+              if (p.platform === "tiktok") Object.assign(this.tt, saved.tt);
+            });
+            this.pvTab = this.selectedPlatforms()[0]?.platform || "";
+          } else if (d.posts) Object.keys(this.sel).forEach(p => { var post = (d.posts || []).find(x => x.platform === p); this.sel[p].on = !!post;
             if (post) Object.assign(this.sel[p], { override: post.description || "", firstComment: post.firstComment || "", autoStory: !!post.autoStory, autoStoryMode: post.autoStoryMode || "" });
             if (post && p === "instagram") { var urls = this.allMedia(); Object.assign(this.sel[p], { collaborators: [0, 1, 2].map(i => post.instagramCollaborators?.[i] || ""), alt: Object.fromEntries((post.instagramAltTexts || []).map((t, i) => [urls[i], t || ""])), trialReel: post.instagramTrialReel || "" }); } });
           else if (this.type === "text") this.availPlatforms.filter(p => !p.text).forEach(p => this.toggleTarget(p.platform));
@@ -538,7 +568,7 @@ async function composePage(
     breadcrumb: "Create content",
     body: html`${error ? html`<div class="auth-error">${error}</div>` : ""}
       <div class="compose" x-data="psCompose()">
-        <form class="compose-form" method="post" action="/compose" @submit="onSubmit($event)" @pageshow.window="sending = false" @ps:not-sent="sending = false">
+        <form class="compose-form" autocomplete="off" @pagehide.window="remember()" method="post" action="/compose" @submit="onSubmit($event)" @pageshow.window="sending = false" @ps:not-sent="sending = false">
           <input type="hidden" name="payload" x-ref="payload" />
           ${draftId ? html`<input type="hidden" name="draft" value="${draftId}" />` : ""}
 

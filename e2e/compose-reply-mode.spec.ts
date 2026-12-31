@@ -23,6 +23,11 @@ test("compose sets comment auto-reply to Both: saved post has replyMode both + c
     await expect(automation.getByLabel("Public reply text")).toHaveCount(0);
     await automation.getByLabel("Reply with").selectOption("both");
     await automation.getByLabel("Public reply text").fill("Sent you a DM!");
+    await page.goto("/settings/license");
+    await page.goBack();
+    await expect(page.getByLabel("Media URL", { exact: true })).toHaveValue("https://example.com/reply.jpg");
+    await expect(automation.getByLabel("Public reply text")).toHaveValue("Sent you a DM!");
+    if (!(await automation.getByLabel("DM to send").isVisible())) await automation.locator("summary").click();
     await automation.getByLabel("DM to send").fill("Here is the link");
     await page.locator("form.compose-form button[type='submit']").click();
     await expect(page).toHaveURL(/\/content\//);

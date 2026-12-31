@@ -25,7 +25,7 @@ export function aiProviderForm(v: AiSettingsView, id?: string): Html {
     <p class="muted int-note">Your own key. Used for AI drafts and rephrasing. Never shown again after saving.</p>
     <div class="int-step"><i>1</i><h3 id="ai-prov-label">Choose a provider</h3></div>
     <div class="prov" role="radiogroup" aria-labelledby="ai-prov-label">
-      ${PROVIDERS.map((p) => html`<label><input type="radio" name="provider" value="${p.id}" x-model="provider" @change="$el.form.api_key.value = ''; $dispatch('reload-models')" />
+      ${PROVIDERS.map((p) => html`<label><input type="radio" name="provider" value="${p.id}" autocomplete="off" x-model="provider" @change="$el.form.api_key.value = ''; $dispatch('reload-models')" />
         <b>${p.label.replace(" (OpenAI-compatible)", "").replace(" (Claude)", "")}</b><small>${SUB[p.id]}</small></label>`)}
     </div>
     <div class="int-step"><i>2</i><h3>Connect</h3></div>
