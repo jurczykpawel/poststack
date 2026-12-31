@@ -1672,11 +1672,6 @@ export function registerDashboard(app: Hono, sessionGuard: MiddlewareHandler): v
       const body = await res.json().catch(() => ({}));
       return c.html(html`<div class="auth-error">${formErrorText(body, "Could not connect with this token.")}</div>`);
     }
-    const { data } = await res.json();
-    if (data?.skipped?.length) {
-      return c.html(html`<p>Connected ${data.connected}. Skipped accounts already connected to another workspace on this instance: ${data.skipped.join(", ")}.</p>
-        <a href="/channels">View channels</a>`);
-    }
     c.header("HX-Redirect", "/channels");
     return c.body(null, 200);
   });

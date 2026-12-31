@@ -520,13 +520,7 @@ function discordForm(): Html {
 }
 
 function tiktokTokenForm(): Html {
-  return html`<form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML" @htmx:before-send="$el.elements.zernio_api_key.value = ''">
-      <input type="hidden" name="platform" value="tiktok" />
-      <label class="label">API key for multiple TikTok accounts<input class="input" type="password" name="zernio_api_key" ${SERVICE_SECRET_ATTRS} required maxlength="512" /></label>
-      <button class="btn btn-primary btn-sm" type="submit">Connect TikTok accounts</button>
-      <div class="ct-err" role="status"></div>
-    </form>
-    <p class="ct-note">By default, connect through this instance's TikTok app using OAuth. Paste a token from another TikTok app only with that app's client key and secret. Tokens refresh automatically; reconnect here with all four values if needed.</p>
+  return html`<p class="ct-note">By default, connect through this instance's TikTok app using OAuth. Paste a token from another TikTok app only with that app's client key and secret. Tokens refresh automatically; reconnect here with all four values if needed.</p>
     <form class="ct-form" hx-post="/channels/connect-token" hx-ext="json-enc" hx-target="find .ct-err" hx-swap="innerHTML">
       <input type="hidden" name="platform" value="tiktok" />
       <label class="label">Access token<input class="input" type="password" name="access_token" ${SERVICE_SECRET_ATTRS} required maxlength="4096" /></label>
