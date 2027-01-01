@@ -14,6 +14,17 @@ async function screenshots(page: Page, info: TestInfo, name: string) {
   }
 }
 
+/** The proxy's documented no-transform contract: addresses in other swapped HTML get masked. */
+async function modelProxy(page: Page, url: string, onSwap: () => void) {
+  await page.route(url, async route => {
+    const swap = route.request().headers()["hx-request"] === "true";
+    if (swap) onSwap();
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: !swap || response.headers()["cache-control"]?.includes("no-transform") ? body : body.replace(/g57-[a-z]+@example.invalid/g, "[email protected]") });
+  });
+}
+
 test("brand accent errors preserve the editor and allow correction", async ({ page }, info) => {
   await setPro(page.request);
   const created = await page.request.post("/api/v1/brands", { data: { key: "g57-brand", name: "G57 Brand", accent: "#123456" } });
@@ -96,13 +107,7 @@ test("contact addresses survive repeated htmx panel swaps", async ({ page }, inf
   const { rows } = await db.query("INSERT INTO contacts (workspace_id,display_name,email) VALUES ($1,'G57 Anna','g57-anna@example.invalid'),($1,'G57 Ben','g57-ben@example.invalid') RETURNING id,email", [ch.workspace_id]);
   let swaps = 0;
   try {
-    await page.route("**/contacts?**", async route => {
-      if (route.request().headers()["hx-request"] === "true") swaps++;
-      const response = await route.fetch();
-      const body = await response.text();
-      // Model the proxy's documented no-transform contract for swapped HTML.
-      await route.fulfill({ response, body: response.headers()["cache-control"]?.includes("no-transform") ? body : body.replace(/g57-[a-z]+@example.invalid/g, "[email protected]") });
-    });
+    await modelProxy(page, "**/contacts?**", () => swaps++);
     await page.goto(`/contacts?q=G57&open=${rows[0].id}`);
     for (const row of [rows[1], rows[0], rows[1], rows[0]]) {
       await page.waitForFunction(() => [...document.querySelectorAll('#data-list a[href]')].every(el => el.closest("[hx-boost='false']") || 'htmx-internal-data' in el));
@@ -113,4 +118,20 @@ test("contact addresses survive repeated htmx panel swaps", async ({ page }, inf
     expect(swaps).toBeGreaterThanOrEqual(4);
     await screenshots(page, info, "contact-email");
   } finally { await db.query("DELETE FROM contacts WHERE id=ANY($1::uuid[])", [rows.map(r => r.id)]); await db.end(); }
+});
+
+test("an address in an Inbox message stays readable when the conversation opens", async ({ page }) => {
+  const db = new Client({ connectionString: E2E_DATABASE_URL }); await db.connect();
+  const { rows: [ch] } = await db.query("SELECT id,workspace_id FROM channels WHERE platform='facebook' LIMIT 1");
+  const { rows: [contact] } = await db.query("INSERT INTO contacts (workspace_id,display_name) VALUES ($1,'G57 Inbox') RETURNING id", [ch.workspace_id]);
+  try {
+    const { rows: [conv] } = await db.query("INSERT INTO conversations (workspace_id,channel_id,contact_id,platform,last_message_at,last_inbound_at) VALUES ($1,$2,$3,'facebook',now(),now()) RETURNING id", [ch.workspace_id, ch.id, contact.id]);
+    await db.query("INSERT INTO messages (conversation_id,direction,text) VALUES ($1,'inbound','Write to g57-inbox@example.invalid')", [conv.id]);
+    let swaps = 0;
+    await modelProxy(page, "**/inbox**", () => swaps++);
+    await page.goto("/inbox");
+    await page.locator(`.conv-item[data-row="${conv.id}"]`).click();
+    await expect(page.locator("#thread-msgs")).toContainText("g57-inbox@example.invalid");
+    expect(swaps).toBeGreaterThan(0);
+  } finally { await db.query("DELETE FROM contacts WHERE id=$1", [contact.id]); await db.end(); }
 });

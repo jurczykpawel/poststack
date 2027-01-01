@@ -30,6 +30,14 @@ test("a draft saved without a channel shows its caption and is continued in Comp
     await page.getByRole("link", { name: "Continue in Compose" }).click();
     await expect(page.getByLabel("Title (internal)")).toHaveValue("Draft without a channel");
     await expect(page.getByPlaceholder("Write the caption every channel shares…")).toHaveValue("First line\nSecond line");
+    const caption = page.getByPlaceholder("Write the caption every channel shares…");
+    await caption.fill("Local changes");
+    await page.goto("/settings/license");
+    await page.goBack();
+    await expect(caption).toHaveValue("Local changes");
+    await page.goto(contentUrl);
+    await page.getByRole("link", { name: "Continue in Compose" }).click();
+    await expect(caption).toHaveValue("First line\nSecond line");
     await expect(page.locator(".target.on")).toContainText("Instagram");
     await page.locator("form.compose-form button[type='submit']").click();
 

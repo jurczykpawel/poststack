@@ -723,7 +723,7 @@ function aiDisclosurePanel(ch: PublicChannel, oob = false): Html {
       <form class="panel-form" method="post" action="/channels/${ch.id}/ai-disclosure"
         hx-post="/channels/${ch.id}/ai-disclosure" hx-target="#ch-detail-head" hx-swap="outerHTML"
         x-data="{ disc: '${cur}' }">
-        <select name="level" aria-label="Default AI disclosure" x-model="disc" style="width:100%">
+        <select name="level" aria-label="Default AI disclosure" autocomplete="off" x-model="disc" style="width:100%">
           ${CH_DISCLOSURE_LABELS.map(([v, label]) => html`<option value="${v}"${cur === v ? raw(" selected") : raw("")}>${label}</option>`)}
         </select>
         <input name="note" value="${ch.default_ai_disclosure_note ?? ""}" maxlength="255"

@@ -28,11 +28,11 @@ async function signWith(alg: "HS256" | "HS512") {
     .sign(new TextEncoder().encode(process.env.JWT_SECRET!));
 }
 
-async function respond(headers: Record<string, string> = {}) {
+async function respond(headers: Record<string, string> = {}, cacheControl?: string) {
   const { requireSession } = await import("./page-auth");
   const app = new Hono();
   app.get("/content", requireSession, c => {
-    c.header("Cache-Control", "private, max-age=60, no-transform");
+    if (cacheControl) c.header("Cache-Control", cacheControl);
     return c.text("session page");
   });
   return app.request("/content", { headers });
@@ -40,10 +40,14 @@ async function respond(headers: Record<string, string> = {}) {
 
 describe("requireSession", () => {
   it("serves a current session and keeps the response out of storage", async () => {
-    const res = await respond({ cookie: `session=${await signWith("HS256")}` });
+    const res = await respond({ cookie: `session=${await signWith("HS256")}` }, "private, max-age=60, no-transform");
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("session page");
     expect(res.headers.get("Cache-Control")).toBe("private, no-store, no-transform");
+  });
+  it.each([["a page", {}, ""], ["a fragment", { "HX-Request": "true" }, ", no-transform"]])("sets the proxy rewrite header for %s", async (_, headers, extra) => {
+    const res = await respond({ cookie: `session=${await signWith("HS256")}`, ...headers });
+    expect(res.headers.get("Cache-Control")).toBe(`private, no-store${extra}`);
   });
   it("redirects a session using a different signing algorithm", async () => {
     const res = await respond({ cookie: `session=${await signWith("HS512")}` });

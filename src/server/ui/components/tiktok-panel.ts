@@ -31,7 +31,7 @@ export function tiktokPanel() {
         <label class="fld"><span x-text="tt.photo ? 'Who can view this post?' : 'Who can view this video?'"></span><select data-ps-raw x-model="tt.privacy" aria-label="TikTok privacy" :disabled="tt.unavailable">
           <option value="" disabled>Select who can view</option>
           <template x-for="opt in tt.privacyOptionsView" :key="opt.value">
-            <option :value="opt.value" :disabled="opt.disabled" :title="opt.note" x-text="opt.label"></option>
+            <option :value="opt.value" :selected="opt.value === tt.privacy" :disabled="opt.disabled" :title="opt.note" x-text="opt.label"></option>
           </template>
         </select></label>
         <p x-show="tt.isBranded">Branded content visibility cannot be set to private.</p>
