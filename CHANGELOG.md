@@ -9,6 +9,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Compose keeps the newest text of an unfinished post after a reload, Back or Forward in Chromium, Firefox and WebKit, and after a submission that the server did not store. <!-- docs: none, restores the behavior described for 0.38.1 -->
+
 ## [0.39.0] - 2027-01-01
 
 ### Changed

@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { chromium, expect, firefox, test, webkit, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DATABASE_URL } from "./env";
+
+// Compose writes its history entry while leaving, which ends Playwright's own wait before the page changes.
+async function move(page: Page, how: "goBack" | "goForward" | "reload") {
+  await page.evaluate(() => { document.documentElement.dataset.left = "1"; });
+  await page[how]();
+  await page.waitForFunction(() => document.readyState === "complete" && !document.documentElement.dataset.left);
+}
 
 for (const width of [1440, 390]) {
   for (const scheduled of [false, true]) {
@@ -28,7 +35,7 @@ for (const width of [1440, 390]) {
         await page.getByLabel("Schedule time").fill(at);
       }
       await page.goto("/settings/license");
-      await page.goBack();
+      await move(page, "goBack");
       await expect(caption).toHaveValue("Visible caption");
       await expect(title).toHaveValue(name);
       await expect(page.locator("label:has(select[x-model=brand]) button.ps-trigger")).toContainText("E2E Brand");
@@ -59,7 +66,7 @@ for (const width of [1440, 390]) {
           expect(rows[0].description).toBe("Only Facebook");
           expect(rows[0].scheduled_at.toISOString()).toBe(await page.evaluate(t => new Date(t).toISOString(), at));
         }
-        await page.goBack();
+        await move(page, "goBack");
         await expect(title).toHaveValue("");
         await page.goto("/settings/license");
         await page.goto("/compose");
@@ -83,12 +90,82 @@ test("Forward and reload keep an incomplete Compose entry without a brand", asyn
   await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
   await page.getByLabel("Schedule time").fill("2020-01-02T03:04");
   await brand.selectOption("", { force: true });
-  await page.goBack();
-  await page.goForward();
-  await page.reload();
+  await move(page, "goBack");
+  await move(page, "goForward");
+  await move(page, "reload");
   await expect(brand).toHaveValue("");
   await brand.selectOption("e2e-brand", { force: true });
   await expect(page.getByPlaceholder("Internal title")).toHaveValue("Work in progress");
   await expect(page.getByLabel("Schedule time")).toHaveValue("2020-01-02T03:04");
   await expect(page.locator("form.compose-form button[type=submit]")).toBeDisabled();
 });
+
+for (const engine of [chromium, firefox, webkit]) {
+  test(`Compose keeps the newest text until it is stored in ${engine.name()}`, async ({ baseURL, storageState }) => {
+    test.setTimeout(60_000);
+    const browser = await engine.launch();
+    const client = new Client({ connectionString: E2E_DATABASE_URL });
+    await client.connect();
+    const stored = `Stored in ${engine.name()}`;
+    try {
+      const page = await browser.newPage({ baseURL, storageState });
+      await page.goto("/queue");
+      await page.goto("/compose");
+      const title = page.getByPlaceholder("Internal title");
+      const caption = page.getByPlaceholder("Write the caption every channel shares…");
+      const brand = page.locator("select[aria-label=Brand]");
+      const type = page.locator("select[aria-label='Content type']");
+      const submit = page.locator("form.compose-form button[type=submit]");
+      const write = async (text: string) => { await title.fill(text); await caption.fill(text); };
+      const seen = async (text: string) => {
+        await expect(title).toHaveValue(text);
+        await expect(caption).toHaveValue(text);
+        await expect(brand).toHaveValue("e2e-brand");
+        await expect(type).toHaveValue("text");
+        await expect(page.locator(".target.on")).toHaveText(/Facebook/);
+      };
+      await brand.selectOption("e2e-brand", { force: true });
+      await type.selectOption("text", { force: true });
+      const others = page.locator(".target.on").filter({ hasNotText: "Facebook" });
+      while (await others.count()) await others.first().click();
+      await page.getByRole("button", { name: "Schedule", exact: true }).first().click();
+      await page.getByLabel("Schedule time").fill("2030-01-02T03:04");
+      for (const text of ["First reload", "Second reload"]) {
+        await write(text);
+        await move(page, "reload");
+        await seen(text);
+        await expect(page.getByLabel("Schedule time")).toHaveValue("2030-01-02T03:04");
+      }
+      for (const text of ["First forward", "Second forward"]) {
+        await write(text);
+        await move(page, "goBack");
+        await move(page, "goForward");
+        await seen(text);
+      }
+      await write("Reload after Forward");
+      await move(page, "reload");
+      await seen("Reload after Forward");
+
+      await page.getByRole("button", { name: "Draft", exact: true }).click();
+      await write(stored);
+      const answer = (url: URL) => url.pathname === "/compose";
+      await page.route(answer, route => route.request().method() === "POST"
+        ? route.fulfill({ contentType: "text/html", body: "<h1>Not stored</h1>" }) : route.continue());
+      await submit.click();
+      await expect(page.getByRole("heading", { name: "Not stored" })).toBeVisible();
+      await page.unroute(answer);
+      await move(page, "goBack");
+      await seen(stored);
+      await submit.click();
+      await expect(page).toHaveURL(/\/content\/[0-9a-f-]{36}$/);
+      expect((await client.query("select 1 from content where title=$1", [stored])).rows).toHaveLength(1);
+      await move(page, "goBack");
+      await expect(title).toHaveValue("");
+    } finally {
+      await client.query("delete from posts where content_id in (select id from content where title=$1)", [stored]);
+      await client.query("delete from content where title=$1", [stored]);
+      await client.end();
+      await browser.close();
+    }
+  });
+}
