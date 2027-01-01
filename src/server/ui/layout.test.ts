@@ -28,10 +28,10 @@ describe("dashboard shell brand", () => {
     return out.toString();
   }
 
-  it("renders the default brand PostStack in the sidebar (logo + name)", async () => {
+  it("renders the default brand Upsome in the sidebar (logo + name)", async () => {
     delete process.env.BRAND_NAME;
     const out = await renderBrand();
-    expect(out).toContain('src="/favicon.svg" alt="PostStack"');
+    expect(out).toContain('src="/favicon.svg" alt="Upsome"');
     expect(out).not.toContain('<span class="brand-glyph">P</span>');
   });
 
@@ -39,7 +39,8 @@ describe("dashboard shell brand", () => {
     process.env.BRAND_NAME = "Acme Social";
     const out = await renderBrand("Acme Social");
     expect(out).toContain(`<span class="brand-glyph">A</span>Acme Social`);
-    expect(out).not.toContain("PostStack");
+    expect(out).toContain('data-brand-name="Acme Social"');
+    expect(out).not.toMatch(/PostStack|Upsome/);
   });
 
   it("keeps the configured white-label logo", async () => {
@@ -66,6 +67,6 @@ describe("dashboard shell brand", () => {
     const { html } = await import("hono/html");
     const out = (await dashboardDoc(section, "/overview", html`<p>x</p>`)).toString();
     expect(out).toContain(`<h1 title="${section}">${section}</h1>`);
-    expect(out).toContain(`<title>${section} · PostStack</title>`);
+    expect(out).toContain(`<title>${section} · Upsome</title>`);
   });
 });

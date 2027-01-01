@@ -8,11 +8,11 @@ for (const theme of ["light", "dark"] as const) {
     await context.addCookies([{ name: "ps_theme", value: theme, url: baseURL! }]);
     const page = await context.newPage();
     await page.goto("/overview");
-    await expect(page.locator('.brand img[alt="PostStack"]')).toHaveJSProperty("naturalWidth", 32);
+    await expect(page.locator('.brand img[alt="Upsome"]')).toHaveJSProperty("naturalWidth", 32);
     await page.screenshot({ path: `${directory}/overview-${theme}.png`, fullPage: true });
     await context.clearCookies();
     await page.goto("/login");
-    await expect(page.locator('h1 img[alt="PostStack"]')).toHaveJSProperty("naturalWidth", 32);
+    await expect(page.locator('h1 img[alt="Upsome"]')).toHaveJSProperty("naturalWidth", 32);
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
     await page.screenshot({ path: `${directory}/login-${theme}.png`, fullPage: true });
     await context.close();

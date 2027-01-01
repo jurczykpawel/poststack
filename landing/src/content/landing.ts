@@ -4,14 +4,14 @@
  */
 
 export const site = {
-  name: "PostStack",
+  name: "Upsome",
   contactEmail: "kontakt@techskills.academy",
-  title: "PostStack — own your social automation",
+  title: "Upsome — own your social automation",
   description:
     "Self-hosted social media management for Facebook, Instagram, YouTube, Telegram & Gmail (more coming): unified inbox, keyword auto-replies, AI-drafted replies, comment-to-DM funnels, drip sequences, CRM, publishing and a REST API — on your own server, with no per-contact fees.",
-  domain: "https://poststack.techskills.academy",
+  domain: "https://upsome.app",
   // The app and its marketing page are one deployment on the same domain; /login is the app entry.
-  appUrl: "https://poststack.techskills.academy/login",
+  appUrl: "https://upsome.app/login",
   ctaUrl: "https://sellf.techskills.academy/p/poststack-pro",
   docsUrl: "https://github.com/jurczykpawel/poststack",
   githubUrl: "https://github.com/jurczykpawel/poststack",
@@ -30,7 +30,7 @@ export const hero = {
   titleAccent: "social automation",
   subtitle:
     "Run your whole inbox, automation and publishing across Facebook, Instagram, YouTube, Telegram & Gmail — on your own server, with no per-contact fees. More channels on the way.",
-  primaryCta: "Get PostStack",
+  primaryCta: "Get Upsome",
   secondaryCta: "Self-host for free",
   // Prominent objection-buster shown under the CTAs; links to the dedicated MetaAccess section.
   assurance: { lead: "No verified Meta app needed", tail: "for your own accounts", href: "#meta-access" },
@@ -71,7 +71,7 @@ export const proofSignals = [
 ];
 
 /**
- * Objection-buster: you do NOT need a Meta-approved app to run PostStack on your own accounts.
+ * Objection-buster: you do NOT need a Meta-approved app to run Upsome on your own accounts.
  * Detail lives in the public README → "Meta Access Levels". Keep `linkUrl` pointed at that anchor.
  */
 export const metaAccess = {
@@ -94,7 +94,7 @@ export const metaAccess = {
   ],
   note: "One-time setup: switch the Meta app to Live mode (a toggle, not a review) so production webhooks flow.",
   general:
-    "Same story across the board: every channel PostStack supports today — Facebook, Instagram, YouTube, Telegram and Gmail — runs on a standard developer app you create yourself. No weeks-long app review and no identity or business verification to use your own accounts — just normal app configuration (Telegram is literally one bot token).",
+    "Same story across the board: every channel Upsome supports today — Facebook, Instagram, YouTube, Telegram and Gmail — runs on a standard developer app you create yourself. No weeks-long app review and no identity or business verification to use your own accounts — just normal app configuration (Telegram is literally one bot token).",
   linkLabel: "See exactly what needs review",
   linkUrl:
     "https://github.com/jurczykpawel/poststack#meta-access-levels--what-needs-app-review-and-what-doesnt",
@@ -140,22 +140,22 @@ export const comparison = {
 };
 
 /**
- * Pinned, scroll-driven signature section ("the PostStack loop").
+ * Pinned, scroll-driven signature section ("the Upsome loop").
  * Captions are data; the visual scenes live in ScrollStory.astro.
  */
 export const scrollStory = {
-  eyebrow: "The PostStack loop",
+  eyebrow: "The Upsome loop",
   title: "One public comment, fully worked — while you sleep",
   scenes: [
     {
       label: "Capture",
       title: "Someone comments a keyword",
-      body: "A follower drops “PRICE” under your Instagram post. PostStack matches it against your rules in real time.",
+      body: "A follower drops “PRICE” under your Instagram post. Upsome matches it against your rules in real time.",
     },
     {
       label: "Convert",
       title: "The comment becomes a private DM",
-      body: "PostStack replies publicly and slides the conversation into the DMs — comment-to-DM, automatically, within Meta's window.",
+      body: "Upsome replies publicly and slides the conversation into the DMs — comment-to-DM, automatically, within Meta's window.",
     },
     {
       label: "Nurture",
@@ -217,7 +217,7 @@ export const capabilities = [
 export const ruleTester = {
   eyebrow: "Interactive · try it",
   title: "Click a keyword. Watch the rule fire.",
-  body: "This is exactly how PostStack answers comments and DMs: match the intent, reply in public or private, then hand off to a sequence — automatically.",
+  body: "This is exactly how Upsome answers comments and DMs: match the intent, reply in public or private, then hand off to a sequence — automatically.",
   hint: "Tap a keyword a follower might send",
   rules: [
     {
@@ -251,7 +251,7 @@ export const followGate = {
   eyebrow: "Auto-reply · PRO",
   title: "Follow-gate —",
   titleAccent: "unlock only after they follow",
-  body: "Gate a lead magnet behind a real follow. When someone taps to claim, PostStack live-checks whether they actually follow your Instagram — delivers the magnet if they do, or loops them back with a “follow first” prompt until they do. No honour system: it verifies with Instagram.",
+  body: "Gate a lead magnet behind a real follow. When someone taps to claim, Upsome live-checks whether they actually follow your Instagram — delivers the magnet if they do, or loops them back with a “follow first” prompt until they do. No honour system: it verifies with Instagram.",
   toggleLabel: "Try it — is this person following you?",
   toggleFollowing: "Following",
   toggleNotFollowing: "Not yet",
@@ -296,7 +296,7 @@ export const workflow = [
 export const publishMorph = {
   eyebrow: "Publish once",
   title: "Compose once. Schedule everywhere.",
-  body: "Write the post, attach media, pick a time — PostStack publishes across every connected channel and drops the first comment. One screen, every platform.",
+  body: "Write the post, attach media, pick a time — Upsome publishes across every connected channel and drops the first comment. One screen, every platform.",
   postText: "New episode is live 🎬 full breakdown inside 👇",
   channels: ["Facebook", "Instagram", "YouTube"],
 };
@@ -327,24 +327,24 @@ export const useCases = [
 export const dataFlow = {
   eyebrow: "Your data, your rules",
   title: "Every event lands on your infrastructure",
-  body: "A comment, DM, message or email arrives, PostStack processes it, and writes it straight into your Postgres and your REST API — not into someone else's SaaS where your audience sits behind a per-contact paywall.",
+  body: "A comment, DM, message or email arrives, Upsome processes it, and writes it straight into your Postgres and your REST API — not into someone else's SaaS where your audience sits behind a per-contact paywall.",
   nodes: {
     source: { label: "Channels", sub: "FB · IG · YT · TG · Gmail" },
-    hub: { label: "PostStack", sub: "your server" },
+    hub: { label: "Upsome", sub: "your server" },
     db: { label: "Postgres", sub: "your database" },
     api: { label: "/api/v1", sub: "your REST API" },
   },
   lockin: "SaaS lock-in: your audience lives on their servers.",
-  ours: "PostStack: it lives on yours.",
+  ours: "Upsome: it lives on yours.",
 };
 
 export const founderLetter = {
   body: [
-    "PostStack wasn't supposed to be a product. We were running automation for our own brands and got tired of watching the bill climb every time an audience grew. So we built a self-hosted layer on top of the social platforms' APIs — for ourselves.",
+    "Upsome wasn't supposed to be a product. We were running automation for our own brands and got tired of watching the bill climb every time an audience grew. So we built a self-hosted layer on top of the social platforms' APIs — for ourselves.",
     "Then people asked for access. Then their friends did. Today it's a source-available platform for anyone who believes their data and their automation should belong to them.",
     "We're just getting started. Come build with us.",
   ],
-  signoff: "Paweł & the PostStack team",
+  signoff: "Paweł & the Upsome team",
 };
 
 export const pricing = [
@@ -472,7 +472,7 @@ export const fleetStats = {
   endpoint: "https://telemetry.techskills.academy/public/stats/poststack",
   eyebrow: "Live fleet",
   title: "Running in the wild, right now",
-  subtitle: "Aggregate, anonymous numbers from PostStack instances reporting in — no per-instance data.",
+  subtitle: "Aggregate, anonymous numbers from Upsome instances reporting in — no per-instance data.",
   metrics: [
     // Hidden until the fleet is a meaningful size — a low early instance count reads as weak proof.
     { key: "active_instances", label: "Active instances", minToShow: 10 },
@@ -489,7 +489,7 @@ export const fleetStats = {
 
 export const faq = [
   {
-    question: "Do I need my own server to run PostStack?",
+    question: "Do I need my own server to run Upsome?",
     answer:
       "Yes for self-hosting. The target setup is Docker Compose on a VPS — a single deployment that serves both the dashboard and its marketing page from the same domain.",
   },
@@ -516,7 +516,7 @@ export const faq = [
   {
     question: "Do I need Meta app review?",
     answer:
-      "For production usage with Meta permissions, expect the normal Meta app setup and review. PostStack gives you the operating layer, not a way around Meta policy.",
+      "For production usage with Meta permissions, expect the normal Meta app setup and review. Upsome gives you the operating layer, not a way around Meta policy.",
   },
   {
     question: "Can I build my own integrations?",
@@ -531,7 +531,7 @@ export const faq = [
   {
     question: "What if I'm not happy with the purchase?",
     answer:
-      "Reach out and we'll make it right. The whole point of PostStack is removing lock-in — that includes how you feel about the license.",
+      "Reach out and we'll make it right. The whole point of Upsome is removing lock-in — that includes how you feel about the license.",
   },
 ];
 
@@ -567,7 +567,7 @@ export const footer = {
     {
       heading: "Get started",
       links: [
-        { label: "Open the app", href: "https://poststack.techskills.academy/login" },
+        { label: "Open the app", href: "https://upsome.app/login" },
         { label: "Get a license", href: "https://sellf.techskills.academy/p/poststack-pro" },
       ],
     },

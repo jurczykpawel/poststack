@@ -2,7 +2,7 @@
  * Meta Graph API changelog scan (VPROBE2) — a review aid for version bumps, never a gate.
  *
  * Splits Meta's changelog page into leaf sections (h2 product › h3 topic › h4 change) and keeps the
- * ones that mention an API surface PostStack calls, so the reviewer reads a short list instead of the
+ * ones that mention an API surface Upsome calls, so the reviewer reads a short list instead of the
  * whole page. Changelog prose is not a stable format; a miss here must not be read as "no change".
  */
 
@@ -13,14 +13,14 @@ export interface ChangelogSection {
   text: string;
 }
 
-/** Surfaces PostStack calls (case-sensitive whole words: "Page" the product, not "this page"). */
+/** Surfaces Upsome calls (case-sensitive whole words: "Page" the product, not "this page"). */
 const SURFACE_KEYWORDS = [
   "Page", "Pages", "Instagram", "Messenger", "messages", "conversations", "comments", "feed",
   "webhook", "webhooks", "subscribed_apps", "debug_token", "access token", "video_reels",
   "media_publish", "Graph API protocol",
 ];
 
-/** Products PostStack never calls; their sections are dropped even when a keyword matches. */
+/** Products Upsome never calls; their sections are dropped even when a keyword matches. */
 const IGNORED_GROUPS = ["Marketing API"];
 
 /** Version-lifecycle groups are always relevant: they carry the current version's sunset date. */
@@ -80,7 +80,7 @@ const EXCERPT_CHARS = 600;
 export function changelogDigest(version: string, sections: ChangelogSection[]): string {
   const source = changelogUrl(version);
   if (sections.length === 0) {
-    return `Changelog scan for ${version}: no sections mention a surface PostStack calls — still skim ${source}.`;
+    return `Changelog scan for ${version}: no sections mention a surface Upsome calls — still skim ${source}.`;
   }
   const items = sections.map((s) => {
     const label = [s.group, s.topic].filter(Boolean).join(" › ");

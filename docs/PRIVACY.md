@@ -1,6 +1,6 @@
 # Telemetry & privacy
 
-PostStack sends a small, **anonymous** usage report to the maintainer once per day.
+Upsome sends a small, **anonymous** usage report to the maintainer once per day.
 It contains aggregate counts and deployment shape only — never your message content,
 contact data, tokens, or domain. This document describes exactly what is sent, what is
 not, why, and how to turn it off.

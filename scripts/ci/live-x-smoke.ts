@@ -15,15 +15,15 @@ export async function runSmoke(env: Env, fetcher: (url: string, init?: RequestIn
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!res.ok) {
-      report(`PostStack HTTP ${res.status} (${method} ${path})`);
-      throw new Error(`PostStack HTTP ${res.status} (${method} ${path})`);
+      report(`Upsome HTTP ${res.status} (${method} ${path})`);
+      throw new Error(`Upsome HTTP ${res.status} (${method} ${path})`);
     }
     if (res.status === 204) return {};
     const json = await res.json() as { data: Data; error?: unknown };
-    if (json.error || !json.data) throw new Error("Invalid PostStack response");
+    if (json.error || !json.data) throw new Error("Invalid Upsome response");
     return json.data;
   }
-  const post = await api("/posts", "POST", { platform: "twitter", description: `PostStack live X smoke ${new Date().toISOString()}`, firstComment: "", autoStory: false, aiDisclosure: "none", aiDisclosureNote: "" });
+  const post = await api("/posts", "POST", { platform: "twitter", description: `Upsome live X smoke ${new Date().toISOString()}`, firstComment: "", autoStory: false, aiDisclosure: "none", aiDisclosureNote: "" });
   if (!post.id) throw new Error("Missing post ID");
   const path = `/posts/${encodeURIComponent(post.id)}`;
   let sent = false;

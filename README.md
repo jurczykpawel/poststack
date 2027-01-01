@@ -1,4 +1,6 @@
-# PostStack
+# Upsome
+
+Upsome is the new name of PostStack. Existing installations, API keys, webhooks and licenses keep working. Docker images are published under both names in `ghcr.io/jurczykpawel` (`poststack`, `poststack-worker`, `upsome`, `upsome-worker`).
 
 > Self-hosted social media management for Facebook, Instagram, YouTube, Telegram & Gmail, with publishing to TikTok, X, LinkedIn, Threads and Discord -- publish & schedule posts, auto-reply to DMs, comments and emails, and run drip sequences, all from one place.
 
@@ -11,7 +13,7 @@
 
 > [!TIP]
 > ### ✅ No verified / approved Meta app required
-> To run PostStack on your **own** Facebook & Instagram accounts you do **not** need to pass **Meta
+> To run Upsome on your **own** Facebook & Instagram accounts you do **not** need to pass **Meta
 > App Review** or **Business Verification**. Every feature — inbox, auto-reply, comment→DM, drip
 > sequences — works under Meta's default **Standard Access**. App Review is only needed if you
 > operate **other people's** accounts (an agency / reseller setup).
@@ -20,10 +22,10 @@
 
 ---
 
-## Why PostStack?
+## Why Upsome?
 
 - **Self-hosted** -- your data stays on your server, not on someone else's SaaS
-- **No per-contact fees** -- ManyChat charges $15-65/mo and scales with your audience. PostStack is a flat self-hosted cost, free to run yourself
+- **No per-contact fees** -- ManyChat charges $15-65/mo and scales with your audience. Upsome is a flat self-hosted cost, free to run yourself
 - **No vendor lock-in** -- export your data, switch providers, fork the code
 - **API-first operations** -- publishing, inbox, CRM, rules, and automation are available via REST for custom frontends and n8n/Zapier; interactive account connection stays in the logged-in dashboard
 - **Extensible** -- implement a provider and register its factory in `src/lib/platforms/registry.ts`.
@@ -97,7 +99,7 @@
 
 ### Telemetry & privacy
 
-PostStack sends a small **anonymous** usage report to the maintainer once per day (and once on startup). It contains only aggregate counts (workspaces, channels, messages sent, webhooks processed, response-time aggregates…) and deployment shape (app version, runtime, OS/arch, which platforms are connected, integration on/off flags). It carries no message content, no contact data, no tokens or secrets, and no raw domain — the only identifiers are a random instance id and salted one-way hashes. Telemetry is on by default; disable it any time with `POSTSTACK_TELEMETRY_DISABLED=true`. Full detail: [docs/PRIVACY.md](docs/PRIVACY.md).
+Upsome sends a small **anonymous** usage report to the maintainer once per day (and once on startup). It contains only aggregate counts (workspaces, channels, messages sent, webhooks processed, response-time aggregates…) and deployment shape (app version, runtime, OS/arch, which platforms are connected, integration on/off flags). It carries no message content, no contact data, no tokens or secrets, and no raw domain — the only identifiers are a random instance id and salted one-way hashes. Telemetry is on by default; disable it any time with `POSTSTACK_TELEMETRY_DISABLED=true`. Full detail: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ---
 
@@ -175,7 +177,7 @@ Register an account, go to **Channels**, and connect your first Facebook Page or
 
 If you don't want to manage `.env`, secrets, and a TLS proxy by hand, deploy with
 **[StackPilot](https://github.com/jurczykpawel/stackpilot)** — a self-host toolbox that installs
-PostStack and **wires up Cloudflare/Caddy + HTTPS for you** (so the TLS requirement below is handled
+Upsome and **wires up Cloudflare/Caddy + HTTPS for you** (so the TLS requirement below is handled
 automatically). It generates every secret (`ENCRYPTION_KEY`, `JWT_SECRET`, `CRON_SECRET`,
 `ALTCHA_HMAC_KEY`, the Postgres password), brings up the full stack (nginx + web + worker +
 PostgreSQL) from the public GHCR images, and runs the database migrations:
@@ -269,7 +271,7 @@ re-encrypt every `channels.token_encrypted` under the new key (in a maintenance 
 
 ## Meta App Setup
 
-> New to PostStack's Meta connections, or not sure which one you (or a past-you) used?
+> New to Upsome's Meta connections, or not sure which one you (or a past-you) used?
 > **[docs/META_CONNECTIONS.md](docs/META_CONNECTIONS.md)** maps all five connection paths — OAuth,
 > Instagram Business Login, pasted token, and the managed/System-User connection — with what each
 > needs, what it can do, and how its tokens expire and refresh.
@@ -318,7 +320,7 @@ around; the steps below were verified on the Meta App Dashboard in October 2026.
    callback `https://your-domain.com/api/webhooks/meta`, verify token = `META_WEBHOOK_VERIFY_TOKEN` of
    that instance (the instance must already be running with it — Meta calls the URL on **Verify and
    save**). Then subscribe the fields: `messages`, `messaging_postbacks`, `message_echoes`,
-   `message_reactions`, `message_reads`, `message_deliveries`, `feed`. (PostStack also subscribes each
+   `message_reactions`, `message_reads`, `message_deliveries`, `feed`. (Upsome also subscribes each
    connected Page itself; **Webhooks → Subscriptions** in the dashboard shows active-vs-expected.)
 5. **Facebook Login for Business → Settings → Valid OAuth Redirect URIs** — add both (replace with your
    real `APP_URL`); without them the dashboard's **Connect channel** flow is rejected by Meta:
@@ -368,7 +370,7 @@ the same Meta app. A channel connected before publishing/comment scopes were add
 8. On the Channels page click **+ Connect channel → Instagram**, make sure Instagram shows the right account
    on the consent screen ("…is requesting access to: *your account*") and **Allow**.
 
-PostStack requests `instagram_business_basic`, `instagram_business_manage_messages`,
+Upsome requests `instagram_business_basic`, `instagram_business_manage_messages`,
 `instagram_business_manage_comments` and `instagram_business_content_publish` on this path and
 subscribes each connected account to messaging webhooks automatically. The dashboard's channel page
 has the same guide in-app (**Connecting Instagram — what works, and when**).
@@ -377,11 +379,11 @@ has the same guide in-app (**Connecting Instagram — what works, and when**).
 
 | Symptom | Cause / fix |
 |---|---|
-| "The callback URL or verify token couldn't be validated" | The URL must be exactly `…/api/webhooks/meta` (not `/webhook`), publicly reachable over HTTPS, and the verify token must equal `META_WEBHOOK_VERIFY_TOKEN` of the instance behind that URL. Rejections are logged by PostStack with the reason. |
+| "The callback URL or verify token couldn't be validated" | The URL must be exactly `…/api/webhooks/meta` (not `/webhook`), publicly reachable over HTTPS, and the verify token must equal `META_WEBHOOK_VERIFY_TOKEN` of the instance behind that URL. Rejections are logged by Upsome with the reason. |
 | "Insufficient Developer Role" when generating an Instagram token | The Instagram account has no accepted **Instagram Tester** role on this app (step 5). A Facebook-side admin/developer role is not enough. |
 | The **Instagram** tile ends with "Connection failed", and the log shows `Instagram-Login long-lived exchange failed: … "Unsupported request - method type: get"` | Same cause: the Instagram account has no accepted **Instagram Tester** role (step 5). Meta issues a token, but every API call with it is rejected — also when the app is **Live**. Add the role, accept the invite on Instagram, connect again. |
-| "Invalid Scopes: publish_video" on the Facebook login screen | Older versions of PostStack requested this live-video scope, which apps created with **use cases** cannot add. Update PostStack and retry connecting the Page. |
-| `/channels?error=no_pages` although you picked a Page | Older versions of PostStack did not request `business_management`, so `/me/accounts` could omit Pages owned by a business portfolio. Update PostStack, verify this permission in step 3, and reconnect, selecting the business portfolio and Page in the consent dialog. |
+| "Invalid Scopes: publish_video" on the Facebook login screen | Older versions of Upsome requested this live-video scope, which apps created with **use cases** cannot add. Update Upsome and retry connecting the Page. |
+| `/channels?error=no_pages` although you picked a Page | Older versions of Upsome did not request `business_management`, so `/me/accounts` could omit Pages owned by a business portfolio. Update Upsome, verify this permission in step 3, and reconnect, selecting the business portfolio and Page in the consent dialog. |
 | "That channel needs a PRO license" after connecting | The FREE tier allows **one** channel per Meta platform; connecting a second Facebook Page or Instagram account needs PRO. Remove the old channel or add a license. |
 | `/channels?error=oauth_failed` right after the consent screen | Check the instance log for the line starting with `[oauth/` — it carries Meta's exact error. A redirect URI missing from the app gives a Meta error page *before* the consent screen instead. |
 | Facebook Page token has `instagram_manage_messages`, but IG DMs never arrive | Expected at Standard Access — connect the account via **Instagram Business Login** (a channel with the `Facebook only` badge has no DM webhooks). |
@@ -389,7 +391,7 @@ has the same guide in-app (**Connecting Instagram — what works, and when**).
 | Webhook deliveries rejected with a signature error | `INSTAGRAM_APP_SECRET` (IG events) or `META_APP_SECRET` (FB events) doesn't match the secret currently shown in the Meta dashboard — e.g. after a reset. |
 
 > **One-token setup (recommended for self-host):** instead of connecting Pages one by one, paste a
-> single permanent Meta **System User** token and PostStack auto-connects every Page + linked
+> single permanent Meta **System User** token and Upsome auto-connects every Page + linked
 > Instagram account it can reach, and keeps them in sync. Full guide:
 > **[docs/META_SYSTEM_USER_SETUP.md](docs/META_SYSTEM_USER_SETUP.md)**.
 
@@ -427,7 +429,7 @@ It also sends the production Instagram DM payload to a recipient that cannot exi
 reported as **PARTIAL**: Meta checks the recipient before required fields, so a newly required field,
 a changed success response or delivery problems are *not* covered. That is why the generated PR
 carries a mandatory checklist item — send one real Instagram DM from TEST before merging. The PR also
-lists the changelog sections for the new version that mention surfaces PostStack calls (a keyword
+lists the changelog sections for the new version that mention surfaces Upsome calls (a keyword
 scan to speed up review, not a compatibility guarantee). Before dispatching it, open fresh conversations
 from dedicated test accounts to the Page (and the Instagram account, if you set `META_PROBE_IG_USER_ID`) so the replies are policy-compliant.
 The Facebook Page token is used only on `graph.facebook.com`; the Instagram Business Login token is
@@ -440,7 +442,7 @@ merging its PR.
 ## Meta Access Levels — what needs App Review (and what doesn't)
 
 **Short answer:** if you self-host and only operate **your own** Facebook Pages / Instagram
-accounts, you do **not** need Meta App Review or Business Verification. Every PostStack feature
+accounts, you do **not** need Meta App Review or Business Verification. Every Upsome feature
 works under **Standard Access**, which every app has by default. App Review only becomes relevant
 when you start operating accounts that belong to **other people** (a multi-client / agency setup).
 
@@ -454,7 +456,7 @@ Meta gates every permission behind one of two tiers:
 | **Advanced Access** | The same permission, but usable with users who do **NOT** have a role on your app — i.e. the general public / other people's accounts. | **App Review** + **Business Verification**. |
 
 When you create your own Meta app you are automatically its **Admin**, and the Pages / IG accounts
-you connect are ones you manage. So every permission PostStack requests resolves at **Standard
+you connect are ones you manage. So every permission Upsome requests resolves at **Standard
 Access** — no review needed. That is why all the inbox / auto-reply / comment features work on your
 own accounts **without App Review**.
 
@@ -472,9 +474,9 @@ own accounts **without App Review**.
 > permissions, which means App Review + Business Verification. This is exactly what a managed /
 > reseller offering (the "connect under one verified app" model) requires.
 
-### Per-feature map (the permissions PostStack actually requests)
+### Per-feature map (the permissions Upsome actually requests)
 
-PostStack requests only these scopes — Facebook: `pages_show_list`, `business_management`, `pages_messaging`,
+Upsome requests only these scopes — Facebook: `pages_show_list`, `business_management`, `pages_messaging`,
 `pages_read_engagement`, `pages_manage_metadata`, `pages_manage_posts`, `pages_manage_engagement`;
 Instagram additionally: `instagram_basic`, `instagram_manage_messages`,
 `instagram_manage_comments`, `instagram_content_publish`.
@@ -521,7 +523,7 @@ accounts with no review.
 
 ### Other channels — same story
 
-This isn't unique to Meta. **None of PostStack's currently-supported channels require a lengthy
+This isn't unique to Meta. **None of Upsome's currently-supported channels require a lengthy
 review or identity/business verification to run on your own accounts** — only the normal,
 self-service developer-app configuration:
 
@@ -543,7 +545,7 @@ To enable Gmail mailbox support, create a Google Cloud OAuth app:
    - **Application type:** Web application
    - **Authorized redirect URIs:** add `https://your-domain.com/api/oauth/gmail/callback` (use your real `APP_URL`)
 4. Copy the **Client ID** and **Client Secret** into `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in your `.env` (or set them in Settings → OAuth after first login).
-5. **OAuth scope:** PostStack requests `openid`, `email`, `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.send` — read-only ingest and send.
+5. **OAuth scope:** Upsome requests `openid`, `email`, `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.send` — read-only ingest and send.
 
 **Verification note:** Google restricts these scopes. An **unverified app** can only authorize the developer's own Gmail account + ~100 test users. To **serve external mailboxes** (real multi-tenant usage), your Google app must pass **OAuth verification** and **Google's CASA security assessment** (annual; separate fee). For **self-hosting your own team's Gmail**, add your account as a test user — no assessment needed.
 
@@ -554,11 +556,11 @@ To enable Gmail mailbox support, create a Google Cloud OAuth app:
 > verification still works for your own/test-user accounts (with the unverified-app warning, capped
 > at ~100 users); verification + CASA is only needed to lift that cap for external mailboxes.
 
-**Optional:** each Gmail channel can use an ingest filter (e.g. `label:support`, `is:unread`, `-category:promotions`) to narrow the messages PostStack polls. Set it in the dashboard or via the API when connecting the channel.
+**Optional:** each Gmail channel can use an ingest filter (e.g. `label:support`, `is:unread`, `-category:promotions`) to narrow the messages Upsome polls. Set it in the dashboard or via the API when connecting the channel.
 
 The same Google app can also serve **YouTube** (`youtube` platform) — just add the YouTube channel to the app and use the same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`. Connecting a YouTube channel in Channels requests `openid` and `https://www.googleapis.com/auth/youtube.force-ssl`; the publishing connection requests `openid`, `https://www.googleapis.com/auth/youtube.upload` and `https://www.googleapis.com/auth/youtube.readonly`. Tick the YouTube permissions on Google's consent screen, otherwise no channel is connected.
 
-Removing a YouTube channel normally prompts PostStack to revoke access for the entire Google account. PostStack keeps access if the same YouTube channel or Google account remains connected anywhere on the instance. It also keeps access if the removed channel or any connected YouTube or Gmail channel on the instance lacks a Google account ID. Reconnect older channels to save their account IDs. You can also revoke access in your [Google security settings](https://security.google.com/settings/security/permissions).
+Removing a YouTube channel normally prompts Upsome to revoke access for the entire Google account. Upsome keeps access if the same YouTube channel or Google account remains connected anywhere on the instance. It also keeps access if the removed channel or any connected YouTube or Gmail channel on the instance lacks a Google account ID. Reconnect older channels to save their account IDs. You can also revoke access in your [Google security settings](https://security.google.com/settings/security/permissions).
 
 ---
 
@@ -590,15 +592,15 @@ OAuth destinations or license-domain binding. Cookie names, API prefixes and sig
 names remain stable. Operational email webhook templates can use `{{brand}}`, `{{contact_email}}`,
 `{{public_url}}` and `{{footer}}`; outbound webhook User-Agent uses the instance identity.
 
-Public [Privacy Policy](https://poststack.techskills.academy/privacy) and
-[Terms of Service](https://poststack.techskills.academy/terms) are served by the same app at
+Public [Privacy Policy](https://upsome.app/privacy) and
+[Terms of Service](https://upsome.app/terms) are served by the same app at
 `/privacy` and `/terms`, with visible footer links. The policy covers TikTok account data,
 publishing and deletion; self-hosted operators remain responsible for their instance data.
 
 TikTok uses the **inbox / draft** flow by default. The video lands in your TikTok inbox; open the
 TikTok app to choose its caption, cover and privacy and confirm publication. Direct Post requires
 `video.publish` and an app that meets TikTok's audit requirements. Unaudited clients remain restricted
-to private (`SELF_ONLY`) visibility; PostStack never substitutes private visibility for your choice.
+to private (`SELF_ONLY`) visibility; Upsome never substitutes private visibility for your choice.
 Compose loads the selected brand's creator info and shows the TikTok nickname, a playable preview
 and an editable caption. Choose **Direct Post** to select privacy (no default), allowed interactions
 and commercial-content disclosure. Creator-disabled interactions stay disabled; branded content
@@ -616,7 +618,7 @@ counting when the post or its channel changes. Through the API, send `tiktokCons
 publishing, and with `PATCH /api/v1/posts/{id}` when you change the files, settings, AI label or
 publish mode of a scheduled or held Direct Post. Processing may take a few minutes; delivery status
 is available in the content cockpit and Queue. After TikTok accepts the upload, the delivery stays
-`processing` while PostStack polls until TikTok reports publication or a final failure (including
+`processing` while Upsome polls until TikTok reports publication or a final failure (including
 inbox submissions awaiting completion in TikTok). A failed status read retries without uploading again.
 No watermark or logo is added to the video.
 
@@ -719,7 +721,7 @@ Go to **Rules** and click **+ New Rule**:
 - **Priority** -- higher = checked first (rules are evaluated top to bottom)
 - **Cooldown** -- minimum seconds between fires for the same contact
 
-For comment automation, use "Keyword (Comment)" trigger -- when someone comments a keyword on your post, PostStack sends them a DM.
+For comment automation, use "Keyword (Comment)" trigger -- when someone comments a keyword on your post, Upsome sends them a DM.
 
 ### 3. View conversations
 
@@ -818,7 +820,7 @@ GET /api/cron/token-refresh      incoming-reaction   ──> reaction rule eval
 
 ## API
 
-PostStack exposes its operational data and automation through REST. Interactive channel connection
+Upsome exposes its operational data and automation through REST. Interactive channel connection
 and reconnection remain logged-in dashboard actions because they involve browser redirects and
 third-party consent.
 
@@ -854,7 +856,7 @@ All responses follow the shape `{ data, error, meta? }`.
 
 ### MCP server (AI agents)
 
-PostStack has a built-in [Model Context Protocol](https://modelcontextprotocol.io) endpoint at
+Upsome has a built-in [Model Context Protocol](https://modelcontextprotocol.io) endpoint at
 `POST /mcp` (stateless Streamable HTTP). It is a thin client over the OpenAPI document of the running
 version: every API operation becomes a tool, generated on the fly, so the tool list follows each
 release without a separate MCP package. Calls go through `/api/v1` with your API key or OAuth token,
@@ -866,20 +868,20 @@ There are two ways to sign in:
 
 | Client | How |
 |---|---|
-| Claude.ai, Claude Desktop/mobile, ChatGPT | OAuth: add a custom connector with the URL `https://your-domain.com/mcp`, sign in to PostStack, approve |
+| Claude.ai, Claude Desktop/mobile, ChatGPT | OAuth: add a custom connector with the URL `https://your-domain.com/mcp`, sign in to Upsome, approve |
 | Claude Code, Cursor, VS Code, scripts | OAuth (if the client supports it) or an API key in the `Authorization` header |
 
 **Claude:** add a custom connector with the URL `https://your-domain.com/mcp` (leave client ID and secret
 empty) and connect. **ChatGPT:** create a connector (developer mode) with the same URL and OAuth
-authentication. In both cases PostStack opens its consent screen: sign in if
+authentication. In both cases Upsome opens its consent screen: sign in if
 needed, choose the workspace and **Read only** or **Read and write**, then Approve. Read and write covers
 every workspace permission; operator-only instance settings are never granted over OAuth.
 
-**Claude Code** with OAuth: `claude mcp add --transport http poststack https://your-domain.com/mcp`, then
+**Claude Code** with OAuth: `claude mcp add --transport http upsome https://your-domain.com/mcp`, then
 `/mcp` in Claude Code to sign in. With an API key instead:
 
 ```bash
-claude mcp add --transport http poststack https://your-domain.com/mcp \
+claude mcp add --transport http upsome https://your-domain.com/mcp \
   --header "Authorization: Bearer sk_live_your-key-here"
 ```
 
@@ -887,7 +889,7 @@ Cursor (`.cursor/mcp.json`) or any client with Streamable HTTP (omit `headers` t
 the client supports it):
 
 ```json
-{ "mcpServers": { "poststack": { "url": "https://your-domain.com/mcp",
+{ "mcpServers": { "upsome": { "url": "https://your-domain.com/mcp",
   "headers": { "Authorization": "Bearer sk_live_your-key-here" } } } }
 ```
 
@@ -1018,7 +1020,7 @@ git commit -m "feat: your feature"
 
 ## Support
 
-PostStack's core is free and self-hosted. If it replaced a scheduler subscription for
+Upsome's core is free and self-hosted. If it replaced a scheduler subscription for
 you — Meta changes its API at 2 a.m. and pizza helps keeping up:
 
 [![🍕 Buy me a pizza](https://img.shields.io/badge/🍕_Buy_me_a_pizza-FFDD00)](https://sellf.techskills.academy/checkout/tip-poststack?utm_source=github&utm_medium=readme&utm_campaign=tip-jar)
@@ -1027,7 +1029,7 @@ you — Meta changes its API at 2 a.m. and pizza helps keeping up:
 
 [Elastic License 2.0](LICENSE) — source-available.
 
-You're free to self-host, use, modify, and redistribute PostStack. The only limits: you may **not** offer it to third parties as a hosted/managed service, and you may **not** circumvent the license-key functionality. Self-hosting it for your own business is always free. For a commercial/managed-service license, get in touch.
+You're free to self-host, use, modify, and redistribute Upsome. The only limits: you may **not** offer it to third parties as a hosted/managed service, and you may **not** circumvent the license-key functionality. Self-hosting it for your own business is always free. For a commercial/managed-service license, get in touch.
 
 ---
 

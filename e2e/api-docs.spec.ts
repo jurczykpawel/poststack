@@ -11,7 +11,7 @@ for (const width of [1440, 390]) {
     page.on("requestfailed", (request) => failed.push(`${request.url()}: ${request.failure()?.errorText}`));
     await page.setViewportSize({ width, height: 900 });
     expect((await page.goto("/api/docs"))?.status()).toBe(200);
-    await expect(page.getByRole("heading", { name: "PostStack API", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Upsome API", exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const favicon = page.locator('link[rel="icon"]');
     await expect(favicon).toHaveAttribute("href", "/favicon.svg");

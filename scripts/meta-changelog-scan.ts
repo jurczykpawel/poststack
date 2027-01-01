@@ -1,5 +1,5 @@
 /**
- * Print the Meta Graph API changelog sections for a version that touch surfaces PostStack calls
+ * Print the Meta Graph API changelog sections for a version that touch surfaces Upsome calls
  * (VPROBE2). A review aid for the version-bump PR, never a gate: it always exits 0, and a fetch
  * failure is reported in the output instead of failing the workflow.
  *
@@ -15,7 +15,7 @@ async function main() {
   }
   const url = changelogUrl(version);
   try {
-    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30_000), headers: { "user-agent": "Mozilla/5.0 (PostStack changelog scan)" } });
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30_000), headers: { "user-agent": "Mozilla/5.0 (Upsome changelog scan)" } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const sections = parseChangelogSections(await res.text());
     if (sections.length === 0) throw new Error("page had no recognizable sections (markup changed?)");

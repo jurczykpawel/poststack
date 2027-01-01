@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reference importer: a scheduler CSV (Buffer / Hootsuite / Later / Publer / SocialBee) -> PostStack.
+// Reference importer: a scheduler CSV (Buffer / Hootsuite / Later / Publer / SocialBee) -> Upsome.
 // For each row it creates editorial content, a post, then schedules/publishes it. Rows that fail
 // validation are skipped and reported; a stable sourceRef per row makes re-runs idempotent.
 //

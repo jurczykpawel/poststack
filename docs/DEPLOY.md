@@ -1,4 +1,4 @@
-# Deploying & Updating PostStack
+# Deploying & Updating Upsome
 
 Canonical, step-by-step runbook for **standing up a new instance** and **updating an existing
 one**. Written to be followed equally well by a human operator or an AI agent: every step has an
@@ -167,7 +167,7 @@ YouTube comments are kept for 30 days; a shorter workspace message retention sti
    # → must echo back: ping123
    ```
 2. In the dashboard go to **Channels** and connect your first Facebook Page / Instagram account.
-   PostStack auto-subscribes the page to the required webhook fields (see **Webhooks → Subscriptions**
+   Upsome auto-subscribes the page to the required webhook fields (see **Webhooks → Subscriptions**
    in the dashboard for active-vs-expected status).
 3. **(Optional) Instagram Business Login.** To connect a single Instagram account directly — for
    DMs + comments + follow-gate + publishing, **without** a Facebook page — set `INSTAGRAM_APP_ID` /
@@ -402,7 +402,7 @@ schedule and any copies stored separately.
 | `web` won't start, exits immediately | Invalid/missing env var (zod validation). Check `docker compose logs web` — it names the failing variable. |
 | Webhook handshake returns nothing / wrong value | `META_WEBHOOK_VERIFY_TOKEN` in `.env` doesn't match the token entered in the Meta dashboard. |
 | `worker` never starts | It is gated on `web` being healthy (so the schema exists first). Fix `web` health and the worker follows. |
-| Claude.ai / ChatGPT connector fails before the PostStack sign-in screen | The connector discovers OAuth from `APP_URL`: it must be the public HTTPS address (no trailing path) and the proxy must pass `/mcp`, `/.well-known/oauth-*` and `/oauth/*` to the app. Check `curl -s https://your-domain/.well-known/oauth-protected-resource/mcp`: `resource` must equal the connector URL `https://your-domain/mcp` exactly. MCP and connectors need a PRO license (API access). See [README → MCP server](../README.md#mcp-server-ai-agents). |
+| Claude.ai / ChatGPT connector fails before the Upsome sign-in screen | The connector discovers OAuth from `APP_URL`: it must be the public HTTPS address (no trailing path) and the proxy must pass `/mcp`, `/.well-known/oauth-*` and `/oauth/*` to the app. Check `curl -s https://your-domain/.well-known/oauth-protected-resource/mcp`: `resource` must equal the connector URL `https://your-domain/mcp` exactly. MCP and connectors need a PRO license (API access). See [README → MCP server](../README.md#mcp-server-ai-agents). |
 | Connections exhausted at scale | See [README → Database connection sizing](../README.md#database-connection-sizing). Raise Postgres `max_connections` or lower `DB_POOL_MAX` before adding replicas. |
 
 ### Publishing OAuth credentials
@@ -432,7 +432,7 @@ See `/api/docs` for the accepted keys.
 
 The **Threads** tile requests `threads_basic` and `threads_content_publish`. The automatic first
 comment also needs `threads_manage_replies`. Add that permission to your Meta app (app dashboard →
-**Use cases** → the Threads API use case → permissions), then open the Threads channel in PostStack
+**Use cases** → the Threads API use case → permissions), then open the Threads channel in Upsome
 and click **Allow comments on Threads** in its **First comment** panel. Reconnecting that channel
 asks for the permission again.
 
@@ -446,9 +446,9 @@ and works with any LinkedIn app that has *Sign In with LinkedIn using OpenID Con
 *Share on LinkedIn*. The **LinkedIn Company Page** tile additionally requests
 `w_organization_social` and `r_organization_admin`, so the LinkedIn app must also include the
 **Community Management API** product. Without it LinkedIn rejects the authorization and
-PostStack shows a message; the profile connection keeps working.
+Upsome shows a message; the profile connection keeps working.
 
-Use a separate LinkedIn app for each PostStack instance. A change in permissions on one
+Use a separate LinkedIn app for each Upsome instance. A change in permissions on one
 instance can invalidate the same member’s tokens on another instance using the same app.
 Once a workspace has a Company Page that is neither disabled nor deleted, profile connections
 also request Page permissions. Reconnecting refreshes the member’s active channels and those
@@ -473,7 +473,7 @@ Automation can POST the same four fields with `platform: "tiktok"` to
 `/api/v1/channels/connect-token` using a key scoped to `channels:write`. Success returns
 `{ "data": { "connected": 1 }, "error": null }`. See `/api/docs` for the full contract.
 
-PostStack validates `/v2/user/info/` and refreshes during connection to verify the issuing app,
+Upsome validates `/v2/user/info/` and refreshes during connection to verify the issuing app,
 establish the real expiry from `expires_in`, and recover an expired access token. The channel's
 `platform_id` is the validated `open_id` (TikTok scopes it to the issuing app). Both tokens and the
 issuing app credentials live together in the encrypted channel token field, never in API responses.

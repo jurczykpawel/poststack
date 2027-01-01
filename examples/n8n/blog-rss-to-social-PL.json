@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Blog RSS → posty social media",
+  "name": "Upsome: Blog RSS → posty social media",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 720,
         "height": 440,
-        "content": "## Publikuj nowe wpisy z bloga (RSS) w social mediach automatycznie, przez PostStacka\n\n### Jak to działa\nGdy Twój blog (albo dowolny feed RSS/Atom) opublikuje nowy artykuł, ten workflow buduje post z jego tytułu, zajawki i linku, a potem publikuje go przez [PostStacka](https://poststack.techskills.academy) - self-hostowaną platformę publikacji i automatyzacji social media - na każdy wskazany kanał: Facebook, Instagram, YouTube i inne, jednym API. Trigger feedu sam deduplikuje, więc każdy artykuł wychodzi dokładnie raz. Bez Buffera, bez podatku Zapiera - Twój blog promuje się sam, z Twojej infrastruktury.\n\n### Konfiguracja\n1. W PostStacku utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja PostStack Pro.\n2. Skopiuj id kanałów, na które chcesz publikować, z **Channels** (albo `GET /api/v1/channels`).\n3. Uzupełnij **Configuration (EDIT ME)**: adres PostStacka, klucz API, id kanałów po przecinku i zapasowy URL obrazka (większość platform wymaga media; obrazek z feedu wygrywa, gdy jest).\n4. Wskaż w **New Feed Item** URL swojego feedu i aktywuj.\n\n### Możliwości modyfikacji\nEdytuj **Build Caption**, żeby zmienić format posta (domyślnie tytuł + zajawka + link). Chcesz zajawkę pisaną przez AI w Twoim brand voice? Wstaw node OpenAI między **Build Caption** a **Get Channels** - dokładny wzorzec znajdziesz w szablonie \"AI Social Media Manager\" PostStacka."
+        "content": "## Publikuj nowe wpisy z bloga (RSS) w social mediach automatycznie, przez Upsome\n\n### Jak to działa\nGdy Twój blog (albo dowolny feed RSS/Atom) opublikuje nowy artykuł, ten workflow buduje post z jego tytułu, zajawki i linku, a potem publikuje go przez [Upsome](https://upsome.app) - self-hostowaną platformę publikacji i automatyzacji social media - na każdy wskazany kanał: Facebook, Instagram, YouTube i inne, jednym API. Trigger feedu sam deduplikuje, więc każdy artykuł wychodzi dokładnie raz. Bez Buffera, bez podatku Zapiera - Twój blog promuje się sam, z Twojej infrastruktury.\n\n### Konfiguracja\n1. W Upsome utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja Upsome Pro.\n2. Skopiuj id kanałów, na które chcesz publikować, z **Channels** (albo `GET /api/v1/channels`).\n3. Uzupełnij **Configuration (EDIT ME)**: adres Upsome, klucz API, id kanałów po przecinku i zapasowy URL obrazka (większość platform wymaga media; obrazek z feedu wygrywa, gdy jest).\n4. Wskaż w **New Feed Item** URL swojego feedu i aktywuj.\n\n### Możliwości modyfikacji\nEdytuj **Build Caption**, żeby zmienić format posta (domyślnie tytuł + zajawka + link). Chcesz zajawkę pisaną przez AI w Twoim brand voice? Wstaw node OpenAI między **Build Caption** a **Get Channels** - dokładny wzorzec znajdziesz w szablonie \"AI Social Media Manager\" Upsome."
       }
     },
     {
@@ -35,7 +35,7 @@
     },
     {
       "id": "sticky-publish",
-      "name": "Section: Publish via PostStack",
+      "name": "Section: Publish via Upsome",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -46,7 +46,7 @@
         "color": 7,
         "width": 1420,
         "height": 220,
-        "content": "## Publikacja przez PostStacka\nRozwiązuje Twoje kanały, tworzy jeden post na kanał i publikuje każdy - wszystko przez REST API PostStacka."
+        "content": "## Publikacja przez Upsome\nRozwiązuje Twoje kanały, tworzy jeden post na kanał i publikuje każdy - wszystko przez REST API Upsome."
       }
     },
     {
@@ -84,8 +84,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -113,7 +113,7 @@
           "stripBinary": false
         }
       },
-      "notes": "channelIds: comma-separated ids from PostStack -> Channels. imageUrl: fallback image - most platforms require media on a post."
+      "notes": "channelIds: comma-separated ids from Upsome -> Channels. imageUrl: fallback image - most platforms require media on a post."
     },
     {
       "id": "caption-1",
@@ -140,7 +140,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Configuration (EDIT ME)').item.json.postStackUrl }}/api/v1/channels",
+        "url": "={{ $('Configuration (EDIT ME)').item.json.upsomeUrl }}/api/v1/channels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -165,13 +165,13 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Build Caption').first().json;\nconst channels = $input.first().json.data || [];\n\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in PostStack - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    channelName: channel.display_name,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    imageUrl: draft.picture || config.imageUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Build Caption').first().json;\nconst channels = $input.first().json.data || [];\n\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in Upsome - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    channelName: channel.display_name,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    imageUrl: draft.picture || config.imageUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
       },
-      "notes": "One output item per target channel, with the platform resolved from the PostStack API."
+      "notes": "One output item per target channel, with the platform resolved from the Upsome API."
     },
     {
       "id": "create-1",
-      "name": "Create Post in PostStack",
+      "name": "Create Post in Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -212,7 +212,7 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
       },
       "notes": "Pairs each created post with its target channel. URLs built here - n8n template validation dislikes multi-part expressions in URL fields."
     },
@@ -300,14 +300,14 @@
       "main": [
         [
           {
-            "node": "Create Post in PostStack",
+            "node": "Create Post in Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Create Post in PostStack": {
+    "Create Post in Upsome": {
       "main": [
         [
           {
@@ -336,6 +336,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

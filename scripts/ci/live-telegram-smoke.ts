@@ -22,7 +22,7 @@ export async function runSmoke(env: Env, pause = () => new Promise<void>(resolve
       if (ids.size) await pause();
       const handle = await telegramProvider.publish({
         tokens: { accessToken: token }, accountId: target, channelMetadata: { publishTarget: target },
-        request: { format, caption: `PostStack Telegram smoke ${sha.slice(0, 12)}: ${format}`, media: [] },
+        request: { format, caption: `Upsome Telegram smoke ${sha.slice(0, 12)}: ${format}`, media: [] },
         mediaUrls: [...mediaUrls], mediaKinds: [...mediaKinds],
       });
       const current = handle.providerHandle.split(",");

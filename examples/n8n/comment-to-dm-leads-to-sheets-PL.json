@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Komentarz→DM zbieranie emaili (alternatywa ManyChat)",
+  "name": "Upsome: Komentarz→DM zbieranie emaili (alternatywa ManyChat)",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 700,
         "height": 440,
-        "content": "## Zbieraj emaile z lejków komentarz→DM na Instagramie (darmowa alternatywa ManyChat)\n\n### Jak to działa\n\"Skomentuj GUIDE, a wyślę Ci w DM\" - lejek, za który ManyChat liczy od kontaktu. [PostStack](https://poststack.techskills.academy) - self-hostowana platforma automatyzacji social media - obsługuje całą pętlę natywnie: reguła odpowiada na komentarz, wysyła DM i prosi o email natywnym quick reply (jeden tap, Meta podstawia adres). Ten workflow to ostatnia mila: PostStack emituje podpisany webhook `contact.created`/`contact.updated`, n8n weryfikuje podpis HMAC, pobiera pełny kontakt z REST API i zapisuje każdy zebrany email do arkusza Google.\n\n### Konfiguracja\n1. W PostStacku utwórz regułę auto-odpowiedzi (**Rules**): trigger \"komentarz zawiera słowo kluczowe\" (np. GUIDE) pod Twoim postem, z publiczną odpowiedzią oraz DM-em zawierającym **quick reply Email** - gdy osoba go tapnie, PostStack zapisuje adres na kontakcie.\n2. Otwórz **Webhooks → Outbound webhooks**, kliknij **Add endpoint** z adresem Production URL tego workflowa i skopiuj signing secret. Webhooki wychodzące, dostęp API i quick replies to funkcje PostStack Pro.\n3. Utwórz klucz API (**Settings → API keys**) ze scope `contacts:read`.\n4. Uzupełnij **Configuration (EDIT ME)** i podłącz konto Google w **Save Lead to Google Sheets**; dodaj wiersz nagłówkowy: `Email, Name, Phone, Platform, Username, Captured at, Contact ID`.\n5. Czerwona notka przy **Verify Signature** opisuje jedno wymagane ustawienie środowiska n8n.\n\n### Możliwości modyfikacji\nPodmień node Google Sheets na Listmonk, Mailchimp albo dowolny CRM. Dołóż follow-gate PostStacka, żeby wymagać obserwacji przed wysłaniem DM-a."
+        "content": "## Zbieraj emaile z lejków komentarz→DM na Instagramie (darmowa alternatywa ManyChat)\n\n### Jak to działa\n\"Skomentuj GUIDE, a wyślę Ci w DM\" - lejek, za który ManyChat liczy od kontaktu. [Upsome](https://upsome.app) - self-hostowana platforma automatyzacji social media - obsługuje całą pętlę natywnie: reguła odpowiada na komentarz, wysyła DM i prosi o email natywnym quick reply (jeden tap, Meta podstawia adres). Ten workflow to ostatnia mila: Upsome emituje podpisany webhook `contact.created`/`contact.updated`, n8n weryfikuje podpis HMAC, pobiera pełny kontakt z REST API i zapisuje każdy zebrany email do arkusza Google.\n\n### Konfiguracja\n1. W Upsome utwórz regułę auto-odpowiedzi (**Rules**): trigger \"komentarz zawiera słowo kluczowe\" (np. GUIDE) pod Twoim postem, z publiczną odpowiedzią oraz DM-em zawierającym **quick reply Email** - gdy osoba go tapnie, Upsome zapisuje adres na kontakcie.\n2. Otwórz **Webhooks → Outbound webhooks**, kliknij **Add endpoint** z adresem Production URL tego workflowa i skopiuj signing secret. Webhooki wychodzące, dostęp API i quick replies to funkcje Upsome Pro.\n3. Utwórz klucz API (**Settings → API keys**) ze scope `contacts:read`.\n4. Uzupełnij **Configuration (EDIT ME)** i podłącz konto Google w **Save Lead to Google Sheets**; dodaj wiersz nagłówkowy: `Email, Name, Phone, Platform, Username, Captured at, Contact ID`.\n5. Czerwona notka przy **Verify Signature** opisuje jedno wymagane ustawienie środowiska n8n.\n\n### Możliwości modyfikacji\nPodmień node Google Sheets na Listmonk, Mailchimp albo dowolny CRM. Dołóż follow-gate Upsome, żeby wymagać obserwacji przed wysłaniem DM-a."
       }
     },
     {
@@ -30,7 +30,7 @@
         "color": 7,
         "width": 1120,
         "height": 380,
-        "content": "## Odbiór i weryfikacja\nPrzyjmuje webhook PostStacka i sprawdza podpis HMAC, zanim zaufa danym."
+        "content": "## Odbiór i weryfikacja\nPrzyjmuje webhook Upsome i sprawdza podpis HMAC, zanim zaufa danym."
       }
     },
     {
@@ -62,7 +62,7 @@
         "color": 7,
         "width": 520,
         "height": 220,
-        "content": "## Pobranie kontaktu\nEvent niesie tylko id kontaktu - pełny rekord (email, imię, kanały) pobieramy z API PostStacka."
+        "content": "## Pobranie kontaktu\nEvent niesie tylko id kontaktu - pełny rekord (email, imię, kanały) pobieramy z API Upsome."
       }
     },
     {
@@ -99,7 +99,7 @@
     },
     {
       "id": "webhook-1",
-      "name": "PostStack Webhook",
+      "name": "Upsome Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -114,7 +114,7 @@
           "rawBody": true
         }
       },
-      "notes": "Paste this node's Production URL into PostStack → Webhooks → Outbound webhooks → Add endpoint.",
+      "notes": "Paste this node's Production URL into Upsome → Webhooks → Outbound webhooks → Add endpoint.",
       "onError": "continueRegularOutput"
     },
     {
@@ -131,8 +131,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -166,7 +166,7 @@
           "stripBinary": false
         }
       },
-      "notes": "apiKey needs the contacts:read scope. webhookSecret is the endpoint's signing secret from PostStack → Webhooks → Outbound webhooks."
+      "notes": "apiKey needs the contacts:read scope. webhookSecret is the endpoint's signing secret from Upsome → Webhooks → Outbound webhooks."
     },
     {
       "id": "verify-1",
@@ -242,7 +242,7 @@
         "respondWith": "json",
         "responseBody": "{\"status\":\"ok\"}"
       },
-      "notes": "Acknowledge before processing - PostStack retries deliveries that don't get a 2xx within 10s."
+      "notes": "Acknowledge before processing - Upsome retries deliveries that don't get a 2xx within 10s."
     },
     {
       "id": "switch-contact",
@@ -296,13 +296,13 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst event = $input.first().json.body;\n\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nreturn [{ json: {\n  url: `${baseUrl}/api/v1/contacts/${event.data.id}`,\n  contactId: event.data.id,\n  eventType: event.type,\n  occurredAt: event.created_at,\n} }];"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst event = $input.first().json.body;\n\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nreturn [{ json: {\n  url: `${baseUrl}/api/v1/contacts/${event.data.id}`,\n  contactId: event.data.id,\n  eventType: event.type,\n  occurredAt: event.created_at,\n} }];"
       },
       "notes": "The URL is assembled here because n8n template validation dislikes multi-part expressions in HTTP URL fields."
     },
     {
       "id": "http-contact",
-      "name": "Get Contact from PostStack",
+      "name": "Get Contact from Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -413,7 +413,7 @@
     }
   ],
   "connections": {
-    "PostStack Webhook": {
+    "Upsome Webhook": {
       "main": [
         [
           {
@@ -490,14 +490,14 @@
       "main": [
         [
           {
-            "node": "Get Contact from PostStack",
+            "node": "Get Contact from Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Get Contact from PostStack": {
+    "Get Contact from Upsome": {
       "main": [
         [
           {
@@ -533,6 +533,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

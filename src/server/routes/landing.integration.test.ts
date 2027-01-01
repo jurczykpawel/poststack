@@ -73,7 +73,7 @@ describe("LANDING1 route wiring", () => {
     const res = await app.request("/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
-    expect(await res.text()).toContain("PostStack: publishing workspace for creators");
+    expect(await res.text()).toContain("Upsome: publishing workspace for creators");
   });
 
   it("redirects a logged-in visitor from / to /overview", async () => {

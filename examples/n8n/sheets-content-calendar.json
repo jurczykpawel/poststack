@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Sheets Content Calendar",
+  "name": "Upsome: Sheets Content Calendar",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 720,
         "height": 480,
-        "content": "## Schedule social media posts from a Google Sheets content calendar with PostStack\n\n### How it works\nYour content calendar lives in a plain Google Sheet: `Date | Text | Hashtags | ImageURL | Channels | Status | PostIDs | Error`. Every hour this workflow reads the rows marked `ready`, resolves each channel (by id, @username or display name) via the [PostStack](https://poststack.techskills.academy) REST API, creates one post per row+channel and schedules it for the row's date (past dates publish immediately). Each row is then written back as `scheduled` with the created post ids - or `error` with the reason - so nothing is ever scheduled twice. PostStack is a self-hosted publishing platform: Facebook, Instagram, YouTube and more, one API, no per-seat scheduler subscription.\n\n### Setup\n1. Create a sheet tab with the header row above; fill a few rows and set their Status to `ready` (Date in ISO, e.g. 2026-07-15 09:00, Channels comma-separated).\n2. In PostStack create an API key (**Settings → API keys**) with `channels:read` and `posts:write`. API access is a PostStack Pro feature.\n3. Fill in **Configuration (EDIT ME)**: PostStack URL, API key, sheet URL and tab name.\n4. Connect your Google account on both Google Sheets nodes and activate.\n\n### Customization tips\nChange the polling interval on **Hourly Trigger**. Add columns (e.g. per-platform text) and map them in **Build Posts per Channel**. Pair with the post-alerts workflow to get a Slack ping when each scheduled post actually publishes."
+        "content": "## Schedule social media posts from a Google Sheets content calendar with Upsome\n\n### How it works\nYour content calendar lives in a plain Google Sheet: `Date | Text | Hashtags | ImageURL | Channels | Status | PostIDs | Error`. Every hour this workflow reads the rows marked `ready`, resolves each channel (by id, @username or display name) via the [Upsome](https://upsome.app) REST API, creates one post per row+channel and schedules it for the row's date (past dates publish immediately). Each row is then written back as `scheduled` with the created post ids - or `error` with the reason - so nothing is ever scheduled twice. Upsome is a self-hosted publishing platform: Facebook, Instagram, YouTube and more, one API, no per-seat scheduler subscription.\n\n### Setup\n1. Create a sheet tab with the header row above; fill a few rows and set their Status to `ready` (Date in ISO, e.g. 2026-07-15 09:00, Channels comma-separated).\n2. In Upsome create an API key (**Settings → API keys**) with `channels:read` and `posts:write`. API access is an Upsome Pro feature.\n3. Fill in **Configuration (EDIT ME)**: Upsome URL, API key, sheet URL and tab name.\n4. Connect your Google account on both Google Sheets nodes and activate.\n\n### Customization tips\nChange the polling interval on **Hourly Trigger**. Add columns (e.g. per-platform text) and map them in **Build Posts per Channel**. Pair with the post-alerts workflow to get a Slack ping when each scheduled post actually publishes."
       }
     },
     {
@@ -46,7 +46,7 @@
         "color": 7,
         "width": 820,
         "height": 220,
-        "content": "## Resolve & Create\nMatches each row's channels against the PostStack API and creates one post per row + channel."
+        "content": "## Resolve & Create\nMatches each row's channels against the Upsome API and creates one post per row + channel."
       }
     },
     {
@@ -99,8 +99,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -173,7 +173,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Configuration (EDIT ME)').item.json.postStackUrl }}/api/v1/channels",
+        "url": "={{ $('Configuration (EDIT ME)').item.json.upsomeUrl }}/api/v1/channels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -202,13 +202,13 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst rows = $('Get Ready Rows').all();\nconst channels = $input.first().json.data || [];\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nif (!rows.length) return [];\n\nconst find = (token) => {\n  const t = String(token).trim().toLowerCase().replace(/^@/, '');\n  return channels.find((c) => c.id === token.trim()\n    || String(c.username || '').toLowerCase() === t\n    || String(c.display_name || '').toLowerCase() === t);\n};\n\nconst out = [];\nfor (const row of rows) {\n  const r = row.json;\n  const tokens = String(r.Channels || '').split(',').map((s) => s.trim()).filter(Boolean);\n  for (const token of tokens) {\n    const channel = find(token);\n    out.push({ json: {\n      rowNumber: r.row_number,\n      channelToken: token,\n      channelId: channel ? channel.id : null,\n      platform: channel ? channel.platform : null,\n      error: channel ? null : `Channel \"${token}\" not found in PostStack`,\n      text: r.Text || '',\n      hashtags: r.Hashtags || '',\n      imageUrl: r.ImageURL || '',\n      date: r.Date || '',\n      createUrl: `${baseUrl}/api/v1/posts`,\n    } });\n  }\n}\nreturn out;"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst rows = $('Get Ready Rows').all();\nconst channels = $input.first().json.data || [];\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nif (!rows.length) return [];\n\nconst find = (token) => {\n  const t = String(token).trim().toLowerCase().replace(/^@/, '');\n  return channels.find((c) => c.id === token.trim()\n    || String(c.username || '').toLowerCase() === t\n    || String(c.display_name || '').toLowerCase() === t);\n};\n\nconst out = [];\nfor (const row of rows) {\n  const r = row.json;\n  const tokens = String(r.Channels || '').split(',').map((s) => s.trim()).filter(Boolean);\n  for (const token of tokens) {\n    const channel = find(token);\n    out.push({ json: {\n      rowNumber: r.row_number,\n      channelToken: token,\n      channelId: channel ? channel.id : null,\n      platform: channel ? channel.platform : null,\n      error: channel ? null : `Channel \"${token}\" not found in Upsome`,\n      text: r.Text || '',\n      hashtags: r.Hashtags || '',\n      imageUrl: r.ImageURL || '',\n      date: r.Date || '',\n      createUrl: `${baseUrl}/api/v1/posts`,\n    } });\n  }\n}\nreturn out;"
       },
       "notes": "Channels column accepts channel ids, @usernames or display names - resolved against GET /api/v1/channels."
     },
     {
       "id": "create-1",
-      "name": "Create Post in PostStack",
+      "name": "Create Post in Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -256,9 +256,9 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\nconst plans = $('Build Posts per Channel').all();\n\nreturn $input.all().map((item, i) => {\n  const plan = plans[i].json;\n  const res = item.json;\n  const created = res.statusCode >= 200 && res.statusCode < 300 && res.body && res.body.data;\n  const postId = created ? res.body.data.id : null;\n  const error = plan.error || (created ? null : `create failed: HTTP ${res.statusCode} ${JSON.stringify(res.body && res.body.error || '').slice(0, 200)}`);\n  const when = plan.date && new Date(plan.date) > new Date() ? new Date(plan.date).toISOString() : 'now';\n  return { json: {\n    rowNumber: plan.rowNumber,\n    channelId: plan.channelId,\n    postId,\n    error,\n    when,\n    publishUrl: postId ? `${baseUrl}/api/v1/posts/${postId}/publish` : null,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nconst plans = $('Build Posts per Channel').all();\n\nreturn $input.all().map((item, i) => {\n  const plan = plans[i].json;\n  const res = item.json;\n  const created = res.statusCode >= 200 && res.statusCode < 300 && res.body && res.body.data;\n  const postId = created ? res.body.data.id : null;\n  const error = plan.error || (created ? null : `create failed: HTTP ${res.statusCode} ${JSON.stringify(res.body && res.body.error || '').slice(0, 200)}`);\n  const when = plan.date && new Date(plan.date) > new Date() ? new Date(plan.date).toISOString() : 'now';\n  return { json: {\n    rowNumber: plan.rowNumber,\n    channelId: plan.channelId,\n    postId,\n    error,\n    when,\n    publishUrl: postId ? `${baseUrl}/api/v1/posts/${postId}/publish` : null,\n  } };\n});"
       },
-      "notes": "Future Date -> scheduled in PostStack for that moment; past/empty Date -> published now."
+      "notes": "Future Date -> scheduled in Upsome for that moment; past/empty Date -> published now."
     },
     {
       "id": "publish-1",
@@ -271,7 +271,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ $json.publishUrl || ($('Configuration (EDIT ME)').item.json.postStackUrl + '/api/v1/posts/none/publish') }}",
+        "url": "={{ $json.publishUrl || ($('Configuration (EDIT ME)').item.json.upsomeUrl + '/api/v1/posts/none/publish') }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -401,14 +401,14 @@
       "main": [
         [
           {
-            "node": "Create Post in PostStack",
+            "node": "Create Post in Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Create Post in PostStack": {
+    "Create Post in Upsome": {
       "main": [
         [
           {
@@ -459,6 +459,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

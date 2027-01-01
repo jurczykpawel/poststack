@@ -117,7 +117,7 @@ describe("renderOutboundWebhooks — custom headers + extra payload fields (edit
 
   it("prefills the extra payload fields textarea with the current JSON (not secret)", () => {
     const out = s(renderOutboundWebhooks([ep({ extra_payload_fields: { source: "poststack" } })], base));
-    expect(out).toContain('"source": "poststack"');
+    expect(out).toContain('&quot;source&quot;: &quot;poststack&quot;');
   });
 
   it("escapes a malicious header name so injected markup is inert", () => {

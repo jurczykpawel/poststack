@@ -85,7 +85,7 @@ test("an upload a proxy refuses or lets hang ends with a message", async ({ page
   await page.clock.install();
   await openCompose(page);
   const field = page.getByLabel("Upload media");
-  const message = page.getByText("The upload was stopped before it reached PostStack (3 MB).");
+  const message = page.getByText("The upload was stopped before it reached Upsome (3 MB).");
   await page.route("**/api/v1/media?*", (route) => route.fulfill({ status: 413, contentType: "text/html", body: "<h1>413</h1>" }));
   await field.setInputFiles(png);
   await expect(message).toBeVisible();

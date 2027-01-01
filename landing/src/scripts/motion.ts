@@ -402,7 +402,7 @@ function initAuraParallax(gsap: Gsap, ScrollTrigger: ScrollTriggerStatic): void 
 }
 
 /**
- * Signature scroll-driven moment: pin "the PostStack loop" and scrub through
+ * Signature scroll-driven moment: pin "the Upsome loop" and scrub through
  * Capture → Convert → Nurture as the user scrolls. Desktop only; on mobile and
  * under reduced-motion the three scenes simply stack (no pin).
  */

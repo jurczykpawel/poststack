@@ -87,7 +87,7 @@ test.describe("full document auth redirects", () => {
         await page.evaluate(() => { location.href = "/login"; });
         await expect(page).toHaveURL(/\/login$/);
         await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-        await expect(page).toHaveTitle(branded ? /MQA5 Orchard/ : /PostStack/);
+        await expect(page).toHaveTitle(branded ? /MQA5 Orchard/ : /Upsome/);
         await page.screenshot({ path: testInfo.outputPath("dashboard-login.png"), animations: "disabled" });
         writeFileSync(testInfo.outputPath("auth-redirects.json"), JSON.stringify({ browser: browser.version(), branded, navigation, lifecycle, errors }, null, 2));
         expect(lifecycle.some((entry) => entry.includes('"event":"pagereveal","url":"/login","transition":true'))).toBe(true);
@@ -402,7 +402,7 @@ test("API docs history traversal has no skipped-transition page errors", async (
     if (location.pathname === "/api/docs") console.log("docs-transition:" + !!(event as Event & { viewTransition?: unknown }).viewTransition);
   }));
   await page.goto("/api/docs#tag/webhooks");
-  await expect(page.getByRole("heading", { name: "PostStack API", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Upsome API", exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   for (let cycle = 0; cycle < 5; cycle++) {
     await page.goto("/activity");

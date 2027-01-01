@@ -37,7 +37,7 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const RETRY_FAILED_MS = 24 * 3600_000;
 const nameOf = (c: { display_name: string | null; username: string | null; platform_id: string }) => c.display_name ?? c.username ?? c.platform_id;
 
-/** A post PostStack published: everything comes from our rows, the platform is never asked. */
+/** A post Upsome published: everything comes from our rows, the platform is never asked. */
 export async function deliveryPostCard(workspaceId: string, deliveryId: string): Promise<PostCardData | undefined> {
   const [row] = await db.select({ delivery: deliveries, channel: channels, post: posts }).from(deliveries)
     .innerJoin(channels, and(eq(channels.id, deliveries.channel_id), eq(channels.workspace_id, workspaceId)))
@@ -110,7 +110,7 @@ async function saveWithImage(
 }
 
 /**
- * A post made outside PostStack: read once from the platform and remembered in post_previews, so a
+ * A post made outside Upsome: read once from the platform and remembered in post_previews, so a
  * view never calls the API again. A failed read is remembered too (text-only card), retried after a day.
  */
 export async function externalPostCard(workspaceId: string, channelId: string, postId: string, deps: PreviewDeps = {}): Promise<PostCardData | undefined> {

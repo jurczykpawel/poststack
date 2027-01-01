@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Channel Health Alerts",
+  "name": "Upsome: Channel Health Alerts",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 700,
         "height": 400,
-        "content": "## Get alerts when a PostStack channel or source needs re-authorization\n\n### How it works\nSocial platform tokens expire quietly - and a dead token means silently missed DMs and failed posts. [PostStack](https://poststack.techskills.academy) - a self-hosted social media automation platform - emits a signed webhook the moment a channel or source trips its health breaker. This workflow verifies the `X-PostStack-Signature` HMAC header, routes `channel.needs_reauth`, `source.needs_reauth` and `source.data_access_expiring` to an attention alert (with the reason and a reconnect link), and `channel.reconnected` to an all-clear - delivered to your chat via a plain incoming webhook.\n\n### Setup\n1. In PostStack open **Webhooks → Outbound webhooks**, click **Add endpoint** with this workflow's Production URL (the **PostStack Webhook** node) and copy the signing secret. Outbound webhooks are a PostStack Pro feature.\n2. Create an incoming webhook in Slack (or Discord - append `/slack` to its webhook URL) and paste it into **Configuration (EDIT ME)** as `chatWebhookUrl`.\n3. Fill in the remaining fields: PostStack URL and the webhook secret.\n4. See the red note on **Verify Signature** for one required n8n environment setting.\n\n### Customization tips\nEdit the two **Format** Code nodes to mention people or add runbook links. Pair with the post-alerts template - together they cover the full publish-and-health story."
+        "content": "## Get alerts when an Upsome channel or source needs re-authorization\n\n### How it works\nSocial platform tokens expire quietly - and a dead token means silently missed DMs and failed posts. [Upsome](https://upsome.app) - a self-hosted social media automation platform - emits a signed webhook the moment a channel or source trips its health breaker. This workflow verifies the `X-PostStack-Signature` HMAC header, routes `channel.needs_reauth`, `source.needs_reauth` and `source.data_access_expiring` to an attention alert (with the reason and a reconnect link), and `channel.reconnected` to an all-clear - delivered to your chat via a plain incoming webhook.\n\n### Setup\n1. In Upsome open **Webhooks → Outbound webhooks**, click **Add endpoint** with this workflow's Production URL (the **Upsome Webhook** node) and copy the signing secret. Outbound webhooks are an Upsome Pro feature.\n2. Create an incoming webhook in Slack (or Discord - append `/slack` to its webhook URL) and paste it into **Configuration (EDIT ME)** as `chatWebhookUrl`.\n3. Fill in the remaining fields: Upsome URL and the webhook secret.\n4. See the red note on **Verify Signature** for one required n8n environment setting.\n\n### Customization tips\nEdit the two **Format** Code nodes to mention people or add runbook links. Pair with the post-alerts template - together they cover the full publish-and-health story."
       }
     },
     {
@@ -30,7 +30,7 @@
         "color": 7,
         "width": 1120,
         "height": 380,
-        "content": "## Receive & Verify\nAccepts the PostStack webhook and checks its HMAC signature before trusting the payload."
+        "content": "## Receive & Verify\nAccepts the Upsome webhook and checks its HMAC signature before trusting the payload."
       }
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "id": "webhook-1",
-      "name": "PostStack Webhook",
+      "name": "Upsome Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -98,7 +98,7 @@
           "rawBody": true
         }
       },
-      "notes": "Paste this node's Production URL into PostStack → Webhooks → Outbound webhooks → Add endpoint.",
+      "notes": "Paste this node's Production URL into Upsome → Webhooks → Outbound webhooks → Add endpoint.",
       "onError": "continueRegularOutput"
     },
     {
@@ -115,8 +115,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -138,7 +138,7 @@
           "stripBinary": false
         }
       },
-      "notes": "webhookSecret is the endpoint's signing secret from PostStack → Webhooks → Outbound webhooks. chatWebhookUrl accepts any incoming-webhook chat URL (Slack shown; Discord: append /slack to its webhook URL)."
+      "notes": "webhookSecret is the endpoint's signing secret from Upsome → Webhooks → Outbound webhooks. chatWebhookUrl accepts any incoming-webhook chat URL (Slack shown; Discord: append /slack to its webhook URL)."
     },
     {
       "id": "verify-1",
@@ -214,7 +214,7 @@
         "respondWith": "json",
         "responseBody": "{\"status\":\"ok\"}"
       },
-      "notes": "Acknowledge before processing - PostStack retries deliveries that don't get a 2xx within 10s."
+      "notes": "Acknowledge before processing - Upsome retries deliveries that don't get a 2xx within 10s."
     },
     {
       "id": "switch-route",
@@ -334,7 +334,7 @@
         240
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nconst isSource = e.type.startsWith('source.');\nconst what = isSource ? 'source' : 'channel';\nconst page = isSource ? `${url}/sources` : `${url}/channels`;\nconst detail = e.data.reason || e.data.error || (e.type === 'source.data_access_expiring' ? 'data access expiring soon' : 'needs re-authorization');\nconst platform = e.data.platform ? ` (${e.data.platform})` : '';\n\nreturn [{ json: { text: `🟠 PostStack ${what}${platform} needs attention: ${detail} - reconnect at ${page}` } }];"
+        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nconst isSource = e.type.startsWith('source.');\nconst what = isSource ? 'source' : 'channel';\nconst page = isSource ? `${url}/sources` : `${url}/channels`;\nconst detail = e.data.reason || e.data.error || (e.type === 'source.data_access_expiring' ? 'data access expiring soon' : 'needs re-authorization');\nconst platform = e.data.platform ? ` (${e.data.platform})` : '';\n\nreturn [{ json: { text: `🟠 Upsome ${what}${platform} needs attention: ${detail} - reconnect at ${page}` } }];"
       }
     },
     {
@@ -347,7 +347,7 @@
         560
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json.body;\nconst platform = e.data.platform ? ` (${e.data.platform})` : '';\nreturn [{ json: { text: `🟢 PostStack channel${platform} reconnected - held messages are draining.` } }];"
+        "jsCode": "const e = $input.first().json.body;\nconst platform = e.data.platform ? ` (${e.data.platform})` : '';\nreturn [{ json: { text: `🟢 Upsome channel${platform} reconnected - held messages are draining.` } }];"
       }
     },
     {
@@ -382,7 +382,7 @@
     }
   ],
   "connections": {
-    "PostStack Webhook": {
+    "Upsome Webhook": {
       "main": [
         [
           {
@@ -505,6 +505,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

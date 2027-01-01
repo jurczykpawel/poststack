@@ -98,7 +98,7 @@ test("public TikTok composer preview", async ({ page }) => {
     const path = join(dir, "demo.mp4");
     const sharp = (await import("sharp")).default;
     const frame = join(dir, "frame.png");
-    await sharp(Buffer.from(`<svg width="360" height="640" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#163b48"/><stop offset="1" stop-color="#8dbcae"/></linearGradient></defs><rect width="360" height="640" fill="url(#g)"/><circle cx="290" cy="160" r="140" fill="white" opacity=".1"/><rect x="35" y="260" width="290" height="120" rx="24" fill="#163b48" opacity=".35"/><text x="180" y="330" text-anchor="middle" font-family="sans-serif" font-size="28" fill="white">PostStack demo</text></svg>`)).png().toFile(frame);
+    await sharp(Buffer.from(`<svg width="360" height="640" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#163b48"/><stop offset="1" stop-color="#8dbcae"/></linearGradient></defs><rect width="360" height="640" fill="url(#g)"/><circle cx="290" cy="160" r="140" fill="white" opacity=".1"/><rect x="35" y="260" width="290" height="120" rx="24" fill="#163b48" opacity=".35"/><text x="180" y="330" text-anchor="middle" font-family="sans-serif" font-size="28" fill="white">Demo video</text></svg>`)).png().toFile(frame);
     execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-loop", "1", "-i", frame, "-t", "2", "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]);
     demoVideo = readFileSync(path);
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -32,18 +32,18 @@ describe("BRAND config", () => {
     vi.resetModules();
   });
 
-  it("defaults the display name to PostStack", async () => {
+  it("defaults the display name to Upsome", async () => {
     delete process.env.BRAND_NAME;
     vi.resetModules();
     const { BRAND } = await import("@/lib/brand");
-    expect(BRAND.name).toBe("PostStack");
+    expect(BRAND.name).toBe("Upsome");
   });
 
   it("keeps the default identity for an unlicensed env name", async () => {
     process.env.BRAND_NAME = "Acme Social";
     vi.resetModules();
     const { BRAND } = await import("@/lib/brand");
-    expect(BRAND.name).toBe("PostStack");
+    expect(BRAND.name).toBe("Upsome");
     const { withBrand, DEFAULT_BRAND } = await import("@/lib/brand");
     expect(withBrand({ ...DEFAULT_BRAND, name: "Acme Social" }, () => BRAND.name)).toBe("Acme Social");
   });

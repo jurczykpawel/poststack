@@ -632,7 +632,7 @@ export const postReactions = pgTable("post_reactions", {
 		}).onUpdate("cascade").onDelete("cascade"),
 ]);
 
-// POSTPREVIEW1: a post made outside PostStack, fetched once from the platform so its card does not
+// POSTPREVIEW1: a post made outside Upsome, fetched once from the platform so its card does not
 // call the API on every view. `failed` keeps the card text-only instead of retrying each time.
 export const postPreviewStatus = pgEnum("post_preview_status", ['ready', 'failed']);
 
@@ -1331,7 +1331,7 @@ export const workspaceMembers = pgTable("workspace_members", {
 
 export const instanceLicenseStatus = pgEnum("instance_license_status", ['none', 'active', 'expired', 'invalid'])
 
-// Instance-global license (NOT workspace-scoped). PostStack is sold per self-hosted
+// Instance-global license (NOT workspace-scoped). Upsome is sold per self-hosted
 // instance; one valid Sellf license unlocks PRO features for the whole instance, so this
 // is a deliberate exception to the "every table has workspace_id + FK" rule. Enforced as a
 // singleton via the `id = 'singleton'` check constraint.

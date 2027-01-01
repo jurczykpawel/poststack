@@ -743,7 +743,7 @@ function publishTargetPanel(ch: PublicChannel, oob = false): Html {
     <div class="panel-head"><h3>Publish to</h3></div>
     <div class="set-body">
       <p class="set-lead">
-        Channel or group where PostStack publishes scheduled posts. Add the bot as an administrator of the
+        Channel or group where ${BRAND.name} publishes scheduled posts. Add the bot as an administrator of the
         channel with permission to post messages first. ${ch.publish_target ? html`Currently <strong>${ch.publish_target}</strong>.` : "Not set — this bot only serves the inbox."}
       </p>
       <form class="panel-form" method="post" action="/channels/${ch.id}/publish-target"
@@ -807,7 +807,7 @@ const FACEBOOK_REEL_STORY_DOCS_URL =
 /** FBSTORY1: Facebook can share every new reel of a Page to its Story as a cut-off preview. That is a
  *  Page setting in Business Suite the Graph API cannot read or change, so we only point at the Page's
  *  reel composer (built from the stored page id, no API call) and the guide. Shown regardless of the
- *  PRO license: Facebook does it whether or not PostStack's auto-Story is on. */
+ *  PRO license: Facebook does it whether or not Upsome's auto-Story is on. */
 function facebookReelStoryHint(ch: PublicChannel): Html {
   if (ch.platform !== "facebook") return html``;
   const composerUrl = `https://business.facebook.com/latest/reels_composer/?asset_id=${encodeURIComponent(ch.provider_account_id)}`;

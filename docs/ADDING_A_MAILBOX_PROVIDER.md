@@ -1,6 +1,6 @@
 # Adding a Mailbox Provider
 
-PostStack is extensible — you can add support for new mailbox providers (Gmail, Outlook, ProtonMail, etc.) by implementing the `EmailProvider` base class.
+Upsome is extensible — you can add support for new mailbox providers (Gmail, Outlook, ProtonMail, etc.) by implementing the `EmailProvider` base class.
 
 ## Extension Point: EmailProvider
 

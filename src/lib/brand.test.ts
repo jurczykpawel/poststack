@@ -26,6 +26,7 @@ describe("instance branding", () => {
       return [BRAND.name, BRAND.cookieName, BRAND.idPrefix, BRAND.jwtIssuer];
     })));
     expect(result).toEqual([["Orchard", "session", "sk_live_", "stack"], ["Meadow", "session", "sk_live_", "stack"]]);
-    expect(BRAND.name).toBe("PostStack");
+    expect(BRAND.name).toBe("Upsome");
+    expect(DEFAULT_BRAND.publicUrl).toBe("https://upsome.app");
   });
 });

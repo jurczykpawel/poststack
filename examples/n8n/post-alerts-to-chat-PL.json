@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Alerty o postach → Slack/Discord",
+  "name": "Upsome: Alerty o postach → Slack/Discord",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 700,
         "height": 400,
-        "content": "## Dostawaj alerty na Slacku, gdy PostStack opublikuje, zawiesi albo nie opublikuje posta\n\n### Jak to działa\n[PostStack](https://poststack.techskills.academy) - self-hostowana platforma publikacji i automatyzacji social media - emituje podpisany webhook dla każdego zdarzenia cyklu życia posta. Ten workflow weryfikuje nagłówek HMAC `X-PostStack-Signature`, kieruje `post.published`, `post.failed` i `post.held` do osobnych formaterów i wypycha czytelny alert na czat przez incoming webhook. Dowiadujesz się o cichym fallu zaplanowanego posta w momencie, gdy się wydarzy - nie następnego ranka.\n\n### Konfiguracja\n1. W PostStacku otwórz **Webhooks → Outbound webhooks**, kliknij **Add endpoint** z adresem Production URL tego workflowa (node **PostStack Webhook**) i skopiuj signing secret. Webhooki wychodzące to funkcja PostStack Pro.\n2. Utwórz incoming webhook w Slacku (albo Discordzie - dopisz `/slack` do jego adresu webhooka, albo Mattermost/Rocket.Chat) i wklej go w **Configuration (EDIT ME)** jako `chatWebhookUrl`.\n3. Uzupełnij pozostałe pola **Configuration (EDIT ME)**: adres PostStacka i sekret webhooka.\n4. Czerwona notka przy **Verify Signature** opisuje jedno wymagane ustawienie środowiska n8n.\n\n### Możliwości modyfikacji\nEdytuj trzy node'y **Format** (Code), żeby zmienić treść, dodać linki do kanałów albo oznaczać osoby przy fallach. Dołóż 4. regułę Switcha dla `post.unknown`, jeśli chcesz też zdarzenia nieokreślone."
+        "content": "## Dostawaj alerty na Slacku, gdy Upsome opublikuje, zawiesi albo nie opublikuje posta\n\n### Jak to działa\n[Upsome](https://upsome.app) - self-hostowana platforma publikacji i automatyzacji social media - emituje podpisany webhook dla każdego zdarzenia cyklu życia posta. Ten workflow weryfikuje nagłówek HMAC `X-PostStack-Signature`, kieruje `post.published`, `post.failed` i `post.held` do osobnych formaterów i wypycha czytelny alert na czat przez incoming webhook. Dowiadujesz się o cichym fallu zaplanowanego posta w momencie, gdy się wydarzy - nie następnego ranka.\n\n### Konfiguracja\n1. W Upsome otwórz **Webhooks → Outbound webhooks**, kliknij **Add endpoint** z adresem Production URL tego workflowa (node **Upsome Webhook**) i skopiuj signing secret. Webhooki wychodzące to funkcja Upsome Pro.\n2. Utwórz incoming webhook w Slacku (albo Discordzie - dopisz `/slack` do jego adresu webhooka, albo Mattermost/Rocket.Chat) i wklej go w **Configuration (EDIT ME)** jako `chatWebhookUrl`.\n3. Uzupełnij pozostałe pola **Configuration (EDIT ME)**: adres Upsome i sekret webhooka.\n4. Czerwona notka przy **Verify Signature** opisuje jedno wymagane ustawienie środowiska n8n.\n\n### Możliwości modyfikacji\nEdytuj trzy node'y **Format** (Code), żeby zmienić treść, dodać linki do kanałów albo oznaczać osoby przy fallach. Dołóż 4. regułę Switcha dla `post.unknown`, jeśli chcesz też zdarzenia nieokreślone."
       }
     },
     {
@@ -30,7 +30,7 @@
         "color": 7,
         "width": 1120,
         "height": 380,
-        "content": "## Odbiór i weryfikacja\nPrzyjmuje webhook PostStacka i sprawdza podpis HMAC, zanim zaufa danym."
+        "content": "## Odbiór i weryfikacja\nPrzyjmuje webhook Upsome i sprawdza podpis HMAC, zanim zaufa danym."
       }
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "id": "webhook-1",
-      "name": "PostStack Webhook",
+      "name": "Upsome Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -98,7 +98,7 @@
           "rawBody": true
         }
       },
-      "notes": "Paste this node's Production URL into PostStack → Webhooks → Outbound webhooks → Add endpoint.",
+      "notes": "Paste this node's Production URL into Upsome → Webhooks → Outbound webhooks → Add endpoint.",
       "onError": "continueRegularOutput"
     },
     {
@@ -115,8 +115,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -138,7 +138,7 @@
           "stripBinary": false
         }
       },
-      "notes": "webhookSecret is the endpoint's signing secret from PostStack → Webhooks → Outbound webhooks. chatWebhookUrl accepts any incoming-webhook chat URL (Slack shown; Discord: append /slack to its webhook URL)."
+      "notes": "webhookSecret is the endpoint's signing secret from Upsome → Webhooks → Outbound webhooks. chatWebhookUrl accepts any incoming-webhook chat URL (Slack shown; Discord: append /slack to its webhook URL)."
     },
     {
       "id": "verify-1",
@@ -214,7 +214,7 @@
         "respondWith": "json",
         "responseBody": "{\"status\":\"ok\"}"
       },
-      "notes": "Acknowledge before processing - PostStack retries deliveries that don't get a 2xx within 10s."
+      "notes": "Acknowledge before processing - Upsome retries deliveries that don't get a 2xx within 10s."
     },
     {
       "id": "switch-route",
@@ -325,7 +325,7 @@
         400
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.postStackUrl || '').replace(/\\/+$/, '');\nreturn [{ json: { text: `🔴 Post FAILED: ${e.data.error || 'unknown error'} - check ${url}/queue` } }];"
+        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nreturn [{ json: { text: `🔴 Post FAILED: ${e.data.error || 'unknown error'} - check ${url}/queue` } }];"
       }
     },
     {
@@ -338,7 +338,7 @@
         560
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.postStackUrl || '').replace(/\\/+$/, '');\nconst platform = e.data.platform || 'unknown platform';\nreturn [{ json: { text: `🟡 Post HELD on ${platform}: ${e.data.reason || 'needs attention'} - reconnect the channel at ${url}/channels` } }];"
+        "jsCode": "const e = $input.first().json.body;\nconst config = $('Configuration (EDIT ME)').first().json;\nconst url = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nconst platform = e.data.platform || 'unknown platform';\nreturn [{ json: { text: `🟡 Post HELD on ${platform}: ${e.data.reason || 'needs attention'} - reconnect the channel at ${url}/channels` } }];"
       }
     },
     {
@@ -373,7 +373,7 @@
     }
   ],
   "connections": {
-    "PostStack Webhook": {
+    "Upsome Webhook": {
       "main": [
         [
           {
@@ -500,6 +500,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

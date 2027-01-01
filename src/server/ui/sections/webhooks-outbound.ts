@@ -1,3 +1,4 @@
+import { BRAND } from "@/lib/brand";
 import { localTime } from "../components/format";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
@@ -117,7 +118,7 @@ function headerAndExtraFields(headerNames: string[], extraJson: string, form: st
     ${errorSlot(form, "headers")}
     ${headerNames.length ? removeHeadersToggle() : ""}
     <label class="fld"><span>Extra payload fields <small>— JSON; supports {{id}} {{type}} {{created_at}} {{subject_id}} {{subject_type}}</small></span>
-      <textarea name="extra" rows="3" placeholder='{ "source": "poststack" }' style="${MONO}" ${errorAttributes(form, "extra")}>${extraJson}</textarea></label>
+      <textarea name="extra" rows="3" placeholder='${JSON.stringify({ source: BRAND.name })}' style="${MONO}" ${errorAttributes(form, "extra")}>${extraJson}</textarea></label>
     ${errorSlot(form, "extra")}`;
 }
 
@@ -192,7 +193,7 @@ export function renderOutboundWebhooks(
       <form method="post" action="/webhooks/outbound" hx-post="/webhooks/outbound" hx-target="#wh-outbound" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" style="margin-top:.6rem"
         ${formFeedback}>
         <label class="fld"><span>Endpoint URL</span>
-          <input type="url" name="url" placeholder="https://hooks.example.com/poststack" required style="${MONO}" ${errorAttributes("add", "url")} /></label>
+          <input type="url" name="url" placeholder="https://hooks.example.com/${encodeURIComponent(BRAND.name)}" required style="${MONO}" ${errorAttributes("add", "url")} /></label>
         ${errorSlot("add", "url")}
         <fieldset style="border:1px solid var(--border);border-radius:6px;padding:.5rem .6rem;margin:.4rem 0" tabindex="-1" ${errorAttributes("add", "event_types")}>
           <legend style="font-size:.8rem;padding:0 .3rem">Subscribe to events <small class="muted">— leave all unchecked to receive every event</small></legend>

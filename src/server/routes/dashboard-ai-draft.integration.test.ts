@@ -122,7 +122,7 @@ describe("POST /inbox/:id/ai-draft — on-demand Generate reply", () => {
   // none, and the comment thread's post "POST-1" isn't seeded as a `posts` row in beforeEach) carries
   // no context — the LLM would see only the raw comment. Once a matching local post exists, its
   // caption rides along as `job.context` so the model knows what the comment is replying to.
-  it("has no context when the comment's post has no local record (published outside PostStack)", async () => {
+  it("has no context when the comment's post has no local record (published outside Upsome)", async () => {
     if (!TEST_DB) return;
     const res = await aiDraft(CONV_COMMENT, { target: "public" });
     expect(res.status).toBe(200);
@@ -130,7 +130,7 @@ describe("POST /inbox/:id/ai-draft — on-demand Generate reply", () => {
     expect(jobs[0]!.context).toBeUndefined();
   });
 
-  it("prepends the parent post's caption as context when the post was published through PostStack", async () => {
+  it("prepends the parent post's caption as context when the post was published through Upsome", async () => {
     if (!TEST_DB) return;
     const [c] = await db.insert(s.content).values({ workspace_id: WS, title: "Editorial title" }).returning({ id: s.content.id });
     await db.insert(s.posts).values({ workspace_id: WS, content_id: c!.id, platform: "facebook", platform_post_id: "POST-1", description: "We shipped a new feature today!" });

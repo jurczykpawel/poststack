@@ -1,13 +1,13 @@
-# PostStack — Landing Page
+# Upsome — Landing Page
 
-Premium, source-available marketing site for **PostStack** (self-hosted Facebook & Instagram
+Premium, source-available marketing site for **Upsome** (self-hosted Facebook & Instagram
 management).
 
-This is **not a separate deployment**. The Astro site is built into the PostStack Docker image
+This is **not a separate deployment**. The Astro site is built into the Upsome Docker image
 (`docker/Dockerfile`, `landing` stage) and the Hono app serves it at `/` (feature **LANDING1**,
 `src/server/routes/landing.ts`): anonymous visitors get the marketing page, logged-in visitors are
 redirected to the panel. Same image, same container, same domain as the app
-(`https://poststack.techskills.academy/`).
+(`https://upsome.app/`).
 
 ## Stack
 
@@ -17,7 +17,7 @@ redirected to the panel. Same image, same container, same domain as the app
 | Styling | Tailwind CSS v4 (CSS-first `@theme` tokens) |
 | Motion | Lenis + GSAP ScrollTrigger (lazy-loaded, reduced-motion aware) |
 | Fonts | Self-hosted via `@fontsource-variable` (Plus Jakarta Sans, Inter, JetBrains Mono) |
-| Hosting | Built into the PostStack Docker image; served by the Hono app at `/` |
+| Hosting | Built into the Upsome Docker image; served by the Hono app at `/` |
 
 ## Editing content
 
@@ -45,7 +45,7 @@ src/
 
 ## Signature scroll-driven moment
 
-`ScrollStory.astro` pins "the PostStack loop" and scrubs through **Capture → Convert → Nurture**
+`ScrollStory.astro` pins "the Upsome loop" and scrubs through **Capture → Convert → Nurture**
 (comment → comment-to-DM → drip sequence + CRM) as the user scrolls — feature-grounded, not a
 generic effect. On mobile and under `prefers-reduced-motion` the three scenes simply stack.
 
@@ -67,7 +67,7 @@ There is no standalone deploy for this site. It ships with the app:
 2. `COPY --from=landing /landing/dist ./landing/dist` puts the static output next to the app.
 3. The Hono app serves it at `/` and `/_astro/*` (`src/server/ui/landing.ts`, root = `landing/dist`).
 
-So a normal PostStack release (tag → CI builds the GHCR image → deploy) ships the latest landing.
+So a normal Upsome release (tag → CI builds the GHCR image → deploy) ships the latest landing.
 Nothing to point at Cloudflare Pages.
 
 ## Analytics & cookie consent (runtime env)
@@ -91,6 +91,5 @@ the env and restart.
 
 ## Assets
 
-- `public/og.png` (1200×630) and `public/favicon.svg` are committed. Regenerate the OG image
-  from `/tmp/og.svg` via `sharp` if branding changes.
+- `public/og.png` (1200×630) and `public/favicon.svg` are committed. Run `bun scripts/public-site-og.ts` at the repository root and copy `public-site-home.png` to `og.png` after a logo change.
 - No raster images on the page itself (gradients/CSS only) → strong LCP/Lighthouse.

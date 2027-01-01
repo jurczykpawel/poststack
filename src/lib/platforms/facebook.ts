@@ -237,7 +237,7 @@ export class FacebookProvider extends SocialProvider {
     return { platformMessageId: data.id ?? null };
   }
 
-  /** The Page post's message text (ADCTX2 — AI-draft context for a post published outside PostStack). */
+  /** The Page post's message text (ADCTX2 — AI-draft context for a post published outside Upsome). */
   override async getPostText(tokens: TokenData, postId: string): Promise<string | null> {
     const res = await fetch(
       `${GRAPH_API}/${postId}?` + new URLSearchParams({ fields: "message", access_token: tokens.access_token }),

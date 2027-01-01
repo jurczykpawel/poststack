@@ -23,7 +23,7 @@ describe("live X smoke", () => {
     expect(await runSmoke(env, fetcher)).toContain("PASS");
     const create = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
     expect(create).toMatchObject({ platform: "twitter", firstComment: "", autoStory: false });
-    expect(create.description).toMatch(/^PostStack live X smoke \d{4}-/);
+    expect(create.description).toMatch(/^Upsome live X smoke \d{4}-/);
     expect(create.description).not.toMatch(/https?:/);
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/publish"))).toHaveLength(1);
     expect(fetcher.mock.calls.at(-1)?.[0]).toContain("/platform");

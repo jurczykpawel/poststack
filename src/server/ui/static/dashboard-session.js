@@ -150,7 +150,7 @@
   window.psUpload = function (address, file, type) {
     return new Promise(function (resolve, reject) {
       var xhr = new window.XMLHttpRequest(), size = Math.ceil(file.size / 1048576) + " MB", timer, stalled = false;
-      var refused = new Error("The upload was stopped before it reached PostStack (" + size + "). A proxy in front of it may accept smaller files only, for example up to 100 MB on Cloudflare.");
+      var refused = new Error("The upload was stopped before it reached " + document.body.dataset.brandName + " (" + size + "). A proxy in front of it may accept smaller files only, for example up to 100 MB on Cloudflare.");
       function watch() { window.clearTimeout(timer); timer = window.setTimeout(function () { stalled = true; xhr.abort(); }, 30000); }
       xhr.open("POST", address);
       xhr.setRequestHeader("Content-Type", type);

@@ -1,5 +1,5 @@
 {
-  "name": "PostStack: Posty z obrazami AI z trendów",
+  "name": "Upsome: Posty z obrazami AI z trendów",
   "nodes": [
     {
       "id": "sticky-overview",
@@ -14,7 +14,7 @@
         "color": 1,
         "width": 720,
         "height": 460,
-        "content": "## Generuj posty z obrazami AI na bazie trendów i publikuj przez PostStacka\n\n### Jak to działa\nZgodnie z harmonogramem ten workflow wybiera trendujący temat z feedu RSS (domyślnie Google Trends), prosi OpenAI o caption plus prompt obrazu w stylu Twojej niszy (ścisły JSON), generuje obraz modelem graficznym OpenAI i publikuje gotowy post przez [PostStacka](https://poststack.techskills.academy) - self-hostowaną platformę publikacji social media - na każdy wskazany kanał (Instagram, Facebook i inne, jedno API). Świeży, wizualny content na czasie, zero ręcznej roboty.\n\n### Konfiguracja\n1. W PostStacku utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja PostStack Pro.\n2. Skopiuj id kanałów z **Channels**.\n3. Uzupełnij **Configuration (EDIT ME)**: adres PostStacka, klucz API, id kanałów po przecinku, URL feedu tematów i brief stylu niszy (napędza caption i obraz).\n4. Podłącz konto OpenAI w **Write the Concept** i **Generate the Image** (generacja obrazów billowana przez OpenAI - BYOK).\n5. Dostosuj harmonogram **Daily Trigger** i aktywuj.\n\n### Możliwości modyfikacji\nDostrój `nicheStyle` dla spójnej identyfikacji wizualnej. Podmień feed na RSS Twojej branży. Wolisz inny model graficzny? Zastąp **Generate the Image** wywołaniem HTTP Replicate/Flux - jedyny kontrakt to publiczny URL obrazu podany do **Build Posts per Channel**."
+        "content": "## Generuj posty z obrazami AI na bazie trendów i publikuj przez Upsome\n\n### Jak to działa\nZgodnie z harmonogramem ten workflow wybiera trendujący temat z feedu RSS (domyślnie Google Trends), prosi OpenAI o caption plus prompt obrazu w stylu Twojej niszy (ścisły JSON), generuje obraz modelem graficznym OpenAI i publikuje gotowy post przez [Upsome](https://upsome.app) - self-hostowaną platformę publikacji social media - na każdy wskazany kanał (Instagram, Facebook i inne, jedno API). Świeży, wizualny content na czasie, zero ręcznej roboty.\n\n### Konfiguracja\n1. W Upsome utwórz klucz API (**Settings → API keys**) ze scope’ami `channels:read` i `posts:write`. Dostęp API to funkcja Upsome Pro.\n2. Skopiuj id kanałów z **Channels**.\n3. Uzupełnij **Configuration (EDIT ME)**: adres Upsome, klucz API, id kanałów po przecinku, URL feedu tematów i brief stylu niszy (napędza caption i obraz).\n4. Podłącz konto OpenAI w **Write the Concept** i **Generate the Image** (generacja obrazów billowana przez OpenAI - BYOK).\n5. Dostosuj harmonogram **Daily Trigger** i aktywuj.\n\n### Możliwości modyfikacji\nDostrój `nicheStyle` dla spójnej identyfikacji wizualnej. Podmień feed na RSS Twojej branży. Wolisz inny model graficzny? Zastąp **Generate the Image** wywołaniem HTTP Replicate/Flux - jedyny kontrakt to publiczny URL obrazu podany do **Build Posts per Channel**."
       }
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "id": "sticky-publish",
-      "name": "Section: Publish via PostStack",
+      "name": "Section: Publish via Upsome",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -62,7 +62,7 @@
         "color": 7,
         "width": 1420,
         "height": 220,
-        "content": "## Publikacja przez PostStacka\nRozwiązuje Twoje kanały, tworzy jeden post na kanał z wygenerowanym obrazem i publikuje każdy."
+        "content": "## Publikacja przez Upsome\nRozwiązuje Twoje kanały, tworzy jeden post na kanał z wygenerowanym obrazem i publikuje każdy."
       }
     },
     {
@@ -100,8 +100,8 @@
           "assignments": [
             {
               "id": "a1",
-              "name": "postStackUrl",
-              "value": "https://your-poststack.example.com",
+              "name": "upsomeUrl",
+              "value": "https://your-upsome.example.com",
               "type": "string"
             },
             {
@@ -141,7 +141,7 @@
           "stripBinary": false
         }
       },
-      "notes": "channelIds: comma-separated ids from PostStack -> Channels. imgbbApiKey: free key from api.imgbb.com - hosts the generated image so PostStack can ingest it (swap for S3/R2 if you prefer)."
+      "notes": "channelIds: comma-separated ids from Upsome -> Channels. imgbbApiKey: free key from api.imgbb.com - hosts the generated image so Upsome can ingest it (swap for S3/R2 if you prefer)."
     },
     {
       "id": "rss-1",
@@ -277,7 +277,7 @@
           "timeout": 120000
         }
       },
-      "notes": "Free image hosting so PostStack has a public URL to ingest. Swap for your own S3/R2 upload if you prefer."
+      "notes": "Free image hosting so Upsome has a public URL to ingest. Swap for your own S3/R2 upload if you prefer."
     },
     {
       "id": "channels-1",
@@ -290,7 +290,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Configuration (EDIT ME)').item.json.postStackUrl }}/api/v1/channels",
+        "url": "={{ $('Configuration (EDIT ME)').item.json.upsomeUrl }}/api/v1/channels",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -319,12 +319,12 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Parse the Concept').first().json;\nconst image = $('Host the Image').first().json;\nconst channels = $input.first().json.data || [];\n\nconst imageUrl = image.data && image.data.url;\nif (!imageUrl) throw new Error('Image generation returned no URL');\n\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in PostStack - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    imageUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst draft = $('Parse the Concept').first().json;\nconst image = $('Host the Image').first().json;\nconst channels = $input.first().json.data || [];\n\nconst imageUrl = image.data && image.data.url;\nif (!imageUrl) throw new Error('Image generation returned no URL');\n\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\nconst wanted = String(config.channelIds || '').split(',').map((s) => s.trim()).filter(Boolean);\nif (!wanted.length) throw new Error('channelIds in Configuration is empty');\n\nconst byId = new Map(channels.map((c) => [c.id, c]));\nreturn wanted.map((id) => {\n  const channel = byId.get(id);\n  if (!channel) throw new Error(`Channel ${id} not found in Upsome - check channelIds`);\n  return { json: {\n    channelId: channel.id,\n    platform: channel.platform,\n    caption: draft.caption,\n    hashtags: draft.hashtags,\n    imageUrl,\n    createUrl: `${baseUrl}/api/v1/posts`,\n  } };\n});"
       }
     },
     {
       "id": "create-1",
-      "name": "Create Post in PostStack",
+      "name": "Create Post in Upsome",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -365,7 +365,7 @@
         400
       ],
       "parameters": {
-        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.postStackUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
+        "jsCode": "const config = $('Configuration (EDIT ME)').first().json;\nconst baseUrl = String(config.upsomeUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item, i) => {\n  const postId = item.json.data && item.json.data.id;\n  if (!postId) throw new Error('Post creation did not return an id');\n  const plan = $('Build Posts per Channel').all()[i].json;\n  return { json: {\n    publishUrl: `${baseUrl}/api/v1/posts/${postId}/publish`,\n    channelId: plan.channelId,\n    channelName: plan.channelName,\n  } };\n});"
       },
       "notes": "Pairs each created post with its target channel. URLs built here - n8n template validation dislikes multi-part expressions in URL fields."
     },
@@ -497,14 +497,14 @@
       "main": [
         [
           {
-            "node": "Create Post in PostStack",
+            "node": "Create Post in Upsome",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Create Post in PostStack": {
+    "Create Post in Upsome": {
       "main": [
         [
           {
@@ -544,6 +544,6 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
-    "instanceId": "poststack"
+    "instanceId": "upsome"
   }
 }

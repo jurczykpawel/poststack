@@ -47,7 +47,7 @@ beforeAll(async () => {
   for (const [path, title] of [["index.html", "Home"], ["privacy/index.html", "Privacy Policy"], ["terms/index.html", "Terms of Service"]]) {
     const file = join(landingDir, path);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `<!doctype html><html><head><title>PostStack</title></head><body><main><h1>${title}</h1><p>PostStack; kontakt@techskills.academy; https://poststack.techskills.academy</p></main></body></html>`);
+    writeFileSync(file, `<!doctype html><html><head><title>Upsome</title></head><body><main><h1>${title}</h1><p>Upsome; kontakt@techskills.academy; https://upsome.app</p></main></body></html>`);
   }
   key = await makeTestKey("kid-1");
   process.env.DATABASE_URL = TEST_DB;
@@ -157,7 +157,7 @@ describe("instance branding settings", () => {
       const body = await response.text();
       expect(body, path).toContain("Orchard");
       const displayBody = path === "/api/v1" ? body.replace(/X-PostStack-(Signature|Timestamp|Event)/g, "") : body;
-      expect(displayBody, path).not.toContain("PostStack");
+      expect(displayBody, path).not.toMatch(/PostStack|Upsome/);
       if (path === "/api/v1") expect(body).toContain("X-PostStack-Signature");
       if (path !== "/api/v1") expect(body, path).toContain("/instance-favicon.svg");
     }
@@ -167,8 +167,8 @@ describe("instance branding settings", () => {
       const body = await response.text();
       expect(body, path).toContain(new URL(env.APP_URL).origin);
       expect(body, path).not.toContain("https://orchard.example");
-      expect(body, path).not.toContain("PostStack");
-      expect(body, path).not.toContain("poststack.techskills.academy");
+      expect(body, path).not.toMatch(/PostStack|Upsome/);
+      expect(body, path).not.toMatch(/upsome\.app|poststack\.techskills\.academy/);
     }
     const icon = await app.request("/instance-favicon.svg");
     expect(await icon.text()).toContain("#12ab34");
@@ -178,14 +178,14 @@ describe("instance branding settings", () => {
     await save();
     expect((await save({ reset: true })).status).toBe(200);
     expect(await db.query.instanceSettings.findFirst({ where: eq(s.instanceSettings.key, "INSTANCE_BRANDING") })).toBeUndefined();
-    expect(await (await app.request("/login")).text()).toContain("PostStack");
+    expect(await (await app.request("/login")).text()).toContain("Upsome");
   });
   it("returns to the default identity when the license is removed", async () => {
     await activate();
     await save();
     await gate.clearLicense();
     const body = await (await app.request("/login")).text();
-    expect(body).toContain("PostStack");
+    expect(body).toContain("Upsome");
     expect(body).not.toContain("Orchard");
   });
   it("renders escaped identity text", async () => {

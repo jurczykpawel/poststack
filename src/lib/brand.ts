@@ -23,8 +23,8 @@ export const brandingSchema = z.object({
 }).strict();
 export type InstanceBrand = z.infer<typeof brandingSchema>;
 export const DEFAULT_BRAND: InstanceBrand = {
-  name: "PostStack", logoUrl: "", faviconUrl: "/favicon.svg", accent: "#5b8cff", theme: "dark",
-  contactEmail: "kontakt@techskills.academy", publicUrl: "https://poststack.techskills.academy",
+  name: "Upsome", logoUrl: "", faviconUrl: "/favicon.svg", accent: "#5b8cff", theme: "dark",
+  contactEmail: "kontakt@techskills.academy", publicUrl: "https://upsome.app",
   footer: "Part of TechSkills Academy",
 };
 

@@ -78,7 +78,7 @@ afterAll(async () => {
   for (const id of [WS, OTHER_WS]) await db.delete(s.workspaces).where(eq(s.workspaces.id, id));
 });
 
-describe("externalPostCard (a post made outside PostStack)", () => {
+describe("externalPostCard (a post made outside Upsome)", () => {
   it("fetches once, copies the picture into our storage and serves later views from the database", async () => {
     if (!TEST_DB) return;
     graph(200, FB_POST);
@@ -221,7 +221,7 @@ describe("externalPostCard (a post made outside PostStack)", () => {
   });
 });
 
-describe("deliveryPostCard (a post PostStack published)", () => {
+describe("deliveryPostCard (a post Upsome published)", () => {
   beforeEach(async () => {
     if (!TEST_DB) return;
     await db.insert(s.media).values({ id: MEDIA, workspace_id: WS, checksum: "c1", storage_key: "k", url: "https://cdn.poststack.test/media/a.jpg", kind: "image" });

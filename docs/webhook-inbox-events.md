@@ -17,7 +17,7 @@ resource and `data.workspaceId` the workspace. Delivery is at least once and may
 | `post.published` | link to the live post | `providerHandle`, `publishedAt`, `firstComment` `{ status, commentId, reason? }` |
 | `post.failed` | show why and offer a new attempt | `reason`, `error` (same text) |
 | `post.held` | ask a person to act | `reason`; `confirmationUrl` when the post must be confirmed again |
-| `post.unknown` | check the platform before resending; the outcome could not be proven. It cannot be canceled: retry it from the Queue (this can publish it a second time) or delete the post from PostStack | `reason` |
+| `post.unknown` | check the platform before resending; the outcome could not be proven. It cannot be canceled: retry it from the Queue (this can publish it a second time) or delete the post from Upsome | `reason` |
 | `post.first_comment` | follow the comment after publication | `status`, `commentId` or `reason` |
 
 ## `channel.*`
@@ -61,7 +61,7 @@ now returns 404. `data` contains:
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Stable PostStack contact ID captured before deletion. |
+| `id` | Stable Upsome contact ID captured before deletion. |
 | `type` | `contact`. |
 | `workspaceId` | Workspace owning the erased contact. |
 | `channels` | All linked identities captured before deletion: `{ channelId, platform, platformSenderId }`. An unlinked contact has `[]`. |
@@ -77,7 +77,7 @@ the conversation. `data` contains:
 
 | Field | Meaning |
 | --- | --- |
-| `id`, `conversationId` | Stable PostStack conversation ID. |
+| `id`, `conversationId` | Stable Upsome conversation ID. |
 | `type` | `conversation`. |
 | `workspaceId`, `contactId`, `channelId` | Routing and resource correlation. |
 | `previous`, `current` | Full state objects, each containing `status`, `is_automation_paused`, `assigned_to`. |
