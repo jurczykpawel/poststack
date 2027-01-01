@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.39.0] - 2027-01-01
+
 ### Changed
 
 - Upsome is the new name of PostStack. Existing installations, API keys, webhooks and licenses keep working. Docker images are published under both names in `ghcr.io/jurczykpawel` (`poststack`, `poststack-worker`, `upsome`, `upsome-worker`). <!-- docs: README.md docs/domain-glossary.md -->
