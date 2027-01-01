@@ -198,8 +198,8 @@ jobs:
         run: bash scripts/ci/install-ffmpeg.sh
       - name: Build landing (served at / and /privacy in browser tests)
         run: npm --prefix landing ci && npm --prefix landing run build
-      - name: Install browser
-        run: npx playwright install --with-deps chromium
+      - name: Install browsers
+        run: npx playwright install --with-deps chromium firefox webkit
       - name: Browser tests
         run: npx playwright test ${{ matrix.args }}
       - name: Keep the trace of a failed run

@@ -7,12 +7,15 @@ import { carouselMaxMessage, carouselMinMessage, photoLimit, photoMaxMessage, ph
 import { ApiError } from "@/lib/api/response";
 import { getProviderForPlatform, supportsTextOnly } from "@/lib/providers";
 import { FACEBOOK_VIDEO_CAROUSEL_HINT } from "@/lib/platforms/facebook-video-carousel";
+import { randomUUID } from "node:crypto";
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import { textLength } from "@/lib/text-length";
 import { z } from "zod";
 import { LIMITS } from "@/lib/api/limits";
 import { authenticateDashboard, type AuthContext } from "@/lib/auth";
+import { env } from "@/lib/env";
 import { getConfig } from "@/lib/settings/config";
 import { getInstanceLicense } from "@/lib/license/gate";
 import { getBrand, listBrands } from "@/lib/brands/service";
@@ -42,6 +45,9 @@ import { recordTikTokConsent } from "@/lib/content/tiktok-consent";
 import { IG_STORY_WHOLE_MAX_SEC, STORY_CLIP_SEC } from "@/lib/stories/segments";
 
 type Html = ReturnType<typeof html>;
+
+// Read by the page script: Compose entries already stored, so Back does not offer them again.
+const STORED_ENTRIES = "ps_compose_stored";
 
 const CONTENT_TYPES = [
   ["video", "Video"],
@@ -202,29 +208,37 @@ function composeScript(): Html {
       var seqCfg = { canSequence: false, sequences: [], canFirstComment: false, canAutoStory: false, canCollaborators: false };
       try { seqCfg = JSON.parse(document.getElementById("ps-compose-seq").textContent); } catch (e) {}
       return {
-        brands: data, articleUrl: "",
-        remember() {
-          this.tt.consent = false;
-          var state = { ...history.state };
-          if (this.sending) delete state.psCompose;
-          else {
-            // Keep unfinished inputs that the submission payload normalizes or omits.
-            var pick = (obj, keys) => Object.fromEntries(keys.split(" ").map(k => [k, obj[k]]));
-            state.psCompose = JSON.parse(JSON.stringify({
-              ...pick(this, "brand title language articleUrl mediaUrl coverUrl baseDescription baseHashtags"),
-              contentType: this.type, mediaUrls: [this.mediaUrl, ...this.extraMedia], publish: { mode: this.publishMode },
-              fields: pick(this, "scheduleAt addOpen additionalUrl mediaKinds mediaNames"),
-              channels: Object.fromEntries(this.availPlatforms.map(p => [p.platform, { id: p.channelId, input: this.sel[p.platform] }])),
-              yt: pick(this.yt, "privacy categoryId tags kids ai license embeddable stats notify language recordingDate chapters localizations"),
-              tt: pick(this.tt, "mode privacy allowComment allowDuet allowStitch disclosure brandYourBrand brandedContent"),
-            }));
-          }
-          history.replaceState(state, "");
+        brands: data, articleUrl: "", entry: "", rememberTimer: 0,
+        composeState() {
+          // Keep unfinished inputs that the submission payload normalizes or omits.
+          var pick = (obj, keys) => Object.fromEntries(keys.split(" ").map(k => [k, obj[k]]));
+          return JSON.parse(JSON.stringify({
+            entry: this.entry,
+            ...pick(this, "brand title language articleUrl mediaUrl coverUrl baseDescription baseHashtags"),
+            contentType: this.type, mediaUrls: [this.mediaUrl, ...this.extraMedia], publish: { mode: this.publishMode },
+            fields: pick(this, "scheduleAt addOpen additionalUrl mediaKinds mediaNames"),
+            channels: Object.fromEntries(this.availPlatforms.map(p => [p.platform, { id: p.channelId, input: this.sel[p.platform] }])),
+            yt: pick(this.yt, "privacy categoryId tags kids ai license embeddable stats notify language recordingDate chapters localizations"),
+            tt: pick(this.tt, "mode privacy allowComment allowDuet allowStitch disclosure brandYourBrand brandedContent"),
+          }));
+        },
+        remember(state = this.composeState()) {
+          clearTimeout(this.rememberTimer);
+          history.replaceState({ ...history.state, psCompose: state }, "");
+        },
+        // Leaving events come too late on some reloads and history moves. Browsers limit history writes, so typing is batched.
+        rememberSoon() {
+          var state = this.composeState();
+          clearTimeout(this.rememberTimer);
+          this.rememberTimer = setTimeout(() => this.remember(state), 400);
         },
         init() {
           var d = {};
           try { d = JSON.parse(document.getElementById("ps-compose-draft").textContent) || {}; } catch (e) {}
           var saved = window.history?.state?.psCompose;
+          // The server lists the entries it has stored; only those may be forgotten.
+          if (saved?.entry && document.cookie.includes(saved.entry)) saved = undefined;
+          this.entry = saved?.entry || this.$el.querySelector("input[name=entry]").value;
           if (saved) d = saved;
           else if (!d.draftId && (!d.brand || !data[d.brand])) return;
           if (data[d.brand]) { this.brand = d.brand; this.onBrandChange(); }
@@ -539,6 +553,7 @@ async function composePage(
   draft?: unknown,
   mediaError = false,
   draftId?: string,
+  entry: string = randomUUID(),
 ): Promise<Html> {
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const seqJson = JSON.stringify({
@@ -568,8 +583,9 @@ async function composePage(
     breadcrumb: "Create content",
     body: html`${error ? html`<div class="auth-error">${error}</div>` : ""}
       <div class="compose" x-data="psCompose()">
-        <form class="compose-form" autocomplete="off" @pagehide.window="remember()" method="post" action="/compose" @submit="onSubmit($event)" @pageshow.window="sending = false" @ps:not-sent="sending = false">
+        <form class="compose-form" autocomplete="off" x-effect="rememberSoon()" @beforeunload.window="remember()" @pagehide.window="tt.consent = false; remember()" method="post" action="/compose" @submit="onSubmit($event)" @pageshow.window="sending = false" @ps:not-sent="sending = false">
           <input type="hidden" name="payload" x-ref="payload" />
+          <input type="hidden" name="entry" value="${entry}" :value="entry" />
           ${draftId ? html`<input type="hidden" name="draft" value="${draftId}" />` : ""}
 
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -887,8 +903,9 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
     const row = form.draft === undefined ? undefined : await findDraft(String(form.draft), a.workspaceId);
     if (form.draft !== undefined && !row) return c.text("not found", 404);
     const draftId = row?.id;
+    const entry = z.uuid().safeParse(form.entry).data;
     const show = async (error: string, status: 400 | 409 | 422, filled: unknown, mediaError = false) =>
-      c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), error, filled ?? (row && draftPayload(row)), mediaError, draftId), status);
+      c.html(await composePage(await brandsData(a.workspaceId), lic.features, lic.products, await loadActiveSequences(a.workspaceId), error, filled ?? (row && draftPayload(row)), mediaError, draftId, entry), status);
     let json: unknown;
     try { json = JSON.parse(String(form.payload ?? "{}")); } catch { json = null; }
     const result = composeSchema.safeParse(json);
@@ -946,6 +963,10 @@ export function registerCompose(r: Hono, guard: MiddlewareHandler): void {
       return show(e.message, e.status, parsed);
     }
     const { contentId, postIds } = saved;
+    if (entry) {
+      const stored = (getCookie(c, STORED_ENTRIES) ?? "").split(".").filter((id) => z.uuid().safeParse(id).success);
+      setCookie(c, STORED_ENTRIES, [entry, ...stored].slice(0, 20).join("."), { path: "/compose", sameSite: "Lax", secure: env.APP_URL.startsWith("https://"), maxAge: 30 * 86400 });
+    }
     if (consentChannelId && tik) {
       await recordTikTokConsent(a.workspaceId, { type: "user", id: a.userId }, "content", contentId, {
         channelId: consentChannelId, postIds, mode, at: mode === "schedule" ? parsed.publish?.at : null,
